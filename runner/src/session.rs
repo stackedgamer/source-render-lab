@@ -57,7 +57,8 @@ impl Lab {
     }
 
     /// SRL_LAB_DIR, else the folder the program sits in (target/release under
-    /// it, as built or as shipped), else the folder this crate was built in.
+    /// it as built, the top as shipped), else the current folder (never the
+    /// folder it was built in: that path would ship inside the program).
     pub fn from_env() -> Lab {
         let beside_exe = || {
             let exe = std::env::current_exe().ok()?;
@@ -66,7 +67,7 @@ impl Lab {
         let root = std::env::var_os("SRL_LAB_DIR")
             .map(PathBuf::from)
             .or_else(beside_exe)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+            .unwrap_or_else(|| PathBuf::from("."));
         Lab::new(&root)
     }
 

@@ -9,7 +9,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 w=${SRL_WIN_BUILD:?set SRL_WIN_BUILD to the folder holding llvm/, tools/ (cargo-xwin) and the SDK}
 export PATH="$w/llvm/bin:$w/tools/bin:$PATH" XWIN_CACHE_DIR="$w/xwin" XWIN_ACCEPT_LICENSE=1 CARGO_TARGET_DIR="$w/target"
 # The C runtime inside the programs: nothing to install on a fresh Windows (no VCRUNTIME140.dll).
-export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static"
+# The build machine's folders out of the programs' recorded source paths (the download holds nothing personal).
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$here=/srl --remap-path-prefix=$w=/build -C link-arg=/PDBALTPATH:%_PDB%"
 cd "$here"
 cargo xwin build --release --target x86_64-pc-windows-msvc
 

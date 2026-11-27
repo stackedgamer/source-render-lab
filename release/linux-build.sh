@@ -15,11 +15,15 @@ command -v zig > /dev/null && command -v cargo-zigbuild > /dev/null || { echo "l
 
 # One-word compilers for the game-side build scripts, which take CC, CXX and SRL_BUILD_OUT.
 mkdir -p "$l/tools/cc"
-printf '#!/bin/sh\nexec zig cc -target x86_64-linux-gnu.%s "$@"\n' "$glibc" > "$l/tools/cc/cc"
-printf '#!/bin/sh\nexec zig c++ -target x86_64-linux-gnu.%s "$@"\n' "$glibc" > "$l/tools/cc/c++"
+# The build machine's folders out of the recorded source paths (the download holds nothing personal).
+maps="-ffile-prefix-map=$l=/build -ffile-prefix-map=$here=/srl"
+printf '#!/bin/sh\nexec zig cc -target x86_64-linux-gnu.%s %s "$@"\n' "$glibc" "$maps" > "$l/tools/cc/cc"
+printf '#!/bin/sh\nexec zig c++ -target x86_64-linux-gnu.%s %s "$@"\n' "$glibc" "$maps" > "$l/tools/cc/c++"
 chmod +x "$l/tools/cc/cc" "$l/tools/cc/c++"
 
 cd "$here"
+cargo_home=${CARGO_HOME:-$HOME/.cargo}
+export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$here=/srl --remap-path-prefix=$l=/build"
 CARGO_TARGET_DIR="$l/target" cargo zigbuild --release --target "$target.$glibc" \
     -p srl-render-app -p runner -p editor -p capture --bins --lib
 

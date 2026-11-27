@@ -36,7 +36,8 @@ g=css/cstrike/addons
 mkdir -p "$stage/$g/srl_tickrate"
 cp "$bin/srl_tickrate.dll" "$stage/$g/srl_tickrate/"
 rsync -a --exclude='*.so' --exclude=linux64 "$g/metamod/" "$stage/$g/metamod/"
-rsync -a --exclude='*.so' --exclude=scripting --exclude=logs "$g/sourcemod/" "$stage/$g/sourcemod/"
+# GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does.
+rsync -a --exclude='*.so' --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' "$g/sourcemod/" "$stage/$g/sourcemod/"
 mkdir -p "$stage/css/cstrike/maps"
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
@@ -62,5 +63,8 @@ if $test_round; then
 fi
 
 rm -f "$zip_out"
-(cd "$w/package" && zip -qr "$zip_out" source-render-lab)
+# -X: no owner ids or other extra attributes in the zip.
+(cd "$w/package" && zip -qrX "$zip_out" source-render-lab)
 echo "wrote $zip_out ($(du -h "$zip_out" | cut -f1))"
+# Nothing that identifies who or what built it (docs/release.md); a test round's zip holds private files on purpose.
+$test_round || release/check-download.sh "$zip_out" "$w"
