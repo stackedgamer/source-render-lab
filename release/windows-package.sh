@@ -36,8 +36,10 @@ g=css/cstrike/addons
 mkdir -p "$stage/$g/srl_tickrate"
 cp "$bin/srl_tickrate.dll" "$stage/$g/srl_tickrate/"
 rsync -a --exclude='*.so' --exclude=linux64 "$g/metamod/" "$stage/$g/metamod/"
-# GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does.
-rsync -a --exclude='*.so' --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' "$g/sourcemod/" "$stage/$g/sourcemod/"
+# GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does. data/: what SourceMod
+# writes while running (its preferences database, the admin cache), made again when missing.
+rsync -a --exclude='*.so' --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' \
+    --exclude='/data/sqlite/*' --exclude=/data/admin_cache_dump.txt "$g/sourcemod/" "$stage/$g/sourcemod/"
 mkdir -p "$stage/css/cstrike/maps"
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
