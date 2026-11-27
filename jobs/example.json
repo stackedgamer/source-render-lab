@@ -1,0 +1,88 @@
+{
+  "_about": "An example job file. Each job is one video; settings left out use the defaults. Change a setting for every job in defaults, or for one job in the job itself. Paths are relative to this file. Settings: docs/runner.md; camera paths: docs/camera.md.",
+  "defaults": {},
+  "jobs": [
+    {
+      "input": "../data/run.replay",
+      "output": "../out/jobs/example/replay.mkv",
+      "end": 6
+    },
+    {
+      "input": "../data/demos/my-demo.dem",
+      "output": "../out/jobs/example/demo.mkv",
+      "start": 3000,
+      "end": 5000
+    },
+    {
+      "input": "../data/demos/sourcetv.dem",
+      "output": "../out/jobs/example/player.mkv",
+      "start": 99500,
+      "end": 101000,
+      "player": "<a name or SteamID>"
+    },
+    {
+      "name": "camera path",
+      "input": "../data/run.replay",
+      "output": "../out/jobs/example/camera.mkv",
+      "start": 81,
+      "end": 90.9,
+      "camera": [
+        {
+          "t": 0,
+          "preset": "chase",
+          "distance": 150,
+          "height": 55
+        },
+        {
+          "t": 4.0,
+          "preset": "chase",
+          "distance": 150,
+          "height": 55
+        },
+        {
+          "t": 5.6,
+          "preset": "orbit",
+          "distance": 170,
+          "height": 80,
+          "turns": 0.2
+        },
+        {
+          "t": 7.5,
+          "preset": "orbit",
+          "distance": 210,
+          "height": 105,
+          "turns": 0.2,
+          "fov": 80
+        },
+        {
+          "t": 8.8,
+          "preset": "chase",
+          "distance": 140,
+          "height": 55
+        }
+      ],
+      "speed": [
+        {
+          "t": 0,
+          "speed": 1
+        },
+        {
+          "t": 4.8,
+          "speed": 1
+        },
+        {
+          "t": 5.4,
+          "speed": 0.3
+        },
+        {
+          "t": 7.2,
+          "speed": 0.3
+        },
+        {
+          "t": 8.0,
+          "speed": 1
+        }
+      ]
+    }
+  ]
+}

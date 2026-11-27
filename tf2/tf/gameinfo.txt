@@ -1,0 +1,51 @@
+// Source Render Lab: a separate TF2 game folder. Started with -game
+// pointing here, the game loads TF2's content read-only and writes everything
+// (config, movies, logs) into this folder, never into the real tf/.
+"GameInfo"
+{
+	game	"Team Fortress 2"
+	type multiplayer_only
+	nomodels 1
+	nohimodel 1
+	nocrosshair 0
+	nodegraph 0
+	advcrosshair 1
+	supportsvr 1
+
+	FileSystem
+	{
+		SteamAppId				440
+		SearchPaths
+		{
+			// This folder first; all writes go here.
+			mod+mod_write+default_write_path+game+game_write	|gameinfo_path|.
+
+			game+mod+custom_mod	tf/custom/*
+
+			game_lv				tf/tf2_lv.vpk
+			game+mod			tf/tf2_textures.vpk
+			game+mod			tf/tf2_sound_vo_english.vpk
+			game+mod			tf/tf2_sound_misc.vpk
+			game+mod+vgui		tf/tf2_misc.vpk
+			game				|all_source_engine_paths|hl2/hl2_textures.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_vo_english.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_misc.vpk
+			game+vgui			|all_source_engine_paths|hl2/hl2_misc.vpk
+			platform+vgui		|all_source_engine_paths|platform/platform_misc.vpk
+
+			// The real game's loose files and binaries, read only.
+			game				tf
+			// Metamod:Source runs as the game DLL (it loads the real server.so from the
+			// next gamebin line), so srl_tickrate loads during DLLInit (as in css/cstrike).
+			gamebin				|gameinfo_path|addons/metamod/bin
+			// Windows: Metamod 1.12's loader looks for server.dll in <gamebin>/, not x64/.
+			gamebin				tf/bin/x64
+			gamebin				tf/bin
+			game				|all_source_engine_paths|hl2
+			platform			|all_source_engine_paths|platform
+
+			game+download		|gameinfo_path|download
+			game				tf/download
+		}
+	}
+}

@@ -1,0 +1,126 @@
+// The selected clip's position, size and opacity: a row in the clip column and
+// its own page (side_page.slint), a slider each and a ◆ that animates it.
+import { Theme, Button, Slider, Toggle, KeyFocus } from "../widgets.slint";
+import { EditorState } from "state.slint";
+import { SummaryRow, SidePage, Group } from "side_page.slint";
+
+// ◆: filled when a key is at the playhead, outlined when the setting has keys elsewhere.
+export component KeyButton inherits Rectangle {
+    in property <int> state;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    Path {
+        width: 12px;
+        height: 12px;
+        viewbox-width: 2;
+        viewbox-height: 2;
+        commands: "M 1 0 L 2 1 L 1 2 L 0 1 Z";
+        fill: root.state == 2 ? Theme.accent : transparent;
+        stroke: root.state > 0 ? Theme.accent : (touch.has-hover ? Theme.muted : Theme.faint);
+        stroke-width: 1.5px;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+component PlaceRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> which;
+    in property <string> unit: " %";
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> step: 1;
+    height: 32px;
+    spacing: 8px;
+    Text { text: root.label; font-size: 13px; color: Theme.muted; vertical-alignment: center; width: 56px; }
+    slider := Slider {
+        y: (parent.height - self.height) / 2;
+        horizontal-stretch: 1;
+        width: 112px;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        value: EditorState.place-values[root.which];
+        moving(v) => { EditorState.place-set(root.which, v, false); }
+        changed(v) => { EditorState.place-set(root.which, v, true); }
+    }
+    Text {
+        text: Math.round(slider.shown) + root.unit;
+        font-size: 12.5px;
+        font-family: Theme.mono;
+        vertical-alignment: center;
+        width: 48px;
+        horizontal-alignment: right;
+    }
+    KeyButton {
+        y: (parent.height - self.height) / 2;
+        state: EditorState.place-keys[root.which];
+        clicked => { EditorState.place-key(root.which); }
+    }
+}
+
+// The row in the clip column.
+export component PlacementRow inherits SummaryRow {
+    title: "Position and size";
+    changed: EditorState.place-changed;
+    summary: EditorState.place-summary;
+    unchanged: "Full picture, in place";
+    page: 2;
+    reset => { EditorState.place-reset(); }
+}
+
+// Its own page.
+export component PlacementPage inherits SidePage {
+    title: "Position and size";
+    can-reset: EditorState.place-changed;
+    reset => { EditorState.place-reset(); }
+    Text {
+        text: EditorState.sel-title ? "Drag the text in the picture to move it." : "Drag the picture in the viewer to move it.";
+        wrap: word-wrap;
+        font-size: 11.5px;
+        color: Theme.faint;
+    }
+    PlaceRow { label: "X"; which: 0; minimum: -100; maximum: 100; }
+    PlaceRow { label: "Y"; which: 1; minimum: -100; maximum: 100; }
+    PlaceRow { label: "Size"; which: 2; minimum: 5; maximum: 400; }
+    PlaceRow { label: "Opacity"; which: 3; minimum: 0; maximum: 100; }
+    Group { text: "Animate"; }
+    Text {
+        text: "To make it move: put the playhead where the move starts and click the diamond by a setting. Move the playhead on and change the setting: it glides between the two. Click a filled diamond to take it away.";
+        wrap: word-wrap;
+        font-size: 11.5px;
+        color: Theme.faint;
+    }
+    HorizontalLayout {
+        padding-top: 4px;
+        spacing: 6px;
+        alignment: start;
+        Button { icon: "◀"; text: "Previous key"; small: true; enabled: EditorState.key-before; clicked => { EditorState.key-jump(-1); } }
+        Button { text: "Next key"; icon-after: "▶"; small: true; enabled: EditorState.key-after; clicked => { EditorState.key-jump(1); } }
+    }
+    // Only once it moves: one switch, nothing per point.
+    if EditorState.place-animated: HorizontalLayout {
+        padding-top: 6px;
+        spacing: 8px;
+        height: 32px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text { text: "Smooth"; font-size: 13px; color: Theme.muted; }
+            Text {
+                text: EditorState.place-smooth ? "Starts and stops gently" : "Straight lines, steady speed";
+                font-size: 11.5px;
+                color: Theme.faint;
+            }
+        }
+        Toggle {
+            y: (parent.height - self.height) / 2;
+            on: EditorState.place-smooth;
+            toggled => { EditorState.set-smooth(!EditorState.place-smooth); }
+        }
+    }
+}

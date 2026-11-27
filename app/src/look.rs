@@ -1,0 +1,216 @@
+// Depth of field, distance haze, light shafts and bounced light, the app's switches for the capture layer's effects beyond ambient occlusion: as job file settings, and the haze's and shafts' colours.
+
+use crate::Settings;
+use serde_json::Value;
+use slint::Color;
+
+/// A colour left to the game: the haze's the sky's, the shafts' the map's sun's.
+pub(crate) const AUTO: Color = Color::from_argb_u8(0, 0, 0, 0);
+
+/// The runner's names for them, as the saved file keeps them.
+pub(crate) const KEYS: [&str; 9] = [
+    "depth_of_field",
+    "depth_of_field_focus",
+    "haze",
+    "haze_start",
+    "haze_colour",
+    "light_shafts",
+    "light_shafts_length",
+    "light_shafts_colour",
+    "bounce_light",
+];
+
+fn round(v: f32) -> f64 {
+    (v as f64 * 1000.0).round() / 1000.0
+}
+
+fn focus(s: &Settings) -> Value {
+    if s.dof_focus > 0.0 {
+        round(s.dof_focus).into()
+    } else {
+        "auto".into()
+    }
+}
+
+/// "rrggbb", or "auto" for AUTO (any colour with no alpha).
+fn colour_value(c: Color) -> Value {
+    if c.alpha() == 0 {
+        "auto".into()
+    } else {
+        format!("{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue()).into()
+    }
+}
+
+fn colour(s: &Settings) -> Value {
+    colour_value(s.haze_colour)
+}
+
+fn shaft_colour(s: &Settings) -> Value {
+    colour_value(s.shafts_colour)
+}
+
+/// A saved "rrggbb" (or "#rrggbb"), or "auto".
+fn read_colour(v: &Value, auto: bool) -> Result<Color, String> {
+    if auto {
+        return Ok(AUTO);
+    }
+    let hex = v.as_str().map(|t| t.trim().trim_start_matches('#')).unwrap_or("");
+    match u32::from_str_radix(hex, 16) {
+        Ok(n) if hex.len() == 6 => Ok(Color::from_rgb_u8((n >> 16) as u8, (n >> 8) as u8, n as u8)),
+        _ => Err("auto or a colour as rrggbb".into()),
+    }
+}
+
+/// What a render's job gets: only the effects that are on.
+pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
+    let mut v = vec![];
+    if s.dof {
+        v.push(("depth_of_field", round(s.dof_strength).into()));
+        v.push(("depth_of_field_focus", focus(s)));
+    }
+    if s.haze {
+        v.push(("haze", round(s.haze_density).into()));
+        v.push(("haze_start", round(s.haze_start).into()));
+        v.push(("haze_colour", colour(s)));
+    }
+    if s.shafts {
+        v.push(("light_shafts", round(s.shafts_strength).into()));
+        v.push(("light_shafts_length", round(s.shafts_length).into()));
+        v.push(("light_shafts_colour", shaft_colour(s)));
+    }
+    if s.bounce {
+        v.push(("bounce_light", round(s.bounce_strength).into()));
+    }
+    v
+}
+
+/// The saved file's: those whose bit is in `mask` (settings.rs), a switch as its strength (0 = off).
+pub(crate) fn saved(s: &Settings, mask: u64) -> Vec<(&'static str, Value)> {
+    let has = |bit: u32| mask & (1 << bit) != 0;
+    let mut v = vec![];
+    if has(19) {
+        v.push(("depth_of_field", (if s.dof { round(s.dof_strength) } else { 0.0 }).into()));
+    }
+    if has(20) {
+        v.push(("depth_of_field_focus", focus(s)));
+    }
+    if has(21) {
+        v.push(("haze", (if s.haze { round(s.haze_density) } else { 0.0 }).into()));
+    }
+    if has(22) {
+        v.push(("haze_start", round(s.haze_start).into()));
+    }
+    if has(23) {
+        v.push(("haze_colour", colour(s)));
+    }
+    if has(24) {
+        v.push(("light_shafts", (if s.shafts { round(s.shafts_strength) } else { 0.0 }).into()));
+    }
+    if has(25) {
+        v.push(("light_shafts_length", round(s.shafts_length).into()));
+    }
+    if has(26) {
+        v.push(("light_shafts_colour", shaft_colour(s)));
+    }
+    if has(30) {
+        v.push(("bounce_light", (if s.bounce { round(s.bounce_strength) } else { 0.0 }).into()));
+    }
+    v
+}
+
+/// One of `KEYS` from the saved file; the field's bit, or what it should be.
+pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String> {
+    let auto = v.as_str().is_some_and(|t| t.eq_ignore_ascii_case("auto"));
+    let num = |what: &str| v.as_f64().map(|n| n as f32).ok_or_else(|| what.to_string());
+    Ok(match key {
+        "depth_of_field" => {
+            let n = num("a strength, 0 = off")?;
+            s.dof = n > 0.0;
+            if s.dof {
+                s.dof_strength = n.clamp(0.5, 4.0);
+            }
+            19
+        }
+        "depth_of_field_focus" => {
+            s.dof_focus = if auto { 0.0 } else { num("a distance in game units, or auto")?.clamp(8.0, 65536.0) };
+            20
+        }
+        "haze" => {
+            let n = num("a density, 0 = off")?;
+            s.haze = n > 0.0;
+            if s.haze {
+                s.haze_density = n.clamp(0.05, 16.0);
+            }
+            21
+        }
+        "haze_start" => {
+            s.haze_start = num("a distance in game units")?.clamp(0.0, 65536.0);
+            22
+        }
+        "light_shafts" => {
+            let n = num("a strength, 0 = off")?;
+            s.shafts = n > 0.0;
+            if s.shafts {
+                s.shafts_strength = n.clamp(0.25, 4.0);
+            }
+            24
+        }
+        "light_shafts_length" => {
+            s.shafts_length = num("0.1 to 1 of the way to the sun")?.clamp(0.1, 1.0);
+            25
+        }
+        "bounce_light" => {
+            let n = num("a strength, 0 = off")?;
+            s.bounce = n > 0.0;
+            if s.bounce {
+                s.bounce_strength = n.clamp(0.25, 4.0);
+            }
+            30
+        }
+        "light_shafts_colour" => {
+            s.shafts_colour = read_colour(v, auto)?;
+            26
+        }
+        _ => {
+            s.haze_colour = read_colour(v, auto)?;
+            23
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_settings_read_back() {
+        let mut s = crate::settings::default_settings();
+        s.dof = true;
+        s.dof_strength = 3.0;
+        s.dof_focus = 400.0;
+        s.haze = true;
+        s.haze_colour = Color::from_rgb_u8(0x12, 0x34, 0x56);
+        s.shafts = true;
+        s.shafts_strength = 1.5;
+        s.shafts_length = 0.7;
+        s.shafts_colour = Color::from_rgb_u8(0xff, 0xd8, 0x90);
+        s.bounce = true;
+        s.bounce_strength = 2.5;
+        let mut back = crate::settings::default_settings();
+        for (k, v) in saved(&s, u64::MAX) {
+            read(&mut back, k, &v).unwrap();
+        }
+        assert!(back.dof && back.dof_strength == 3.0 && back.dof_focus == 400.0);
+        assert!(back.haze && back.haze_colour == s.haze_colour && back.haze_density == s.haze_density);
+        assert!(
+            back.shafts
+                && back.shafts_strength == 1.5
+                && back.shafts_length == 0.7
+                && back.shafts_colour == s.shafts_colour
+        );
+        assert!(back.bounce && back.bounce_strength == 2.5);
+        assert!(job(&crate::settings::default_settings()).is_empty(), "off by default: nothing in the job");
+        assert!(read(&mut back, "haze_colour", &Value::from("12345")).is_err());
+        assert!(read(&mut back, "haze_colour", &Value::from("auto")).is_ok() && back.haze_colour == AUTO);
+    }
+}

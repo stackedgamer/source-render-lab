@@ -1,0 +1,31 @@
+// The timeline's right-click menu: on a clip Copy, Cut, Paste here, Split
+// here, Delete; on an empty track Paste here. `at`: the time clicked.
+import { Theme, MenuItem, MenuDivider } from "../widgets.slint";
+import { EditorState } from "state.slint";
+
+export component ClipMenu inherits PopupWindow {
+    in property <float> at;
+    in property <bool> on-clip;
+    width: 180px;
+    Rectangle {
+        background: Theme.panel;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: Theme.line-2;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000080;
+        VerticalLayout {
+            padding: 4px;
+            if root.on-clip: MenuItem { text: "Copy"; hint: "Ctrl+C"; clicked => { EditorState.copy(); } }
+            if root.on-clip: MenuItem { text: "Cut"; hint: "Ctrl+X"; clicked => { EditorState.cut(); } }
+            MenuItem {
+                text: EditorState.can-paste ? "Paste here" : "Paste here (nothing copied)";
+                hint: "Ctrl+V";
+                clicked => { if EditorState.can-paste { EditorState.paste(root.at); } }
+            }
+            if root.on-clip: MenuDivider { }
+            if root.on-clip: MenuItem { text: "Split here"; hint: "S"; clicked => { EditorState.seek(root.at, true); EditorState.split(); } }
+            if root.on-clip: MenuItem { text: "Delete"; hint: "Delete"; clicked => { EditorState.delete(false); } }
+        }
+    }
+}

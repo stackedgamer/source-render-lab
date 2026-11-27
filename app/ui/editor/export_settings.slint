@@ -1,0 +1,169 @@
+// The export at the bottom of the right column: a preset, a line saying what
+// it makes, "Settings ›" for its own page (format, codec, colours, quality or
+// a size, picture size, frame rate, sound), and Export with its progress.
+import { Theme, Button, Seg, NumberField, SectionTitle } from "../widgets.slint";
+import { EditorState } from "state.slint";
+import { SidePage, Group, Link } from "side_page.slint";
+
+// What the settings make, in one line.
+component Summary inherits Text {
+    text: (EditorState.export-codec == 0 ? "HEVC " : "H.264 ") + (EditorState.export-mp4 ? ".mp4" : ".mkv")
+        + (EditorState.export-ten-bit ? ", 10-bit" : "")
+        + (EditorState.export-quality == 0 ? ", good quality"
+            : EditorState.export-quality == 1 ? ", high quality"
+            : EditorState.export-quality == 2 ? " at the renders' quality"
+            : " under " + EditorState.size-mb + " MB")
+        + (EditorState.export-height == 1 ? ", 1080p" : EditorState.export-height == 2 ? ", 720p" : EditorState.export-height == 3 ? ", 480p" : "")
+        + (EditorState.export-fps == 0 ? ", 30 fps" : EditorState.export-fps == 1 ? ", 60 fps" : EditorState.export-fps == 2 ? ", 120 fps" : "");
+    font-size: 11.5px;
+    color: Theme.faint;
+    overflow: elide;
+}
+
+component SizeLimit inherits HorizontalLayout {
+    spacing: 8px;
+    height: 36px;
+    Text { text: "Size limit (MB)"; font-size: 13px; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+    NumberField {
+        value: EditorState.size-mb;
+        committed(v) => { EditorState.size-mb = Math.max(1, Math.round(v)); }
+    }
+}
+
+export component ExportPanel inherits VerticalLayout {
+    spacing: 10px;
+    SectionTitle { text: "Export"; }
+    Seg {
+        options: ["YouTube", "Original", "Size limit"];
+        current: EditorState.preset();
+        picked(i) => { EditorState.pick-preset(i); }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        if EditorState.preset() < 0: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.accent;
+        }
+        Summary { horizontal-stretch: 1; vertical-alignment: center; }
+        Link { text: "Settings ›"; clicked => { EditorState.page = 3; } }
+    }
+    if EditorState.export-quality == 3: SizeLimit { }
+    if EditorState.range-on: HorizontalLayout {
+        spacing: 8px;
+        Text {
+            text: "Only the marked part: " + EditorState.range-label;
+            font-size: 11.5px;
+            color: Theme.accent;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+        }
+        Link { text: "all"; clicked => { EditorState.range-clear(); } }
+    }
+    if !EditorState.exporting: Button {
+        text: "Export…";
+        primary: true;
+        enabled: EditorState.clips.length > 0;
+        clicked => { EditorState.export(); }
+    }
+    if EditorState.exporting: HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 8px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 4px;
+            background: Theme.line-2;
+            Rectangle { x: 0; width: parent.width * EditorState.export-progress; border-radius: 4px; background: Theme.accent; }
+        }
+        Button { text: "Stop"; small: true; clicked => { EditorState.stop-export(); } }
+    }
+    if EditorState.export-note != "": Text {
+        text: EditorState.export-note;
+        wrap: word-wrap;
+        font-size: 12px;
+        color: Theme.muted;
+    }
+}
+
+// A help line under a choice.
+component Help inherits Text {
+    wrap: word-wrap;
+    font-size: 11.5px;
+    color: Theme.faint;
+}
+
+// Its own page: every setting, starting from the preset.
+export component ExportPage inherits SidePage {
+    title: "Export settings";
+    back: "‹ Back";
+    can-reset: EditorState.preset() < 0;
+    reset => { EditorState.pick-preset(0); }
+    Help { text: "A preset fills these in; change any of them to make your own. Frame rate is your own choice."; }
+    Group { text: "File type"; }
+    Seg {
+        options: [".mp4", ".mkv"];
+        current: EditorState.export-mp4 ? 0 : 1;
+        picked(i) => { EditorState.export-mp4 = i == 0; }
+    }
+    Help { text: ".mp4 plays anywhere and on the web; .mkv suits keeping."; }
+    Group { text: "Video"; }
+    Seg {
+        options: ["H.264", "HEVC"];
+        current: EditorState.export-codec == 1 ? 0 : 1;
+        picked(i) => {
+            EditorState.export-codec = i == 0 ? 1 : 0;
+            if i == 0 { EditorState.export-ten-bit = false; }
+        }
+    }
+    Help { text: "H.264 plays everywhere; HEVC is smaller at the same quality."; }
+    Group { text: "Colours"; }
+    Seg {
+        options: ["8-bit", "10-bit"];
+        current: EditorState.export-ten-bit ? 1 : 0;
+        picked(i) => {
+            EditorState.export-ten-bit = i == 1;
+            if i == 1 { EditorState.export-codec = 0; }
+        }
+    }
+    Help { text: "10-bit keeps skies, fog and dark gradients smooth, without bands. It needs HEVC; YouTube and most players take it."; }
+    Group { text: "Quality"; }
+    Seg {
+        options: ["Good", "High", "Original", "Size limit"];
+        current: EditorState.export-quality;
+        picked(i) => { EditorState.export-quality = i; }
+    }
+    if EditorState.export-quality == 3: SizeLimit { }
+    Help {
+        text: EditorState.export-quality == 0 ? "Looks the same to most eyes; around 40 % of Original's size."
+            : EditorState.export-quality == 1 ? "Hard to tell from Original; around 60 % of its size. Good for uploading."
+            : EditorState.export-quality == 2 ? "The renders' own quality, near lossless. Very big files; only for keeping or editing elsewhere."
+            : "Lowers the quality until it fits (Discord: 10 MB).";
+    }
+    Group { text: "Picture size"; }
+    Seg {
+        options: ["As edited", "1080p", "720p", "480p"];
+        current: EditorState.export-height;
+        picked(i) => { EditorState.export-height = i; }
+    }
+    Help { text: "Smaller sizes only scale down; never up."; }
+    Group { text: "Frame rate"; }
+    Seg {
+        options: ["30", "60", "120", "As edited"];
+        current: EditorState.export-fps;
+        picked(i) => { EditorState.export-fps = i; }
+    }
+    Help {
+        text: EditorState.export-fps == 3 ? "The timeline's own rate (its first video's)."
+            : "Frames per second. Below the renders' rate, frames are left out; above it, repeated.";
+    }
+    Group { text: "Sound"; }
+    Seg {
+        options: ["128 kbit/s", "192 kbit/s", "320 kbit/s"];
+        current: EditorState.export-audio;
+        picked(i) => { EditorState.export-audio = i; }
+    }
+}

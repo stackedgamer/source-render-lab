@@ -1,0 +1,236 @@
+// The Source Render Lab window: the header, the Render and Edit screens.
+// Layout from app-mockup/: queue | preview | settings, plus an Edit screen.
+import { ScrollView, Palette } from "std-widgets.slint";
+import "../../runner/fonts/Play-Regular.ttf";
+import "../../runner/fonts/Play-Bold.ttf";
+import "../fonts/DejaVuSans.ttf";
+import "../fonts/DejaVuSansMono.ttf";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, KeyFocus, Info, InfoCard } from "widgets.slint";
+export { Theme }
+
+import { AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane } from "state.slint";
+import { QueueColumn } from "queue.slint";
+import { PreviewColumn } from "preview.slint";
+import { SettingsColumn } from "settings.slint";
+import { EditorScreen } from "editor/editor.slint";
+import { CameraScreen } from "editor/camera_screen.slint";
+import { LaunchScreen } from "launch.slint";
+import { EditorState, TlClip, BinItem } from "editor/state.slint";
+import { CameraState, CamShot, CamSection } from "editor/camera_state.slint";
+export { Info, AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane, EditorState, TlClip, BinItem, CameraState, CamShot, CamSection }
+export component AppWindow inherits Window {
+    title: "Source Render Lab";
+    icon: @image-url("../../branding/icon-256.png");
+    preferred-width: 1440px;
+    preferred-height: 900px;
+    min-width: 1100px;
+    min-height: 700px;
+    background: Theme.bg;
+    default-font-size: 14px;
+    init => { Palette.color-scheme = ColorScheme.dark; }
+
+    // closes the colour picker and the font list when the settings page changes
+    property <int> page-watch: AppState.page;
+    changed page-watch => { AppState.color-open = false; AppState.font-choosing = false; }
+
+    // The keyboard: shortcuts for the edit screen (the usual editors' keys).
+    // The scope wraps the whole window, so it never covers anything: a press
+    // reaches the control under it first, and only a press on empty space
+    // focuses the scope. Keys a focused text field doesn't take come up here
+    // too (Ctrl+S while typing a title). Esc leaves a text field; pressing a
+    // control gives the keys back as well (KeyFocus, widgets.slint).
+    forward-focus: keys-scope;
+    property <int> keys-back: KeyFocus.back;
+    changed keys-back => { keys-scope.focus(); }
+    keys-scope := FocusScope {
+        key-pressed(ev) => {
+            if ev.text == Key.Escape {
+                if Info.open { Info.open = false; }
+                else if CameraState.open && CameraState.previewing { CameraState.stop-preview(); }
+                else if CameraState.open { CameraState.select(-1, -1); }
+                keys-scope.focus();
+                return accept;
+            }
+            if AppState.mode == 0 { return reject; }
+            // The Camera page: its own undo and Delete, the arrows and , . to step, and with the game open K, Space, Up / Down (the step); the rest is the edit's.
+            if CameraState.open {
+                if !ev.modifiers.control && (ev.text == "k" || ev.text == "K") { CameraState.set-key(); return accept; }
+                if ev.text == " " && CameraState.live-ready { CameraState.preview(); return accept; }
+                if ev.text == Key.LeftArrow || ev.text == Key.RightArrow {
+                    CameraState.step(ev.text == Key.LeftArrow ? -1 : 1, ev.modifiers.shift, false);
+                    return accept;
+                }
+                if ev.text == "," || ev.text == "." { CameraState.step(ev.text == "," ? -1 : 1, false, true); return accept; }
+                if CameraState.live-ready && (ev.text == Key.UpArrow || ev.text == Key.DownArrow) {
+                    CameraState.step-size(ev.text == Key.UpArrow ? 1 : -1);
+                    return accept;
+                }
+                if ev.modifiers.control && (ev.text == "z" || ev.text == "Z") {
+                    if ev.modifiers.shift { CameraState.redo(); } else { CameraState.undo(); }
+                    return accept;
+                }
+                if ev.modifiers.control && ev.text == "y" { CameraState.redo(); return accept; }
+                if ev.modifiers.control && (ev.text == "s" || ev.text == "S") { EditorState.save(); return accept; }
+                if ev.text == Key.Delete || ev.text == Key.Backspace { CameraState.delete(); return accept; }
+                return reject;
+            }
+            if ev.modifiers.control {
+                if ev.text == "z" || ev.text == "Z" {
+                    if ev.modifiers.shift { EditorState.redo(); } else { EditorState.undo(); }
+                    return accept;
+                }
+                if ev.text == "y" { EditorState.redo(); return accept; }
+                if ev.text == "s" || ev.text == "S" { EditorState.save(); return accept; }
+                if ev.text == "t" || ev.text == "T" { EditorState.crossfade(); return accept; }
+                if ev.text == "l" || ev.text == "L" { EditorState.link-toggle(); return accept; }
+                if ev.text == "c" || ev.text == "C" { EditorState.copy(); return accept; }
+                if ev.text == "x" || ev.text == "X" { EditorState.cut(); return accept; }
+                if ev.text == "v" || ev.text == "V" { EditorState.paste(-1); return accept; }
+                return reject;
+            }
+            if ev.text == " " { EditorState.play-pause(); return accept; }
+            if ev.text == "k" || ev.text == "K" { if EditorState.playing { EditorState.play-pause(); } return accept; }
+            if ev.text == "l" || ev.text == "L" { if !EditorState.playing { EditorState.play-pause(); } return accept; }
+            if ev.text == "j" || ev.text == "J" { EditorState.jump(-1); return accept; }
+            if ev.text == Key.LeftArrow { EditorState.step(-1); return accept; }
+            if ev.text == Key.RightArrow { EditorState.step(1); return accept; }
+            if ev.text == Key.Home { EditorState.seek(0, true); return accept; }
+            if ev.text == Key.End { EditorState.seek(EditorState.duration, true); return accept; }
+            if ev.text == "s" || ev.text == "S" { EditorState.split(); return accept; }
+            if ev.text == "t" || ev.text == "T" { EditorState.add-title(); return accept; }
+            if ev.text == "e" || ev.text == "E" { EditorState.effects-toggle(); return accept; }
+            if ev.text == "i" || ev.text == "I" { EditorState.range-in(); return accept; }
+            if ev.text == "o" || ev.text == "O" { EditorState.range-out(); return accept; }
+            if ev.text == Key.Delete || ev.text == Key.Backspace { EditorState.delete(ev.modifiers.shift); return accept; }
+            if ev.text == "+" || ev.text == "=" { EditorState.zoom(1.25, EditorState.playhead); return accept; }
+            if ev.text == "-" { EditorState.zoom(0.8, EditorState.playhead); return accept; }
+            reject
+        }
+
+        if AppState.loaded: VerticalLayout {
+            // ------------------------------------------------------------ title bar
+            Rectangle {
+                height: 44px;
+                background: Theme.panel;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 14px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: center;
+                        Image {
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - self.height) / 2;
+                            source: @image-url("../../branding/icon-64.png");
+                        }
+                        Text { text: "Source Render Lab"; font-weight: 700; vertical-alignment: center; }
+                    }
+                    Seg {
+                        y: (parent.height - self.height) / 2;
+                        options: ["Render", "Edit"];
+                        current: AppState.mode;
+                        picked(i) => {
+                            // Leaving the Camera page opened from the queue closes it (and its game), else Edit would show it.
+                            if CameraState.open && CameraState.from-queue { CameraState.close-page(); }
+                            AppState.mode = i;
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if AppState.update-version != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { KeyFocus.back += 1; AppState.open-update(AppState.update-url); }
+                                Text { text: "Update " + AppState.update-version + " available"; font-size: 12px; color: Theme.accent; vertical-alignment: center; }
+                            }
+                            TouchArea {
+                                width: 16px;
+                                mouse-cursor: pointer;
+                                clicked => { KeyFocus.back += 1; AppState.hide-update(); }
+                                Text { text: "✕"; font-family: Theme.symbols; font-size: 11px; color: Theme.muted; vertical-alignment: center; horizontal-alignment: center; }
+                            }
+                        }
+                    }
+                    if AppState.game-status != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 24px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.line-2;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            Text { text: AppState.game-status; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+                        }
+                    }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+            }
+
+            // ------------------------------------------------------------ render screen
+            if AppState.mode == 0: HorizontalLayout {
+                // ---------------- queue
+                QueueColumn { }
+
+                // ---------------- preview
+                PreviewColumn { }
+
+                // ---------------- settings
+                SettingsColumn { }
+            }
+
+            // ------------------------------------------------------------ edit screen
+            if AppState.mode == 1: EditorScreen { }
+
+            // ------------------------------------------------------------ the Camera page from a queue row
+            if AppState.mode == 2: CameraScreen { }
+        }
+    }
+
+    if !AppState.loaded: LaunchScreen { }
+
+    // files held over the window (file_drop.rs)
+    if AppState.drop-hint != "": Rectangle {
+        background: #0f111499;
+        border-width: 2px;
+        border-color: Theme.accent;
+        Rectangle {
+            width: drop-text.preferred-width + 36px;
+            height: 48px;
+            border-radius: 12px;
+            background: Theme.panel-2;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            drop-text := Text { text: AppState.drop-hint; font-size: 15px; }
+        }
+    }
+
+    // toast
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: AppState.toast != "" ? parent.height - self.height - 24px : parent.height + 10px;
+        width: toast-text.preferred-width + 28px;
+        height: 38px;
+        border-radius: 10px;
+        background: Theme.panel-2;
+        border-width: 1px;
+        border-color: Theme.line-2;
+        opacity: AppState.toast != "" ? 1 : 0;
+        animate y, opacity { duration: 250ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        toast-text := Text { text: AppState.toast; font-size: 13px; }
+    }
+
+    // the info card (an InfoDot's ?)
+    if Info.open: InfoCard { }
+}

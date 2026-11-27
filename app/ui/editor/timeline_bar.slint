@@ -1,0 +1,51 @@
+// Above the timeline: play/pause, the time, playback's frame rate, the edit
+// buttons (split, delete, title, crossfade, link, undo, redo) and zoom.
+import { Theme, Button, KeyFocus } from "../widgets.slint";
+import { EditorState } from "state.slint";
+
+component PlayButton inherits Rectangle {
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: touch.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    if !EditorState.playing: Path {
+        width: 12px;
+        height: 14px;
+        x: 14px;
+        fill: Theme.accent-ink;
+        commands: "M 0 0 L 12 7 L 0 14 Z";
+    }
+    if EditorState.playing: HorizontalLayout {
+        width: 12px;
+        height: 14px;
+        spacing: 4px;
+        Rectangle { background: Theme.accent-ink; border-radius: 1px; }
+        Rectangle { background: Theme.accent-ink; border-radius: 1px; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { EditorState.play-pause(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+export component TimelineBar inherits HorizontalLayout {
+    height: 50px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 8px;
+    PlayButton { y: (parent.height - self.height) / 2; }
+    Text { text: EditorState.time-label; font-family: Theme.mono; font-size: 13px; vertical-alignment: center; width: 150px; }
+    Text { text: EditorState.stats; font-size: 12px; color: Theme.faint; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    Button { text: "Split"; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.clips.length > 0; clicked => { EditorState.split(); } }
+    Button { text: "Delete"; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.selected >= 0; clicked => { EditorState.delete(false); } }
+    Button { text: "Text"; small: true; y: (parent.height - self.height) / 2; clicked => { EditorState.add-title(); } }
+    Button { text: "Crossfade"; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.clips.length > 1; clicked => { EditorState.crossfade(); } }
+    Button { text: EditorState.link-label; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.link-enabled; clicked => { EditorState.link-toggle(); } }
+    Button { text: "Undo"; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.can-undo; clicked => { EditorState.undo(); } }
+    Button { text: "Redo"; small: true; y: (parent.height - self.height) / 2; enabled: EditorState.can-redo; clicked => { EditorState.redo(); } }
+    Rectangle { width: 6px; }
+    Button { text: "−"; small: true; y: (parent.height - self.height) / 2; clicked => { EditorState.zoom(0.8, EditorState.playhead); } }
+    Button { text: "+"; small: true; y: (parent.height - self.height) / 2; clicked => { EditorState.zoom(1.25, EditorState.playhead); } }
+    Button { text: "Fit"; small: true; y: (parent.height - self.height) / 2; clicked => { EditorState.fit(); } }
+}

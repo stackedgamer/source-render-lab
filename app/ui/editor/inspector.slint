@@ -1,0 +1,193 @@
+// The right column: the selected clip (its speed, a title's text and look,
+// position and size, colour, fades, crossfade, sound), and the export.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Button, Seg, NumberField, SectionTitle } from "../widgets.slint";
+import { EditorState } from "state.slint";
+import { TitleLook, ValueRow } from "title_look.slint";
+import { PlacementRow, PlacementPage, KeyButton } from "placement.slint";
+import { ColourRow, ColourPage } from "colour.slint";
+import { LookRow, LookPage } from "look.slint";
+import { CameraRow } from "camera_column.slint";
+import { CameraState } from "camera_state.slint";
+import { ExportPanel, ExportPage } from "export_settings.slint";
+
+export component Inspector inherits Rectangle {
+    width: 320px;
+    background: Theme.panel;
+    Rectangle { x: 0; width: 1px; background: Theme.line; }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        // The clip's settings scroll; the export stays at the bottom. Its
+        // colour has a page of its own, slid in from the right (Edit ›).
+        pages := Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        ScrollView {
+          x: EditorState.page != 0 ? -parent.width : 0;
+          width: parent.width;
+          height: parent.height;
+          opacity: EditorState.page != 0 ? 0 : 1;
+          animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+          VerticalLayout {
+            alignment: start;
+            spacing: 10px;
+            // Clear of the scroll bar, which is drawn over the right edge.
+            padding-right: 14px;
+        SectionTitle { text: "Clip"; }
+        if EditorState.selected < 0: Text {
+            text: "Click a clip on the timeline to select it.";
+            wrap: word-wrap;
+            font-size: 12.5px;
+            color: Theme.faint;
+        }
+        if EditorState.selected >= 0: VerticalLayout {
+            spacing: 6px;
+            Text { text: EditorState.sel-name; font-size: 14px; font-weight: 600; overflow: elide; }
+            Text { text: EditorState.sel-place; font-size: 12.5px; color: Theme.muted; }
+            if EditorState.sel-source != "": Text { text: EditorState.sel-source; font-size: 12.5px; color: Theme.muted; }
+            if EditorState.sel-link != "": Text {
+                text: EditorState.sel-link;
+                font-size: 11.5px;
+                color: Theme.faint;
+                overflow: elide;
+            }
+            if EditorState.sel-speedable: VerticalLayout {
+                padding-top: 10px;
+                spacing: 2px;
+                SectionTitle { text: "Speed"; }
+                HorizontalLayout {
+                    height: 36px;
+                    spacing: 8px;
+                    Text { text: "Speed (%)"; font-size: 13px; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                    NumberField {
+                        value: Math.round(EditorState.sel-speed);
+                        committed(v) => { EditorState.speed-set(v); }
+                    }
+                    KeyButton {
+                        y: (parent.height - self.height) / 2;
+                        state: EditorState.speed-key;
+                        clicked => { EditorState.speed-key-toggle(); }
+                    }
+                }
+                if !EditorState.sel-placed: HorizontalLayout {
+                    spacing: 6px;
+                    Button { icon: "◀"; text: "Key"; small: true; enabled: EditorState.key-before; clicked => { EditorState.key-jump(-1); } }
+                    Button { text: "Key"; icon-after: "▶"; small: true; enabled: EditorState.key-after; clicked => { EditorState.key-jump(1); } }
+                }
+                Text {
+                    text: "Ctrl+drag an edge to stretch; its diamond ramps it.";
+                    font-size: 11.5px;
+                    color: Theme.faint;
+                }
+            }
+            if EditorState.sel-title: VerticalLayout {
+                padding-top: 10px;
+                SectionTitle { text: "Text"; }
+                TitleLook { }
+            }
+            if EditorState.sel-colourable: VerticalLayout {
+                padding-top: 10px;
+                ColourRow { }
+            }
+            if EditorState.sel-colourable: VerticalLayout {
+                padding-top: 10px;
+                LookRow { }
+            }
+            if CameraState.available: VerticalLayout {
+                padding-top: 10px;
+                CameraRow { }
+            }
+            if EditorState.sel-placed: VerticalLayout {
+                padding-top: 10px;
+                PlacementRow { }
+            }
+            if EditorState.sel-has-sound: VerticalLayout {
+                padding-top: 10px;
+                spacing: 2px;
+                SectionTitle { text: "Sound"; }
+                ValueRow {
+                    label: "Volume";
+                    value-text: Math.round(self.shown) + " %";
+                    minimum: 0; maximum: 200; step: 5;
+                    value: EditorState.sel-volume;
+                    moving(v) => { EditorState.clip-set(0, v, false); }
+                    changed(v) => { EditorState.clip-set(0, v, true); }
+                }
+                if !EditorState.sel-sound: Text {
+                    text: "Its sound clip's volume (the note on the timeline).";
+                    font-size: 11.5px;
+                    color: Theme.faint;
+                }
+            }
+            VerticalLayout {
+                padding-top: 10px;
+                spacing: 2px;
+                SectionTitle { text: "Fades"; }
+                ValueRow {
+                    label: "Fade in";
+                    value-text: Math.round(self.shown * 10) / 10 + " s";
+                    minimum: 0; maximum: Math.min(5, EditorState.sel-len); step: 0.1;
+                    value: EditorState.sel-fade-in;
+                    moving(v) => { EditorState.clip-set(1, v, false); }
+                    changed(v) => { EditorState.clip-set(1, v, true); }
+                }
+                ValueRow {
+                    label: "Fade out";
+                    value-text: Math.round(self.shown * 10) / 10 + " s";
+                    minimum: 0; maximum: Math.min(5, EditorState.sel-len); step: 0.1;
+                    value: EditorState.sel-fade-out;
+                    moving(v) => { EditorState.clip-set(2, v, false); }
+                    changed(v) => { EditorState.clip-set(2, v, true); }
+                }
+                if EditorState.sel-can-xfade: ValueRow {
+                    label: "Crossfade";
+                    value-text: Math.round(self.shown * 10) / 10 + " s";
+                    minimum: 0; maximum: 4; step: 0.1;
+                    value: EditorState.sel-xfade;
+                    moving(v) => { EditorState.clip-set(3, v, false); }
+                    changed(v) => { EditorState.clip-set(3, v, true); }
+                }
+                Text {
+                    text: EditorState.sel-title ? "Fades the text in and out." : EditorState.sel-can-xfade
+                        ? "Crossfade: blends in from the clip before." : EditorState.sel-sound
+                        ? "From and to silence." : "The picture from and to black.";
+                    font-size: 11.5px;
+                    color: Theme.faint;
+                }
+            }
+        }
+          }
+        }
+        if EditorState.sel-colourable: ColourPage {
+            x: EditorState.page == 1 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: EditorState.page == 1 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        if EditorState.sel-colourable: LookPage {
+            x: EditorState.page == 4 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: EditorState.page == 4 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        ExportPage {
+            x: EditorState.page == 3 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: EditorState.page == 3 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        if EditorState.sel-placed: PlacementPage {
+            x: EditorState.page == 2 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: EditorState.page == 2 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        }
+        ExportPanel { }
+    }
+}

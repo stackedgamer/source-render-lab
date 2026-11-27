@@ -1,0 +1,234 @@
+// The Camera page's live viewfinder panel (app/src/editor/camera/live.rs): the game beside the app
+// shows the run where the playhead is; what it shows, how to fly it, and the keys new keys become.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Button, Seg, KeyFocus } from "../widgets.slint";
+import { CameraState } from "camera_state.slint";
+
+component Keycap inherits Rectangle {
+    in property <string> text;
+    height: 20px;
+    width: cap.preferred-width + 10px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.line-2;
+    cap := Text { text: root.text; font-size: 11px; font-family: Theme.mono; color: Theme.muted; }
+}
+
+component HelpLine inherits HorizontalLayout {
+    in property <[string]> caps;
+    in property <string> text;
+    spacing: 4px;
+    height: 22px;
+    for c in root.caps: Keycap { y: 1px; text: c; }
+    Rectangle { width: 4px; }
+    Text { text: root.text; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+}
+
+// One of the three steps: a numbered dot, a title, a line, and what goes under it.
+component Step inherits HorizontalLayout {
+    in property <string> n;
+    in property <string> title;
+    in property <string> text;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.panel-2;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            Text { text: root.n; font-size: 11px; font-weight: 650; color: Theme.text; }
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        Text { text: root.title; font-size: 13px; font-weight: 650; }
+        Text { text: root.text; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+        @children
+    }
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: Theme.line-2;
+    background: touch.has-hover ? Theme.panel-2 : transparent;
+    Text { text: root.text; font-size: 13px; color: Theme.text; }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+export component LivePanel inherits Rectangle {
+    background: Theme.panel;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.line;
+    // Closed: what it is, and the button.
+    if !CameraState.live: VerticalLayout {
+        alignment: center;
+        padding: 40px;
+        spacing: 12px;
+        Text { text: "Camera path editor"; font-size: 17px; font-weight: 650; horizontal-alignment: center; }
+        Text {
+            text: "Fly the camera in the game to set where it goes, and see it there before you render.";
+            wrap: word-wrap;
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Button { primary: true; text: "Open the game"; clicked => { CameraState.open-game(); } }
+        }
+    }
+    if CameraState.live && !CameraState.live-ready: VerticalLayout {
+        alignment: center;
+        padding: 40px;
+        spacing: 10px;
+        Text { text: "Starting the game…"; font-size: 16px; font-weight: 650; horizontal-alignment: center; }
+        Text { text: CameraState.live-note; font-size: 12px; color: Theme.muted; horizontal-alignment: center; overflow: elide; }
+        Text { text: "A demo takes longer the first time (a long SourceTV demo about a minute)."; font-size: 12px; color: Theme.faint; horizontal-alignment: center; }
+    }
+    // Scrolls when "All keys" is open and the panel is short.
+    if CameraState.live && CameraState.live-ready: ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+        width: parent.visible-width;
+        alignment: start;
+        padding: 18px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: CameraState.flying ? Theme.accent : #3fbf7f;
+            }
+            Text {
+                text: CameraState.flying ? "Flying" : CameraState.previewing ? "Playing the shots in the game" : "The game is your viewfinder";
+                font-size: 15px;
+                font-weight: 650;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            close := Text {
+                text: "Close the game";
+                font-size: 12px;
+                color: close-touch.has-hover ? Theme.text : Theme.muted;
+                vertical-alignment: center;
+                close-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { CameraState.close-game(); }
+                    pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+                }
+            }
+        }
+        Text { text: CameraState.live-note; font-size: 12px; color: Theme.muted; font-family: Theme.mono; overflow: elide; }
+        Rectangle { height: 2px; }
+        // The work in three steps; the same keys work in the game window, whose corner lists them.
+        Step {
+            n: "1";
+            title: "Find the moment";
+            text: "← → step, Shift ten steps, , . one tick, or drag the playhead.";
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                SmallButton { text: "−"; clicked => { CameraState.step-size(-1); } }
+                Text { text: "Step " + CameraState.step-note; font-size: 12px; color: Theme.text; vertical-alignment: center; }
+                SmallButton { text: "+"; clicked => { CameraState.step-size(1); } }
+                Text { text: "(↑ ↓)"; font-size: 11.5px; color: Theme.faint; vertical-alignment: center; }
+            }
+        }
+        Step { n: "2"; title: "Fly the camera"; text: "Hold the right mouse button over the game: mouse looks, W A S D move."; }
+        Step { n: "3"; title: "Press K"; text: "The camera becomes a key at that moment and holds there until the next shot. To ease back into the player's view, put a Player's view shot where it should."; }
+        Text {
+            text: "These keys work in the game window too; its top left corner lists them (H hides it).";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 2px; }
+        Text { text: "What the game shows"; font-size: 12.5px; font-weight: 600; }
+        HorizontalLayout {
+            alignment: start;
+            Seg {
+                options: CameraState.own-view ? ["The shots", "Its own camera", "Player's view"] : ["The shots", "Its own camera", "SourceTV's"];
+                current: CameraState.view-mode;
+                picked(i) => { CameraState.set-view(i); }
+            }
+        }
+        Text {
+            text: (CameraState.view-mode == 0 ? "What the video shows at the playhead."
+                : CameraState.view-mode == 1 ? "Stays where you leave it as you step: fly it, then K."
+                : "The recording's own camera.") + " Tab switches.";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+        Text { text: "New keys"; font-size: 12.5px; font-weight: 600; }
+        HorizontalLayout {
+            alignment: start;
+            Seg {
+                options: ["Ride with the player", "Tripod", "Still"];
+                current: CameraState.new-hold;
+                picked(i) => { CameraState.set-hold(i); }
+            }
+        }
+        Text {
+            text: CameraState.new-hold == 0 ? "Keeps its place round the player and their framing as they move and turn."
+                : CameraState.new-hold == 1 ? "Stays at that spot in the map and turns to keep the player framed."
+                : "Stays at that spot and looks one way; the player passes through the picture.";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+        all-keys := Rectangle {
+            property <bool> open;
+            height: keys-row.preferred-height;
+            keys-row := HorizontalLayout {
+                spacing: 5px;
+                alignment: start;
+                Text {
+                    text: all-keys.open ? "▾" : "▸";
+                    font-family: Theme.symbols;
+                    font-size: 12.5px;
+                    color: keys-touch.has-hover ? Theme.text : Theme.muted;
+                }
+                Text {
+                    text: "All keys";
+                    font-size: 12.5px;
+                    font-weight: 600;
+                    color: keys-touch.has-hover ? Theme.text : Theme.muted;
+                }
+            }
+            keys-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { all-keys.open = !all-keys.open; }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+            }
+        }
+        if all-keys.open: VerticalLayout {
+            spacing: 2px;
+            HelpLine { caps: ["←", "→"]; text: "step · Shift ten steps · , . one tick · ↑ ↓ step size"; }
+            HelpLine { caps: ["right mouse"]; text: "hold over the game to fly: the mouse looks"; }
+            HelpLine { caps: ["W", "A", "S", "D"]; text: "move · Space / C up and down · Shift faster, Alt slower"; }
+            HelpLine { caps: ["wheel"]; text: "zoom · Q E roll" ; }
+            HelpLine { caps: ["R", "F"]; text: "level the camera · aim at the player (also without the button)"; }
+            HelpLine { caps: ["K"]; text: "a key at the playhead"; }
+            HelpLine { caps: ["Space"]; text: "preview the shots in the game · Esc stops"; }
+            HelpLine { caps: ["Tab"]; text: "what the game shows · H (in the game) hides its note"; }
+        }
+        }
+    }
+}

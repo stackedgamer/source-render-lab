@@ -1,0 +1,400 @@
+// The settings column: this video or my defaults, motion blur, look, overlays, output, and each overlay's page.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, EditLink } from "widgets.slint";
+import { AppState, Overlay } from "state.slint";
+import { OverlayPage } from "overlay_page.slint";
+import { CustomPage } from "custom_page.slint";
+import { DepthEffects } from "depth_effects.slint";
+import { LookPage } from "look_page.slint";
+import { SizePage } from "size_page.slint";
+import { ModelPage } from "model_page.slint";
+import { Picker } from "editor/colour.slint";
+
+export component SettingsColumn inherits Rectangle {
+    width: 340px;
+    background: Theme.panel;
+    Rectangle { x: 0; width: 1px; background: Theme.line; }
+    VerticalLayout {
+        VerticalLayout {
+            padding: 16px;
+            padding-top: 14px;
+            padding-bottom: 12px;
+            spacing: 8px;
+            Rectangle {
+                height: 34px;
+                border-radius: 8px;
+                background: Theme.bg;
+                border-width: 1px;
+                border-color: Theme.line;
+                Rectangle {
+                    x: AppState.scope-defaults ? parent.width / 2 : 3px;
+                    y: 3px;
+                    width: parent.width / 2 - 3px;
+                    height: parent.height - 6px;
+                    border-radius: 6px;
+                    background: Theme.panel-2;
+                    border-width: 1px;
+                    border-color: Theme.line-2;
+                    animate x { duration: 250ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                }
+                HorizontalLayout {
+                    for label[i] in ["This video", "My defaults"]: Rectangle {
+                        Text {
+                            text: label;
+                            font-size: 13px;
+                            color: (i == 1) == AppState.scope-defaults ? Theme.text : Theme.muted;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                AppState.scope-defaults = i == 1;
+                                AppState.scope-changed();
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: AppState.scope-defaults ? "Changes here apply to every video that hasn’t changed them itself."
+                        : (AppState.mask != 0 || AppState.mask-hi != 0) ? "This video has its own settings." : "Using your defaults. Changes apply to this video only.";
+                    font-size: 12px;
+                    color: Theme.faint;
+                    wrap: word-wrap;
+                    horizontal-stretch: 1;
+                }
+            }
+            if !AppState.scope-defaults && (AppState.mask != 0 || AppState.mask-hi != 0): HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { small: true; text: "Reset all"; clicked => { AppState.reset-all(); } }
+                Button { small: true; text: "Make these my defaults"; clicked => { AppState.make-default(); } }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        pages := Rectangle {
+        vertical-stretch: 1;
+        clip: true;
+        ScrollView {
+            content-y <=> AppState.settings-scroll;
+            x: AppState.page == 0 ? 0 : -parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 0 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+            VerticalLayout {
+                padding-bottom: 20px;
+                // ---- motion blur
+                VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    padding-left: 6px;
+                    padding-right: 22px;
+                    spacing: 0px;
+                    HorizontalLayout { padding-left: 13px; padding-bottom: 8px; SectionTitle { text: "MOTION BLUR"; } }
+                    SettingRow {
+                        label: "Motion blur";
+                        changed: AppState.ch(0);
+                        reset => { AppState.reset-field(0); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.blur-on; toggled => { AppState.settings.blur-on = !AppState.settings.blur-on; AppState.edited(); } }
+                    }
+                    VerticalLayout {
+                        opacity: AppState.settings.blur-on ? 1 : 0.35;
+                        animate opacity { duration: 250ms; }
+                        SettingRow {
+                            label: "Smoothness";
+                            help: "Game frames drawn for each video frame";
+                            changed: AppState.ch(1);
+                            reset => { AppState.reset-field(1); }
+                            Slider {
+                                y: (Theme.row-h - self.height) / 2;
+                                minimum: 8; maximum: 128; step: 8;
+                                value: AppState.settings.samples;
+                                moving(v) => { AppState.settings.samples = v; AppState.preview-changed(); }
+                                changed(v) => { AppState.settings.samples = v; AppState.edited(); }
+                            }
+                            // Typed: any whole number the runner takes, past the slider's steps.
+                            NumberField {
+                                width: 52px;
+                                value: AppState.settings.samples;
+                                committed(v) => { if v >= 1 { AppState.settings.samples = Math.min(Math.round(v), 1024); AppState.edited(); } }
+                            }
+                        }
+                        SettingRow {
+                            label: "Blur length";
+                            help: "How much of each frame's time is blurred (shutter)";
+                            changed: AppState.ch(2);
+                            reset => { AppState.reset-field(2); }
+                            Slider {
+                                y: (Theme.row-h - self.height) / 2;
+                                minimum: 0.05; maximum: 1; step: 0.05;
+                                value: AppState.settings.exposure;
+                                moving(v) => { AppState.settings.exposure = v; AppState.preview-changed(); }
+                                changed(v) => { AppState.settings.exposure = v; AppState.edited(); }
+                            }
+                            // Typed: any length to 3 decimals (what the job file keeps), past the slider's steps.
+                            NumberField {
+                                width: 52px;
+                                decimal: true;
+                                value: Math.round(AppState.settings.exposure * 1000) / 1000;
+                                committed(v) => { if v > 0 { AppState.settings.exposure = Math.clamp(Math.round(v * 1000) / 1000, 0.001, 1); AppState.edited(); } }
+                            }
+                        }
+                        SettingRow {
+                            label: "Soft ends";
+                            help: AppState.settings.soft-shutter ? "Streaks fade out at their ends; no slower" : "Streaks stop hard at their ends";
+                            changed: AppState.ch(29);
+                            reset => { AppState.reset-field(29); }
+                            Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.settings.blur-on; on: AppState.settings.soft-shutter && AppState.settings.blur-on; toggled => { AppState.settings.soft-shutter = !AppState.settings.soft-shutter; AppState.edited(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-top: 4px;
+                        Rectangle {
+                            height: 36px;
+                            border-radius: 8px;
+                            background: Theme.bg;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            HorizontalLayout {
+                                padding-left: 11px;
+                                padding-right: 11px;
+                                Text { text: "Speed on this PC"; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                                Text { text: AppState.speed-estimate; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-top: 5px;
+                        Text { text: AppState.speed-note; font-size: 11.5px; color: Theme.faint; wrap: word-wrap; }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                // ---- look
+                VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    padding-left: 6px;
+                    padding-right: 22px;
+                    HorizontalLayout { padding-left: 13px; padding-bottom: 8px; SectionTitle { text: "LOOK"; } }
+                    // A toggle Custom sets is greyed: it shows Custom's on or off (off for any other value).
+                    SettingRow {
+                        label: "Game HUD"; help: AppState.taken(0) ? "Set in Custom" : "Health, crosshair, chat"; changed: AppState.ch(3); reset => { AppState.reset-field(3); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: AppState.taken(0); on: AppState.look-on(0, AppState.settings.hud); toggled => { AppState.settings.hud = !AppState.settings.hud; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Show weapon"; help: AppState.taken(1) ? "Set in Custom" : ""; changed: AppState.ch(4); reset => { AppState.reset-field(4); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: AppState.taken(1); on: AppState.look-on(1, AppState.settings.viewmodel); toggled => { AppState.settings.viewmodel = !AppState.settings.viewmodel; AppState.edited(); } }
+                    }
+                    // In WEAPONS' order (settings.rs).
+                    SettingRow {
+                        label: "Weapon";
+                        help: !AppState.css-replay ? "Demos show what the player held" : AppState.settings.weapon == 0 ? "A knife, never swung" : "Held only, never fired";
+                        changed: AppState.ch(31); reset => { AppState.reset-field(31); }
+                        Picker {
+                            y: (Theme.row-h - self.height) / 2;
+                            width: 130px;
+                            height: 28px;
+                            opacity: AppState.css-replay ? 1 : 0.35;
+                            items: ["As now (knife)", "Knife", "USP", "Glock", "Desert Eagle", "P228", "Dual Elites", "Five-SeveN", "M4A1", "AK-47", "AWP", "Scout", "MP5", "P90"];
+                            current: AppState.settings.weapon;
+                            picked(i) => { if AppState.css-replay { AppState.settings.weapon = i; AppState.edited(); } }
+                        }
+                    }
+                    // Shares Weapon's reset (the body); the list and custom models on its page (model_page.slint).
+                    SettingRow {
+                        label: "Player model";
+                        help: !AppState.model-ok ? "CS:S files only" : AppState.settings.player-model == "" ? "As recorded; seen in camera shots" : "Seen in camera shots";
+                        changed: AppState.ch(31); reset => { AppState.reset-field(31); }
+                        Text {
+                            text: AppState.model-label;
+                            font-size: 12.5px;
+                            color: AppState.model-ok ? Theme.text : Theme.faint;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            max-width: 120px;
+                        }
+                        EditLink { clicked => { AppState.models-open(); AppState.page = 10; } }
+                    }
+                    SettingRow {
+                        label: "Text messages"; help: AppState.taken(2) ? "Set in Custom" : "Centre-screen and chat messages"; changed: AppState.ch(5); reset => { AppState.reset-field(5); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: AppState.taken(2); on: AppState.look-on(2, AppState.settings.chat); toggled => { AppState.settings.chat = !AppState.settings.chat; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Detail";
+                        help: AppState.settings.detail == 0
+                            ? "Sharpest picture and shaped shadows, for the render"
+                            : "Simple round shadows, about 5% quicker";
+                        changed: AppState.ch(13); reset => { AppState.reset-field(13); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["Maximum", "Fast"]; current: AppState.settings.detail; picked(i) => { AppState.settings.detail = i; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Smooth edges";
+                        help: AppState.settings.edges == 2 ? "Cleanest edges; about 7% slower than 4x"
+                            : AppState.settings.edges == 1 ? "The game's antialiasing, only for the render"
+                            : "Stair-stepped edges, a little faster";
+                        changed: AppState.ch(14); reset => { AppState.reset-field(14); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["Off", "4x", "8x"]; current: AppState.settings.edges; picked(i) => { AppState.settings.edges = i; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Edges from blur";
+                        help: !AppState.settings.blur-on ? "Needs motion blur"
+                            : AppState.settings.blur-aa ? "Smoother edges, also on fences and leaves; no slower"
+                            : "Each blended frame a fraction of a pixel apart";
+                        changed: AppState.ch(28); reset => { AppState.reset-field(28); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.settings.blur-on; on: AppState.settings.blur-aa && AppState.settings.blur-on; toggled => { AppState.settings.blur-aa = !AppState.settings.blur-aa; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "HDR lighting";
+                        help: AppState.settings.hdr ? "Bright light and bloom, on maps built with it" : "Flat lighting, as on maps without HDR";
+                        changed: AppState.ch(17); reset => { AppState.reset-field(17); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.hdr; toggled => { AppState.settings.hdr = !AppState.settings.hdr; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Ambient occlusion";
+                        help: AppState.settings.ao ? "Soft shadows in corners; renders take longer" : "Soft shadows where surfaces meet";
+                        changed: AppState.ch(18); reset => { AppState.reset-field(18); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.ao; toggled => { AppState.settings.ao = !AppState.settings.ao; AppState.edited(); } }
+                    }
+                    DepthEffects { }
+                    SettingRow {
+                        label: "Custom";
+                        help: AppState.custom-count == 0 ? "Your own console commands" : AppState.custom-count == 1 ? "1 command of your own" : AppState.custom-count + " commands of your own";
+                        changed: AppState.ch(15); reset => { AppState.reset-field(15); }
+                        EditLink { clicked => { AppState.custom-open(); AppState.page = 4; } }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                // ---- overlays
+                VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    padding-left: 6px;
+                    padding-right: 22px;
+                    HorizontalLayout { padding-left: 13px; padding-bottom: 8px; SectionTitle { text: "OVERLAYS"; } }
+                    for o[i] in [
+                        { name: "Speed", help: "" },
+                        { name: "Keys", help: AppState.clip-info.kind == 2 ? "SourceTV demos don’t record keys" : "" },
+                        { name: "Timer", help: AppState.clip-info.kind == 0 ? "Run time from the replay" : "Time since the clip started" }]: SettingRow {
+                        label: o.name;
+                        help: o.help;
+                        changed: AppState.ch(10 + i);
+                        reset => { AppState.reset-field(10 + i); }
+                        EditLink { clicked => { AppState.page = i + 1; } }
+                        Toggle {
+                            y: (Theme.row-h - self.height) / 2;
+                            enabled: i != 1 || AppState.clip-info.kind != 2;
+                            on: i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on;
+                            toggled => { AppState.ov-set(i, "on", (i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on) ? 0 : 1, true); }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-top: 4px;
+                        Text { text: "Click an overlay on the picture, or Edit, for its font, size, colour, background and exact position."; font-size: 11.5px; color: Theme.faint; wrap: word-wrap; }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                // ---- output
+                VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    padding-left: 6px;
+                    padding-right: 22px;
+                    HorizontalLayout { padding-left: 13px; padding-bottom: 8px; SectionTitle { text: "OUTPUT"; } }
+                    SettingRow {
+                        label: "Video size"; changed: AppState.ch(6); reset => { AppState.reset-field(6); }
+                        Text { text: AppState.settings.width + " × " + AppState.settings.height; font-family: Theme.mono; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
+                        EditLink { clicked => { AppState.page = 9; } }
+                    }
+                    SettingRow {
+                        label: "Frame rate"; changed: AppState.ch(7); reset => { AppState.reset-field(7); }
+                        NumberField {
+                            width: 52px;
+                            value: AppState.settings.fps;
+                            committed(v) => { if v >= 1 { AppState.settings.fps = Math.min(Math.round(v), 1000); AppState.edited(); } }
+                        }
+                        Text { text: "a second"; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; }
+                    }
+                    SettingRow {
+                        label: "File type"; changed: AppState.ch(8); reset => { AppState.reset-field(8); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["MKV", "MP4", "MOV"]; current: AppState.settings.format; picked(i) => { AppState.settings.format = i; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Colours";
+                        help: AppState.settings.ten-bit ? "10-bit: smooth skies and fog, no bands (HEVC)" : "8-bit: plays and edits everywhere";
+                        changed: AppState.ch(27); reset => { AppState.reset-field(27); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["8-bit", "10-bit"]; current: AppState.settings.ten-bit ? 1 : 0; picked(i) => { AppState.settings.ten-bit = i == 1; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Map sounds";
+                        help: !AppState.css-replay ? "CS:S replays only" : AppState.settings.map-sound ? "The map's music and ambience under the footsteps" : "Only the footsteps, nothing from the map";
+                        changed: AppState.ch(32); reset => { AppState.reset-field(32); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.css-replay; on: AppState.settings.map-sound; toggled => { AppState.settings.map-sound = !AppState.settings.map-sound; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Fall damage";
+                        help: !AppState.css-replay ? "CS:S replays only" : AppState.settings.fall-damage ? "Hard landings play the fall-damage sound" : "Hard landings play a footstep (bhop servers)";
+                        changed: AppState.ch(33); reset => { AppState.reset-field(33); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.css-replay; on: AppState.settings.fall-damage; toggled => { AppState.settings.fall-damage = !AppState.settings.fall-damage; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Overlays";
+                        help: AppState.settings.overlay-output == 0 ? "Drawn into the video" : AppState.settings.overlay-output == 1 ? "Only as a transparent video (.overlay.mov) for editors" : "In the video, and as a transparent video too";
+                        changed: AppState.ch(9); reset => { AppState.reset-field(9); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["In video", "Separate", "Both"]; current: AppState.settings.overlay-output; picked(i) => { AppState.settings.overlay-output = i; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "Save to"; changed: AppState.ch(16); reset => { AppState.reset-field(16); }
+                        Text { text: AppState.out-folder-name; font-size: 13px; color: Theme.muted; vertical-alignment: center; overflow: elide; max-width: 150px; }
+                        Button { y: (Theme.row-h - self.height) / 2; text: "Choose…"; small: true; clicked => { AppState.pick-out-folder(); } }
+                    }
+                }
+            }
+        }
+        // ---- an overlay's own page
+        OverlayPage {
+            x: AppState.page >= 1 && AppState.page <= 3 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page >= 1 && AppState.page <= 3 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- a Look effect's own page
+        LookPage {
+            x: AppState.page >= 5 && AppState.page <= 8 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page >= 5 && AppState.page <= 8 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Output's Video size
+        SizePage {
+            x: AppState.page == 9 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 9 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Player model
+        ModelPage {
+            x: AppState.page == 10 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 10 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Custom commands
+        CustomPage {
+            x: AppState.page == 4 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 4 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        }
+    }
+}

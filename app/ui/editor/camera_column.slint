@@ -1,0 +1,277 @@
+// The Camera page's right side, its parts (the selected shot's or slow motion's
+// settings; Render), and its folded row in the clip column.
+import { Theme, Button, Seg, SectionTitle, KeyFocus } from "../widgets.slint";
+import { CameraState } from "camera_state.slint";
+import { ValueRow } from "title_look.slint";
+import { SummaryRow, Link } from "side_page.slint";
+
+// In the clip column: the camera path this video is of and "Edit ›", or for the item's own video "New camera path ›"
+// (a game without camera paths: a line saying so).
+export component CameraRow inherits VerticalLayout {
+    spacing: 2px;
+    SectionTitle { text: "Camera path"; }
+    HorizontalLayout {
+        height: 32px;
+        spacing: 8px;
+        if CameraState.changed: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: Theme.accent;
+        }
+        Text {
+            text: CameraState.changed ? CameraState.summary : CameraState.can-path ? "The player's view, the whole run" : "Not in Momentum Mod yet";
+            font-size: 13px;
+            color: CameraState.changed ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if CameraState.changed || CameraState.can-path: Link {
+            text: CameraState.changed ? "Edit ›" : "New camera path ›";
+            clicked => { CameraState.open-page(); }
+        }
+    }
+}
+
+// The Camera page's top: the run, and the selected shot's or slow motion's settings (how to use the page: the ? by its title).
+export component CameraShotPanel inherits VerticalLayout {
+    alignment: start;
+    spacing: 6px;
+    padding: 16px;
+    padding-top: 8px;
+    Text { text: CameraState.title; font-size: 14px; font-weight: 600; overflow: elide; }
+    // The run's line only while nothing is selected: the selection's settings need the room.
+    if CameraState.sel-what < 0: Text { text: CameraState.note; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+    // A shot by hand: the key nearest the playhead.
+    if CameraState.sel-what == 0 && CameraState.sel-kind == 4: VerticalLayout {
+        spacing: 6px;
+        padding-top: 8px;
+        SectionTitle { text: CameraState.sel-title; }
+        HorizontalLayout {
+            alignment: start;
+            Seg {
+                options: ["Ride with the player", "Tripod", "Still"];
+                current: CameraState.sel-hold;
+                picked(i) => { CameraState.change-hold(i); }
+            }
+        }
+        Text {
+            text: CameraState.sel-hold == 0 ? "Rides with the player: keeps its place round them and their framing."
+                : CameraState.sel-hold == 1 ? "Tripod: stays at its spot in the map, turned to keep the player framed."
+                : "Still: stays at its spot, looking one way.";
+            wrap: word-wrap;
+            font-size: 12px;
+            color: Theme.muted;
+        }
+        if CameraState.sel-hold == 0: ValueRow {
+            label: "Distance";
+            value-text: Math.round(self.shown);
+            minimum: 0; maximum: 1000; step: 5;
+            value: CameraState.values[0];
+            moving(v) => { CameraState.set-value(0, v, false); }
+            changed(v) => { CameraState.set-value(0, v, true); }
+        }
+        if CameraState.sel-hold == 0: ValueRow {
+            label: "Height";
+            value-text: Math.round(self.shown);
+            minimum: -200; maximum: 800; step: 5;
+            value: CameraState.values[1];
+            moving(v) => { CameraState.set-value(1, v, false); }
+            changed(v) => { CameraState.set-value(1, v, true); }
+        }
+        if CameraState.sel-hold == 0: ValueRow {
+            label: "Angle";
+            value-text: Math.round(self.shown) + "°";
+            minimum: -180; maximum: 180; step: 1;
+            value: CameraState.values[2];
+            moving(v) => { CameraState.set-value(2, v, false); }
+            changed(v) => { CameraState.set-value(2, v, true); }
+        }
+        ValueRow {
+            label: "Zoom (fov)";
+            value-text: Math.round(self.shown) + "°";
+            minimum: 10; maximum: 130; step: 1;
+            value: CameraState.values[4];
+            moving(v) => { CameraState.set-value(4, v, false); }
+            changed(v) => { CameraState.set-value(4, v, true); }
+        }
+        ValueRow {
+            label: "Roll";
+            value-text: Math.round(self.shown) + "°";
+            minimum: -45; maximum: 45; step: 1;
+            value: CameraState.values[9];
+            moving(v) => { CameraState.set-value(9, v, false); }
+            changed(v) => { CameraState.set-value(9, v, true); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Button { small: true; text: "Delete this key"; clicked => { CameraState.delete-key(); } }
+        }
+        Text {
+            text: "To change where it looks: move the playhead to the key, fly the game's camera and press K again.";
+            wrap: word-wrap;
+            font-size: 11.5px;
+            color: Theme.faint;
+        }
+    }
+    if CameraState.sel-what == 0 && CameraState.sel-kind != 4: VerticalLayout {
+        spacing: 6px;
+        padding-top: 8px;
+        SectionTitle { text: CameraState.sel-title; }
+        Seg {
+            options: ["Player", "Chase", "Orbit", "Side-on"];
+            current: CameraState.sel-kind;
+            picked(i) => { CameraState.set-kind(i); }
+        }
+        if CameraState.sel-kind == 0: Text {
+            text: "The recording's own view, as without a camera.";
+            wrap: word-wrap;
+            font-size: 12px;
+            color: Theme.faint;
+        }
+        if CameraState.sel-kind != 0: VerticalLayout {
+            ValueRow {
+                label: "Distance";
+                value-text: Math.round(self.shown);
+                minimum: 0; maximum: 1000; step: 10;
+                value: CameraState.values[0];
+                moving(v) => { CameraState.set-value(0, v, false); }
+                changed(v) => { CameraState.set-value(0, v, true); }
+            }
+            ValueRow {
+                label: "Height";
+                value-text: Math.round(self.shown);
+                minimum: -100; maximum: 600; step: 5;
+                value: CameraState.values[1];
+                moving(v) => { CameraState.set-value(1, v, false); }
+                changed(v) => { CameraState.set-value(1, v, true); }
+            }
+            if CameraState.sel-kind == 3: HorizontalLayout {
+                height: 32px;
+                spacing: 10px;
+                Text { text: "Side"; font-size: 13px; color: Theme.muted; vertical-alignment: center; width: 70px; }
+                Seg {
+                    y: 2px;
+                    options: ["Left", "Right"];
+                    current: CameraState.values[2] < 0 ? 1 : 0;
+                    picked(i) => { CameraState.set-value(2, i == 0 ? 90 : -90, true); }
+                }
+            }
+            if CameraState.sel-kind != 3: ValueRow {
+                label: CameraState.sel-kind == 2 ? "Start" : "Angle";
+                value-text: Math.round(self.shown) + "°";
+                minimum: -180; maximum: 180; step: 5;
+                value: CameraState.values[2];
+                moving(v) => { CameraState.set-value(2, v, false); }
+                changed(v) => { CameraState.set-value(2, v, true); }
+            }
+            if CameraState.sel-kind == 2: ValueRow {
+                label: "Turns / s";
+                value-text: Math.round(self.shown * 100) / 100;
+                minimum: -1; maximum: 1; step: 0.01;
+                value: CameraState.values[3];
+                moving(v) => { CameraState.set-value(3, v, false); }
+                changed(v) => { CameraState.set-value(3, v, true); }
+            }
+            ValueRow {
+                label: "Zoom (fov)";
+                value-text: Math.round(self.shown) + "°";
+                minimum: 30; maximum: 130; step: 1;
+                value: CameraState.values[4];
+                moving(v) => { CameraState.set-value(4, v, false); }
+                changed(v) => { CameraState.set-value(4, v, true); }
+            }
+            if CameraState.sel-kind != 2: ValueRow {
+                label: "Smoothing";
+                value-text: Math.round(self.shown * 10) / 10 + " s";
+                minimum: 0; maximum: 3; step: 0.1;
+                value: CameraState.values[5];
+                moving(v) => { CameraState.set-value(5, v, false); }
+                changed(v) => { CameraState.set-value(5, v, true); }
+            }
+            Text {
+                text: CameraState.sel-kind == 2 ? "Counter-clockwise from above; below 0 the other way."
+                    : "How long the turns of the run are smoothed over.";
+                font-size: 11.5px;
+                color: Theme.faint;
+            }
+        }
+    }
+    if CameraState.sel-what == 1: VerticalLayout {
+        spacing: 6px;
+        padding-top: 8px;
+        SectionTitle { text: CameraState.sel-title; }
+        ValueRow {
+            label: "Speed";
+            value-text: self.shown < 1 ? "0 % freeze" : Math.round(self.shown) + " %";
+            minimum: 0; maximum: 200; step: 5;
+            value: CameraState.values[6];
+            moving(v) => { CameraState.set-value(6, v, false); }
+            changed(v) => { CameraState.set-value(6, v, true); }
+        }
+        ValueRow {
+            label: "Ease in";
+            value-text: Math.round(self.shown * 10) / 10 + " s";
+            minimum: 0; maximum: 3; step: 0.1;
+            value: CameraState.values[7];
+            moving(v) => { CameraState.set-value(7, v, false); }
+            changed(v) => { CameraState.set-value(7, v, true); }
+        }
+        ValueRow {
+            label: "Ease out";
+            value-text: Math.round(self.shown * 10) / 10 + " s";
+            minimum: 0; maximum: 3; step: 0.1;
+            value: CameraState.values[8];
+            moving(v) => { CameraState.set-value(8, v, false); }
+            changed(v) => { CameraState.set-value(8, v, true); }
+        }
+        Text {
+            text: "The sound slows with it, lower, like tape. At 0 % the run stops: a freeze.";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+    // A freeze: the run held still (bullet time); its camera is the shots over it on the camera lane.
+    if CameraState.sel-what == 2: VerticalLayout {
+        spacing: 6px;
+        padding-top: 8px;
+        SectionTitle { text: CameraState.sel-title; }
+        ValueRow {
+            label: "Length";
+            value-text: Math.round(self.shown * 10) / 10 + " s";
+            minimum: 0.5; maximum: 30; step: 0.5;
+            value: CameraState.values[10];
+            moving(v) => { CameraState.set-value(10, v, false); }
+            changed(v) => { CameraState.set-value(10, v, true); }
+        }
+        Text {
+            text: "The run stops here, silent. Its camera is the shots over it on the camera lane, as anywhere: with the playhead in it, Chase holds behind, Orbit goes round, Side-on from the side, or fly the game and press K. Drag the playhead through it or step with the arrows in the game.";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The Camera page's bottom, always in view: the viewfinder and Render.
+export component CameraRenderBar inherits VerticalLayout {
+    padding: 16px;
+    padding-top: 12px;
+    spacing: 10px;
+    if !CameraState.live && !CameraState.from-queue: Button {
+        text: "Open the game as a viewfinder";
+        clicked => { CameraState.open-game(); }
+    }
+    if CameraState.render-note != "": Text { text: CameraState.render-note; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
+    Button {
+        primary: true;
+        text: CameraState.rendering ? "Stop" : CameraState.render-button;
+        enabled: CameraState.rendering || CameraState.can-render;
+        clicked => {
+            if CameraState.rendering { CameraState.stop-render(); } else { CameraState.render(); }
+        }
+    }
+}

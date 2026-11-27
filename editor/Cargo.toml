@@ -1,0 +1,19 @@
+[package]
+name = "editor"
+version = "0.1.0"
+edition = "2021"
+description = "Source Render Lab's video editor: projects, edits, undo, the picture and sound at any moment, export."
+
+[lib]
+name = "srl_editor"
+path = "src/lib.rs"
+
+[[bin]]
+name = "srl-edit"
+path = "src/bin/srl-edit.rs"
+
+[dependencies]
+serde_json = "1"
+# The encoder choice and quality the renders use (game/encoder.rs) and where
+# ffmpeg is (win-tools on Windows).
+runner = { path = "../runner" }

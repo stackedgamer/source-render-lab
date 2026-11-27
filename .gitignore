@@ -1,0 +1,123 @@
+# Build output and environments
+/target/
+/.venv/
+__pycache__/
+*.pyc
+
+# Big or machine-local: the game folder, downloads, replays and demos, renders.
+# The game folder is mostly the game's own files; only our hand-written config is tracked.
+/css/*
+!/css/cstrike/
+/css/cstrike/*
+!/css/cstrike/gameinfo.txt
+!/css/cstrike/videoconfig_linux.base.cfg
+!/css/cstrike/cfg/
+/css/cstrike/cfg/*
+!/css/cstrike/cfg/autoexec.cfg
+!/css/cstrike/cfg/config.base.cfg
+!/css/cstrike/cfg/listenserver.cfg
+!/css/cstrike/cfg/server.cfg
+!/css/cstrike/cfg/srl_demo.cfg
+!/css/cstrike/cfg/srl_render.cfg
+!/css/cstrike/addons/
+/css/cstrike/addons/*
+!/css/cstrike/addons/metamod/
+/css/cstrike/addons/metamod/*
+!/css/cstrike/addons/metamod/metaplugins.ini
+# The TF2 game folder, same rule.
+/tf2/*
+!/tf2/tf/
+/tf2/tf/*
+!/tf2/tf/gameinfo.txt
+!/tf2/tf/videoconfig_linux.base.cfg
+!/tf2/tf/cfg/
+/tf2/tf/cfg/*
+!/tf2/tf/cfg/autoexec.cfg
+!/tf2/tf/cfg/config.base.cfg
+!/tf2/tf/cfg/listenserver.cfg
+!/tf2/tf/cfg/server.cfg
+!/tf2/tf/cfg/srl_demo.cfg
+!/tf2/tf/addons/
+/tf2/tf/addons/*
+!/tf2/tf/addons/metamod/
+/tf2/tf/addons/metamod/*
+!/tf2/tf/addons/metamod/metaplugins.ini
+# The DoD:S game folder, same rule.
+/dods/*
+!/dods/dod/
+/dods/dod/*
+!/dods/dod/gameinfo.txt
+!/dods/dod/videoconfig_linux.base.cfg
+!/dods/dod/cfg/
+/dods/dod/cfg/*
+!/dods/dod/cfg/autoexec.cfg
+!/dods/dod/cfg/config.base.cfg
+!/dods/dod/cfg/listenserver.cfg
+!/dods/dod/cfg/server.cfg
+!/dods/dod/cfg/srl_demo.cfg
+!/dods/dod/addons/
+/dods/dod/addons/*
+!/dods/dod/addons/metamod/
+/dods/dod/addons/metamod/*
+!/dods/dod/addons/metamod/metaplugins.ini
+# The HL2DM game folder, same rule.
+/hl2dm/*
+!/hl2dm/hl2mp/
+/hl2dm/hl2mp/*
+!/hl2dm/hl2mp/gameinfo.txt
+!/hl2dm/hl2mp/videoconfig_linux.base.cfg
+!/hl2dm/hl2mp/cfg/
+/hl2dm/hl2mp/cfg/*
+!/hl2dm/hl2mp/cfg/autoexec.cfg
+!/hl2dm/hl2mp/cfg/config.base.cfg
+!/hl2dm/hl2mp/cfg/listenserver.cfg
+!/hl2dm/hl2mp/cfg/server.cfg
+!/hl2dm/hl2mp/cfg/srl_demo.cfg
+!/hl2dm/hl2mp/addons/
+/hl2dm/hl2mp/addons/*
+!/hl2dm/hl2mp/addons/metamod/
+/hl2dm/hl2mp/addons/metamod/*
+!/hl2dm/hl2mp/addons/metamod/metaplugins.ini
+# The Momentum Mod game folder, same rule.
+/momentum/*
+!/momentum/momentum/
+/momentum/momentum/*
+!/momentum/momentum/gameinfo.txt
+!/momentum/momentum/cfg/
+/momentum/momentum/cfg/*
+!/momentum/momentum/cfg/game_postent.cfg
+/downloads/
+/data/
+/out
+*.wav
+*.WAV
+*.mkv
+*.mp4
+*.dem
+
+# Built binaries (each has a build script)
+*.so
+*.dll
+*.smx
+
+# Generated from app-mockup/index.html by app-mockup/build.py
+/app-mockup/mockup.html
+*.pdb
+/out-windows/bin/
+/out-windows/compare/
+
+# Written by every run of the job runner
+/jobs/*.results.json
+
+# Local only: your own test jobs, reference renders, plans and Windows test round notes
+/jobs/*
+!/jobs/example.json
+!/jobs/showcase.json
+/reference/
+/docs/plans/
+/release/windows-test.md
+/release/windows-handover.md
+/.claude/
+
+# Personal terms for the privacy scan (release/privacy-scan.sh)
+/release/private-terms.txt

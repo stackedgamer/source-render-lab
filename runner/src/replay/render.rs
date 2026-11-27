@@ -1,0 +1,385 @@
+// One replay render: the plan from the file, then the game with the srl_replay plugin, then audio and the file.
+
+use crate::error::{Kind, RenderError, Result};
+use crate::events::{FileInfo, InputKind};
+use crate::game::encoder::capture_args;
+use crate::game::install::{find_map, remove_any_case, wait_for_no_game};
+use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch, Stall};
+use crate::game::profile::CSS;
+use crate::game::rcon;
+use crate::game::video::display_commands;
+use crate::overlay::data::Track;
+use crate::overlay::feed::Feeds;
+use crate::replay::file::{read_replay, stub_nav};
+use crate::replay::output::put_together;
+use crate::session::Session;
+use crate::settings::Settings;
+use crate::Rendered;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Debug)]
+pub struct ReplayPlan {
+    pub input: PathBuf,
+    pub out: PathBuf,
+    pub map: String,
+    /// The replay's own (f32, as stored): the game is launched at it, and
+    /// the game's tick length and host_framerate's frame length both come out
+    /// as 1.0f / it, so they match for 66.66667 as for 100.
+    pub tickrate: f32,
+    pub ticks: u64,
+    /// The recorded tick the render starts on.
+    pub start_frame: u64,
+    /// The video's frames, and the clip's seconds of game time (more frames in slow motion).
+    pub frames: u64,
+    pub seconds: f64,
+    pub summary: String,
+    /// Made from a demo here (`demo/to_replay.rs`), not recorded by shavit.
+    pub converted: bool,
+}
+
+/// The replay bot's entity: the server's one bot, after the player watching it.
+pub const BOT_ENTITY: usize = 2;
+
+impl ReplayPlan {
+    pub fn info(&self) -> FileInfo {
+        let start = self.start_frame as f64 / self.tickrate as f64;
+        FileInfo {
+            kind: InputKind::Replay,
+            game: &crate::game::profile::CSS,
+            map: self.map.clone(),
+            tickrate: self.tickrate as f64,
+            length: self.ticks as f64 / self.tickrate as f64,
+            start,
+            end: start + self.seconds,
+            recorder: None,
+            follow: None,
+        }
+    }
+
+    pub fn what(&self) -> String {
+        let a = self.start_frame as f64 / self.tickrate as f64;
+        let what = if self.converted { "replay (made from a demo)" } else { "replay" };
+        format!("{what} on {}, {:.2}-{:.2} s ({} frames)", self.map, a, a + self.seconds, self.frames)
+    }
+}
+
+/// Checks a replay job without starting the game and works out what to
+/// render. start, end: seconds into the replay (default: all of it).
+pub fn prepare(
+    s: &mut Session,
+    replay: &Path,
+    out: &Path,
+    settings: &Settings,
+    start: Option<f64>,
+    end: Option<f64>,
+) -> Result<ReplayPlan> {
+    let input = std::path::absolute(replay).unwrap_or(replay.to_path_buf());
+    let h = read_replay(&input)?;
+    let (rate, ticks, fps) = (h.tickrate as f64, h.ticks, settings.fps as u64);
+    if !(rate >= 1.0 && rate.is_finite()) {
+        return Err(RenderError::new(Kind::NotAReplay, format!("the replay's tickrate is {rate}")));
+    }
+    let length = ticks as f64 / rate;
+    let start_frame = start.map(|t| (t * rate).round_ties_even() as i64).unwrap_or(0);
+    if !(0..ticks as i64).contains(&start_frame) {
+        let t = start.unwrap_or(0.0);
+        return Err(RenderError::new(Kind::BadRange, format!("start {t} s is outside the replay (0-{length:.2} s)")));
+    }
+    let start_frame = start_frame as u64;
+    // The whole rest of the replay ends on a frame boundary, up to one frame
+    // past its last tick; the check reports that end and the app sends it
+    // back rounded, so an end within that frame means "to the end".
+    let to_end = if rate.fract() == 0.0 {
+        ((ticks - start_frame) * fps).div_ceil(rate as u64)
+    } else {
+        // The allowance keeps a whole number of frames whole.
+        ((ticks - start_frame) as f64 * fps as f64 / rate - 1e-6).ceil() as u64
+    };
+    let frames = match end {
+        None => to_end,
+        Some(e) => {
+            if e > length + 1.0 / fps as f64 + 0.005 || e <= start.unwrap_or(0.0) {
+                return Err(RenderError::new(
+                    Kind::BadRange,
+                    format!("end {e} s must be after the start and within the replay (0-{length:.2} s)"),
+                ));
+            }
+            (((e - start.unwrap_or(0.0)) * fps as f64).round_ties_even() as u64).min(to_end)
+        }
+    };
+    // Copied from the CS:S install's maps if it's only there, as for demos.
+    find_map(s, &CSS, &h.map, true)?;
+    let seconds = frames as f64 / fps as f64;
+    // Slow motion: the same game time, more video frames.
+    let frames = settings.speed.frames(frames, settings.fps);
+    let from = if start_frame > 0 { format!(" from recorded tick {start_frame}") } else { String::new() };
+    let slowed = if settings.speed.is_on() { " (speed keys)" } else { "" };
+    let summary = format!(
+        "{}, {ticks} ticks at {} tick ({length:.2} s) -> {frames} frames at {fps} fps{from}{slowed}",
+        h.map, h.tickrate
+    );
+    Ok(ReplayPlan {
+        input,
+        out: std::path::absolute(out).unwrap_or(out.to_path_buf()),
+        map: h.map,
+        tickrate: h.tickrate,
+        ticks,
+        start_frame,
+        frames,
+        seconds,
+        summary,
+        converted: h.converted,
+    })
+}
+
+pub(super) fn stem(out: &Path) -> PathBuf {
+    out.with_extension("")
+}
+
+pub(super) fn with_suffix(stem: &Path, suffix: &str) -> PathBuf {
+    let mut p = stem.as_os_str().to_owned();
+    p.push(suffix);
+    PathBuf::from(p)
+}
+
+/// Renders a prepared replay.
+pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Path) -> Result<Rendered> {
+    let out = &plan.out;
+    let stem = stem(out);
+    let game_dir = s.lab.game_dir(&CSS);
+    // The replay plugin creates this file when it places the bot, 200 ticks
+    // before playback; the layer starts the clock on that frame.
+    let clock_file = game_dir.join("srlclock.start");
+    let steps_file = game_dir.join("srlsteps.txt");
+    let _ = std::fs::remove_file(&clock_file);
+    let _ = std::fs::remove_file(&steps_file);
+    stub_nav(s, &plan.map)?;
+    s.say(plan.summary.clone());
+    let (args, encoder) = capture_args(s, settings, &stem)?;
+    let track = || {
+        let bytes = std::fs::read(&plan.input).map_err(|e| e.to_string())?;
+        Track::from_replay(&bytes, plan.start_frame as i64)
+    };
+    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
+    let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, track, Some(BOT_ENTITY))
+        .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
+    wait_for_no_game(s)?;
+    let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
+    std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;
+    std::fs::create_dir_all(s.lab.out_dir()).map_err(io("the output folder"))?;
+    std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
+    std::fs::copy(&plan.input, game_dir.join("data").join("render.replay")).map_err(io("copying the replay"))?;
+    remove_any_case(&game_dir, "srlmovie.wav");
+    let video = with_suffix(&stem, ".video.mkv");
+    let rate = plan.tickrate.to_string();
+    let launch = Launch {
+        game: &CSS,
+        args: ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
+            .iter()
+            .map(|a| a.to_string())
+            .chain(["+map".to_string(), plan.map.clone()])
+            .collect(),
+        log: Some(log),
+        env: Some({
+            let mut env = game_env(s, &CSS, &plan.map, settings, &args, &video, plan.frames, &clock_file);
+            env.extend(clock_files.iter().cloned());
+            env
+        }),
+        size: Some((settings.width, settings.height)),
+        detail: settings.detail,
+        msaa: settings.antialias,
+        hdr: settings.hdr,
+    };
+    let mut game = run_game(s, launch)?;
+    let t_launch = Instant::now();
+    let played = play(s, &mut game, plan, settings, log, t_launch);
+    // The engine's own shutdown takes about 2 s; the files are put together
+    // meanwhile, once the layer's encoder is done.
+    let made = played.and_then(|steps_in_game| {
+        game.ask_to_quit();
+        wait_for_encoder(s, &mut game, log)?;
+        put_together(s, plan, settings, feeds, encoder, steps_in_game)
+    });
+    game.close(s);
+    game.finish(s);
+    let made = made?;
+    stage(s, t_launch, "done");
+    Ok(made)
+}
+
+/// Until the layer's log says its encoder is done (it stops recording a
+/// little before; the game may be quitting by now).
+fn wait_for_encoder(s: &mut Session, game: &mut Game, log: &Path) -> Result<()> {
+    let done = || String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).contains("[srl-capture] done");
+    let mut stall = Stall::after_recording();
+    while !done() {
+        if !game.running() && !done() {
+            return Err(RenderError::new(Kind::Game, "the game exited before the video was finished (see the log)"));
+        }
+        stall.check(game)?;
+        s.sleep(SETUP_POLL)?;
+    }
+    Ok(())
+}
+
+/// How often setup asks whether the bot is in the restarted round: the game
+/// runs it faster than real time.
+const SETUP_POLL: Duration = Duration::from_millis(50);
+
+fn stage(s: &mut Session, t_launch: Instant, what: &str) {
+    s.say(format!("+{:.2}s {what}", t_launch.elapsed().as_secs_f64()));
+}
+
+/// The game's part: set up over rcon, arm the plugin, wait for the recording.
+/// Returns whether the footsteps were played in the game.
+fn play(
+    s: &mut Session,
+    game: &mut Game,
+    plan: &ReplayPlan,
+    settings: &Settings,
+    log: &Path,
+    t_launch: Instant,
+) -> Result<bool> {
+    hold_bot(s, plan, settings, t_launch)?;
+    // Threaded drawing: on well before the clock starts (it can't change once
+    // it runs), off again after the recording (the game crashes when it quits
+    // with it on).
+    if settings.threaded() {
+        rcon(s, &["mat_queue_mode 2"])?;
+    }
+    let cvars = rcon(
+        s,
+        &["mat_queue_mode; snd_noextraupdate; snd_mute_losefocus; cl_drawhud; r_drawviewmodel; \
+           cl_showtextmsg; cl_showpos; cl_ragdoll_physics_enable; sv_clockcorrection_msecs; host_framerate; \
+           mat_antialias; mat_aaquality; mat_hdr_level; mat_forceaniso; r_lod; r_waterforceexpensive; mat_colorcorrection; r_shadowrendertotexture; \
+           mat_forcehardwaresync"],
+    )?;
+    for line in cvars.lines().filter(|l| l.starts_with('"')) {
+        s.say(line.to_string());
+    }
+    // The plugin starts playback and the movie on the next server tick, in
+    // the same frame; the layer starts when the wav appears. start_tick: the
+    // server tick playback starts on, the same in every render (setup ends
+    // well before it). fps_max goes back to 0 first, so the wait runs at full
+    // speed, and before the game-time clock starts, which a frame limit would
+    // stall. The plugin raises host_framerate to the render's 60 ticks before.
+    let steps_in_game = if settings.steps_in_game { "1" } else { "0" };
+    let fall_damage = if settings.fall_damage_sound { "1" } else { "0" };
+    let armed = rcon(
+        s,
+        &[&format!(
+            "fps_max 0; srl_replay_framerate {}; srl_replay_movie_delay {}; srl_replay_steps_file srlsteps.txt; \
+             srl_replay_steps_in_game {steps_in_game}; srl_replay_fall_damage {fall_damage}; srl_replay_arm {} startmovie srlmovie wav",
+            settings.fps * settings.blur_samples,
+            settings.movie_delay_ticks,
+            settings.start_tick
+        )],
+    )?;
+    let armed: Vec<&str> = armed.lines().filter(|l| l.contains("srl_replay")).collect();
+    let armed = armed.join("\n");
+    s.say(if armed.is_empty() { "no answer from srl_replay".to_string() } else { armed.clone() });
+    stage(s, t_launch, "armed");
+    if !armed.contains("armed:") {
+        return Err(RenderError::new(Kind::Game, "couldn't arm the replay"));
+    }
+    // No steps file from the plugin: the game plays them.
+    let wrote_steps = armed.split("wrote ").skip(1).any(|r| {
+        let digits = r.chars().take_while(char::is_ascii_digit).count();
+        digits > 0 && r[digits..].starts_with(" footsteps")
+    });
+    let in_game = settings.steps_in_game || !wrote_steps;
+    let start = Instant::now();
+    wait_for_capture(s, game, log, false, plan.seconds)?;
+    stage(s, t_launch, "recording finished");
+    s.say(format!("recorded in {:.0}s", start.elapsed().as_secs_f64()));
+    // One command line, so the status (game time since the start) and the
+    // end of the wav come from the same frame.
+    for line in rcon(s, &["srl_replay_status; endmovie"])?.lines().filter(|l| l.contains("srl_replay")) {
+        s.say(line.trim().to_string());
+        // The server's tick isn't the replay's: srl_tickrate didn't set it (the
+        // Windows zips of 2026-11-26). The video plays on, between recorded ticks.
+        if line.contains("following game time") {
+            s.say("WARNING: the server's tick rate isn't the replay's: srl_tickrate didn't set it, so the replay plays between its recorded ticks, not tick for tick");
+        }
+    }
+    if settings.threaded() {
+        rcon(s, &["mat_queue_mode 0"])?;
+        s.sleep(Duration::from_millis(300))?; // a few frames for the game to switch back
+    }
+    Ok(in_game)
+}
+
+/// The game set up for the replay, as for a render: the round restarted, the
+/// bot in it, the display settings, the replay loaded and the bot held on the
+/// clip's first tick (also the live viewfinder's start, `live/`).
+pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, t_launch: Instant) -> Result<()> {
+    let rate = plan.tickrate;
+    rcon(s, &["status"])?;
+    stage(s, t_launch, "the game answers rcon");
+    // Setup runs at one game frame per server tick (host_framerate =
+    // tickrate). The round restart and the bot's joining are counted in game
+    // time, so they run without a frame limit (2 s sooner); the rest of setup
+    // runs with fps_max = host_framerate, game time at about real time, so
+    // setup ends near the same server tick (a few hundred, well before the
+    // start) whatever the settings. The plugin raises host_framerate to the
+    // render's rate on a fixed tick shortly before the start.
+    let before = rcon(
+        s,
+        &["exec srl_render", &format!("host_framerate {rate}"), "fps_max 0", "srl_replay_rounds", "mp_restartgame 1"],
+    )?;
+    let before = rounds(&before).ok_or_else(|| {
+        RenderError::new(Kind::Game, "srl_replay has no srl_replay_rounds (run replay-plugin/build.sh)")
+    })?;
+    // Ready when the bot has joined and the restarted round has begun (it
+    // respawns the bot); checked often, so no time is lost to a fixed pause.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let now = rcon(s, &["status", "srl_replay_rounds"])?;
+        if now.contains(" BOT ") && rounds(&now).is_some_and(|n| n > before) {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(RenderError::new(Kind::Game, "the bot didn't join the restarted round in 30 s"));
+        }
+        s.sleep(SETUP_POLL)?;
+    }
+    rcon(s, &[&format!("fps_max {rate}")])?;
+    stage(s, t_launch, "the bot is in the game");
+    // srl_tickrate says at load whether 100 tick took; on Windows only the game's console.log (-condebug) has
+    // it, which every launch adds to: the last such line is this launch's.
+    if cfg!(windows) {
+        let console = std::fs::read(s.lab.game_dir(&CSS).join("console.log")).unwrap_or_default();
+        if let Some(line) = String::from_utf8_lossy(&console).lines().rfind(|l| l.contains("[srl_tickrate]")) {
+            s.say(line.trim().to_string());
+        }
+    }
+    // Extra console commands (HUD, viewmodel, the settings' commands), after cfg/srl_render.cfg.
+    let display = display_commands(settings);
+    if !display.is_empty() {
+        rcon(s, &[&display])?;
+    }
+    // The recorded tick the render starts on, and the weapon: one for the bot
+    // to hold (empty: its knife), firing as the player did only with
+    // weapon_fire (booster maps); otherwise no attacks, so no weapon sounds.
+    let prepared = rcon(
+        s,
+        &[
+            &format!("srl_replay_weapon \"{}\"", settings.weapon),
+            &format!("srl_replay_weapon_fire {}", settings.weapon_fire as u8),
+            "srl_replay_load data/render.replay",
+            &format!("srl_replay_prepare {}", plan.start_frame),
+        ],
+    )?;
+    // What the plugin did (the weapon given, or why not): the game's console
+    // isn't in the log on Windows.
+    for line in prepared.lines().filter(|l| l.contains("[srl_replay]")) {
+        s.say(line.trim().to_string());
+    }
+    Ok(())
+}
+
+/// The count in srl_replay_rounds' answer.
+fn rounds(text: &str) -> Option<u32> {
+    text.lines().find_map(|l| l.split("[srl_replay] rounds started: ").nth(1)).and_then(|n| n.trim().parse().ok())
+}

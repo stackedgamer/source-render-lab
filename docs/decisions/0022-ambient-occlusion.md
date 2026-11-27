@@ -1,0 +1,6 @@
+# 0022 Ambient occlusion at half resolution, one depth copy per frame
+**Status:** accepted   **Date:** 2026-11-21
+**Context:** The layer can read the game's depth (`capture.md`). Ambient occlusion from it looked good but halved the recording speed: full resolution, the depth read into a full-size buffer first, and 2-3 copies of the 4x MSAA depth per game frame.
+**Decision:** An optional setting (`ambient_occlusion`, off by default; the app's switch sends strength 2). The depth is read at half resolution (one sample per 2x2) and the occlusion worked out there, then interpolated in the recording's pass; only the copy point that was last in the frame before is copied. Lego 15 s, 4x MSAA: 36 to 53-56 video fps (78 off). Half resolution against full: 46 dB on finished frames.
+**Rejected:** working the depth out inside the game's command buffer instead of copying it: it would bind the layer's compute pipeline, descriptors and push constants under DXVK, which doesn't expect them to change. Reading the depth inside the occlusion pass: each point reads 11 depths, and reading the MSAA depth is the slow part (0.12 ms for one sample per 2x2).
+**Revisit if:** the copy (0.16 ms a frame with 4x MSAA) matters, e.g. through a depth resolve added to the game's own pass; or a game where the last copy point moves from frame to frame.

@@ -1,0 +1,21 @@
+// The info cards' texts (InfoDot, widgets.slint): the full story behind a row, in one place.
+
+export global InfoText {
+    out property <string> replay-title: "Make a replay";
+    out property <string> replay: "Turns the demo into a replay of one player and adds it to the queue, under the demo, with the same part, settings and camera.\n\n"
+        + "SourceTV demos: pick the player first. Click their name in the timeline under the preview; the button works once someone is picked. The replay covers the part you've selected.\n\n"
+        + "Why it's worth it:\n"
+        + "•  Smoother: the movement never stutters, as demo playback can.\n"
+        + "•  Quicker camera editing: jumping around the run is instant.\n"
+        + "•  More choices: pick the weapon and the player model, and in camera shots the player runs and jumps as they should.\n\n"
+        + "What's left out:\n"
+        + "•  Other players, and moving parts of the map such as doors.\n"
+        + "•  The demo's own sound. Footsteps are added back.\n"
+        + "•  For SourceTV and watched players, the keys overlay shows only jump and duck.";
+    out property <string> camera-title: "Camera path";
+    out property <string> camera: "Move the camera during the run: chase the player, circle them, follow from the side, or put the camera anywhere you like, and slow time down for the best moments.\n\n"
+        + "•  Shots: each one says where the camera is from that moment on. Pick one with the buttons above the timeline, or click one on the timeline to change it.\n"
+        + "•  Slow motion: a stretch of the run played slower. Slow-mo orbit adds a slow stretch with an orbit around the player in one click.\n"
+        + "•  With the game open as a viewfinder: fly the game's camera (hold the right mouse button in the game window), press K to set a key at the playhead, move on, fly, K again: the camera travels between the keys. Space plays it in the game; the arrows and , . step through the run.\n\n"
+        + "Only the part from the first shot or slow motion to the last renders (marked on the ruler), so each camera path is one moment of the run, its own video in Media on the Edit screen. Make as many as you like (#1, #2…) and put them together there.";
+}

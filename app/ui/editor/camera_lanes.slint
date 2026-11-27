@@ -1,0 +1,413 @@
+// The Camera page's timeline: buttons that put a shot or slow motion at the
+// playhead, the run's own time with each freeze laid out at its length (Ctrl+wheel
+// zooms, the wheel scrolls), the shots on that time (drag one, or its edges; in a
+// freeze too) with the eased change between them, and the slow motion as the
+// speed's line (drag a section, its ends, or its top for the speed; a freeze, its end).
+import { Theme, KeyFocus } from "../widgets.slint";
+import { CameraState, CamShot, CamSection } from "camera_state.slint";
+import { EditorState } from "state.slint";
+import { Bar } from "camera_bar.slint";
+import { Drag } from "camera_drag.slint";
+
+export global ShotColours {
+    out property <[color]> kind: [#6b7480, #4f86c6, #9a6cd0, #3fae8f, #2f7fc0];
+}
+
+export component CameraTimeline inherits Rectangle {
+    background: Theme.panel;
+    property <length> head-w: 96px;
+    property <length> lanes-x: self.head-w;
+    property <length> lanes-w: self.width - self.head-w - 20px;
+    // The timeline's own seconds ("lane time"): the run's, with each freeze taking its length at its
+    // moment (the first 8, CameraState.freeze-*; a fixed sum, as Slint functions have no loops).
+    pure function fz(k: int, t: float) -> float { return CameraState.freeze-at[k] < t - 0.0001 ? CameraState.freeze-len[k] : 0; }
+    pure function u-of(t: float) -> float {
+        return t + root.fz(0, t) + root.fz(1, t) + root.fz(2, t) + root.fz(3, t) + root.fz(4, t) + root.fz(5, t) + root.fz(6, t) + root.fz(7, t);
+    }
+    // Back: how much of freeze k lies before lane time u.
+    pure function fg(k: int, u: float) -> float {
+        let u0 = CameraState.freeze-u[k];
+        let l = CameraState.freeze-len[k];
+        return u >= u0 + l ? l : u > u0 ? u - u0 : 0;
+    }
+    pure function t-of-u(u: float) -> float {
+        return Math.clamp(u - root.fg(0, u) - root.fg(1, u) - root.fg(2, u) - root.fg(3, u) - root.fg(4, u) - root.fg(5, u) - root.fg(6, u) - root.fg(7, u), 0, CameraState.run);
+    }
+    // Zoom: 1 shows the whole timeline; the view starts at `view-from` (lane time; Ctrl+wheel zooms at the mouse, the wheel scrolls).
+    property <float> zoom: 1;
+    property <float> view-from: 0;
+    property <float> view-len: Math.max(CameraState.lane-len, 0.5) / self.zoom;
+    property <float> pps: self.lanes-w / 1px / self.view-len;
+    // In the lanes' viewport (its left edge is 0) and in the timeline.
+    pure function vxu(u: float) -> length { return (u - root.view-from) * root.pps * 1px; }
+    pure function vx-of(t: float) -> length { return root.vxu(root.u-of(t)); }
+    pure function u-at(x: length) -> float { return Math.clamp((x - root.lanes-x) / 1px / root.pps + root.view-from, 0, CameraState.lane-len); }
+    pure function clamp-from(f: float) -> float { return Math.clamp(f, 0, Math.max(0, CameraState.lane-len - root.view-len)); }
+    function zoom-at(by: float, u: float) {
+        let z = Math.clamp(root.zoom * by, 1, Math.max(1, CameraState.lane-len / 0.5));
+        let share = (u - root.view-from) / root.view-len;
+        root.zoom = z;
+        root.view-from = root.clamp-from(u - share * root.view-len);
+    }
+    function scroll(px: float) { root.view-from = root.clamp-from(root.view-from + px / root.pps); }
+    // Stepping past the view's edge brings the playhead back in.
+    property <float> head: CameraState.playhead;
+    changed head => {
+        if self.head < self.view-from || self.head > self.view-from + self.view-len {
+            self.view-from = self.clamp-from(self.head - self.view-len * 0.2);
+        }
+    }
+    changed width => { self.view-from = self.clamp-from(self.view-from); }
+    property <float> step: self.pick-step(90 / self.pps);
+    pure function pick-step(min: float) -> float {
+        return min <= 0.05 ? 0.05 : min <= 0.1 ? 0.1 : min <= 0.25 ? 0.25 : min <= 0.5 ? 0.5 : min <= 1 ? 1 : min <= 2 ? 2
+            : min <= 5 ? 5 : min <= 10 ? 10 : min <= 30 ? 30 : min <= 60 ? 60 : 300;
+    }
+    property <length> ruler-y: 44px;
+    property <length> shot-y: self.ruler-y + 30px;
+    property <length> shot-h: 46px;
+    property <length> slow-y: self.shot-y + self.shot-h + 10px;
+    property <length> slow-h: 84px;
+    // Normal speed's line, and the speed's height in the lane (slowest at the bottom).
+    property <length> base-y: self.slow-y + 18px;
+    property <length> speed-h: self.slow-h - 26px;
+    pure function y-of(speed: float) -> length {
+        return speed <= 1 ? root.base-y + (1 - speed) / 0.95 * root.speed-h : root.base-y - Math.min(speed - 1, 3) / 3 * 14px;
+    }
+    Rectangle { y: 0; height: 1px; background: Theme.line; }
+    Bar { y: 0; width: root.width; }
+    // ---- the lanes' backgrounds and names (what is on them is drawn in the viewport below)
+    Rectangle { y: root.ruler-y; height: 24px; background: Theme.bg; }
+    if root.zoom <= 1.001: Text { x: 12px; y: root.ruler-y; height: 24px; text: "run time"; font-size: 10.5px; color: Theme.faint; vertical-alignment: center; }
+    if root.zoom > 1.001: Text {
+        x: 12px;
+        y: root.ruler-y;
+        height: 24px;
+        text: "↔ Fit";
+        font-size: 11px;
+        color: fit-touch.has-hover ? Theme.text : Theme.muted;
+        vertical-alignment: center;
+        fit-touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.zoom = 1; root.view-from = 0; }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+        }
+    }
+    Rectangle {
+        y: root.shot-y;
+        height: root.shot-h;
+        background: Theme.bg.with-alpha(0.5);
+        Text { x: 12px; text: "Camera"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; height: parent.height; }
+        // Nothing yet: the player's view, start to end, as the background.
+        if CameraState.shots.length == 0: Rectangle {
+            x: root.lanes-x;
+            y: 4px;
+            width: root.lanes-w;
+            height: parent.height - 8px;
+            border-radius: 5px;
+            background: ShotColours.kind[0].with-alpha(0.22);
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: parent.height;
+                vertical-alignment: center;
+                text: (CameraState.own-view ? "Player's view (as recorded)" : "SourceTV's own camera")
+                    + " · the buttons above put a shot at the playhead: only from the first one to the last renders";
+                font-size: 12px;
+                color: Theme.muted;
+                overflow: elide;
+            }
+        }
+    }
+    Rectangle {
+        y: root.slow-y;
+        height: root.slow-h;
+        background: Theme.bg.with-alpha(0.5);
+        Text { x: 12px; text: "Slow motion"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; height: parent.height; }
+        Rectangle {
+            x: root.lanes-x;
+            y: root.base-y - root.slow-y;
+            width: root.lanes-w;
+            height: 1px;
+            background: Theme.line-2;
+        }
+        Text {
+            x: root.lanes-x + root.lanes-w - 40px;
+            y: root.base-y - root.slow-y - 14px;
+            text: "100 %";
+            font-size: 10px;
+            color: Theme.faint;
+        }
+    }
+    // ---- the wheel over the lanes: Ctrl zooms at the mouse, else scrolls (as the main timeline)
+    TouchArea {
+        x: root.lanes-x;
+        y: root.ruler-y;
+        width: root.lanes-w;
+        height: root.slow-y + root.slow-h - root.ruler-y;
+        scroll-event(ev) => {
+            if ev.modifiers.control {
+                root.zoom-at(ev.delta-y > 0 ? 1.25 : 0.8, root.u-at(self.x + self.mouse-x));
+            } else {
+                root.scroll(-(ev.delta-y + ev.delta-x) / 1px);
+            }
+            accept
+        }
+    }
+    // ---- the viewport: the lanes' contents, cut off at their edges
+    Rectangle {
+        x: root.lanes-x;
+        y: 0;
+        width: root.lanes-w + 8px;
+        height: root.height;
+        clip: true;
+        // the ruler: the run's own time (a freeze's stretch has none); press or drag to move the playhead
+        for k in 60: Rectangle {
+            property <float> t: (Math.floor(root.t-of-u(root.view-from) / root.step) + k) * root.step;
+            x: root.vx-of(self.t);
+            y: root.ruler-y;
+            height: 24px;
+            width: 1px;
+            visible: self.t <= CameraState.run + 0.001;
+            Rectangle { y: parent.height - 7px; height: 7px; background: Theme.line-2; }
+            Text {
+                x: 4px;
+                y: 3px;
+                width: 80px;
+                text: EditorState.tick-label(parent.t, root.step);
+                font-size: 10.5px;
+                font-family: Theme.mono;
+                color: Theme.faint;
+            }
+        }
+        TouchArea {
+            y: root.ruler-y;
+            height: 24px;
+            mouse-cursor: col-resize;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { KeyFocus.back += 1; CameraState.seek(root.u-at(root.lanes-x + self.mouse-x)); }
+            }
+            moved => { if self.pressed { CameraState.seek(root.u-at(root.lanes-x + self.mouse-x)); } }
+            scroll-event(ev) => {
+                if ev.modifiers.control {
+                    root.zoom-at(ev.delta-y > 0 ? 1.25 : 0.8, root.u-at(root.lanes-x + self.mouse-x));
+                } else {
+                    root.scroll(-(ev.delta-y + ev.delta-x) / 1px);
+                }
+                accept
+            }
+        }
+        // A click on the lanes' empty space: nothing selected.
+        TouchArea {
+            y: root.shot-y;
+            height: root.slow-y + root.slow-h - root.shot-y;
+            pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; CameraState.select(-1, -1); } }
+        }
+        // The eased change from one shot to the next.
+        for s[i] in CameraState.shots: Rectangle {
+            visible: i + 1 < CameraState.shots.length;
+            x: root.vxu(s.to);
+            y: root.shot-y + 8px;
+            height: root.shot-h - 16px;
+            width: i + 1 < CameraState.shots.length ? Math.max(0px, root.vxu(CameraState.shots[i + 1].from) - self.x) : 0px;
+            opacity: 0.45;
+            background: @linear-gradient(90deg, ShotColours.kind[s.kind] 0%,
+                ShotColours.kind[i + 1 < CameraState.shots.length ? CameraState.shots[i + 1].kind : s.kind] 100%);
+        }
+        for s[i] in CameraState.shots: Rectangle {
+            x: root.vxu(s.from);
+            y: root.shot-y + 4px;
+            width: Math.max(4px, root.vxu(s.to) - self.x);
+            height: root.shot-h - 8px;
+            border-radius: 5px;
+            // The background (the player's view at either end) is fainter: it is not rendered for itself.
+            background: ShotColours.kind[s.kind].with-alpha(s.selected ? 0.85 : s.background ? 0.22 : 0.6);
+            border-width: s.selected ? 2px : 0px;
+            border-color: Theme.accent;
+            Text {
+                x: Math.max(8px, -parent.x + 8px);
+                width: Math.max(0px, parent.width - self.x - 8px);
+                height: parent.height;
+                text: s.label;
+                font-size: 12px;
+                color: s.background ? Theme.muted : Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Drag { what: 0; which: i; edge: 0; pps: root.pps; x: 6px; width: Math.max(0px, parent.width - 12px); }
+            Drag { what: 0; which: i; edge: -1; pps: root.pps; x: -4px; width: 10px; }
+            Drag { what: 0; which: i; edge: 1; pps: root.pps; x: parent.width - 6px; width: 10px; }
+            // A shot by hand's keys, over its drag: a click picks the key (the playhead on it, the column
+            // showing it), a drag moves it between its neighbours.
+            for m[k] in s.marks: Rectangle {
+                x: root.vxu(m) - parent.x - 7px;
+                y: (parent.height - 14px) / 2;
+                width: 14px;
+                height: 14px;
+                Drag { what: 3; which: i; edge: k; pps: root.pps; down => { CameraState.seek(m); } }
+                Path {
+                    x: 1px;
+                    y: 1px;
+                    width: 12px;
+                    height: 12px;
+                    viewbox-width: 12;
+                    viewbox-height: 12;
+                    commands: "M 6 0.5 L 11.5 6 L 6 11.5 L 0.5 6 Z";
+                    fill: Math.abs(m - CameraState.playhead) < 0.06 ? Theme.accent : #ffffff;
+                    stroke: ShotColours.kind[4].darker(0.4);
+                    stroke-width: 1.5px;
+                }
+            }
+        }
+        // slow motion: the speed's line, normal at the top
+        // freezes: their own stretch at their length; over the camera lane a frost (the shots there are its
+        // camera, the clicks go through to them), on the slow-motion lane the stop (drag it; its end: the length)
+        for s[i] in CameraState.sections: Rectangle {
+            visible: s.freeze;
+            property <length> x1: root.vx-of(s.from);
+            property <length> w: Math.max(4px, s.length * root.pps * 1px);
+            property <color> ink: s.selected ? Theme.accent : #5fb4ff;
+            Rectangle {
+                x: parent.x1;
+                y: root.shot-y + 1px;
+                width: parent.w;
+                height: root.shot-h - 2px;
+                border-radius: 6px;
+                background: #5fb4ff.with-alpha(0.10);
+                border-width: 1px;
+                border-color: parent.ink.with-alpha(0.7);
+            }
+            stop := Rectangle {
+                x: parent.x1;
+                y: root.base-y;
+                width: parent.w;
+                height: root.speed-h;
+                property <color> ink: parent.ink;
+                border-radius: 3px;
+                background: parent.ink.with-alpha(0.2);
+                border-width: 1px;
+                border-color: parent.ink;
+                Text {
+                    x: 6px;
+                    y: parent.height - 18px;
+                    text: "❄";
+                    font-family: Theme.symbols;
+                    font-size: 11.5px;
+                    color: stop.ink;
+                    visible: parent.width > 20px;
+                }
+                Text {
+                    x: 20px;
+                    y: parent.height - 18px;
+                    width: Math.max(0px, parent.width - 26px);
+                    text: s.label;
+                    font-size: 11.5px;
+                    color: stop.ink;
+                    overflow: elide;
+                }
+                Drag { what: 1; which: i; edge: 0; pps: root.pps; x: 0; width: Math.max(0px, parent.width - 8px); }
+                Drag { what: 1; which: i; edge: 1; pps: root.pps; x: parent.width - 6px; width: 12px; }
+            }
+        }
+        for s[i] in CameraState.sections: Rectangle {
+            visible: !s.freeze;
+            property <length> x0: root.vx-of(s.from - s.ease-in);
+            property <length> x1: root.vx-of(s.from);
+            property <length> x2: root.vx-of(s.to);
+            property <length> x3: root.vx-of(s.to + s.ease-out);
+            property <length> ys: root.y-of(s.speed);
+            property <color> ink: s.selected ? Theme.accent : #d9603f;
+            Path {
+                x: 0;
+                y: 0;
+                width: root.lanes-w + 8px;
+                height: root.height;
+                viewbox-width: self.width / 1px;
+                viewbox-height: root.height / 1px;
+                stroke: parent.ink;
+                stroke-width: 2px;
+                fill: parent.ink.with-alpha(0.22);
+                commands: "M " + parent.x0 / 1px + " " + root.base-y / 1px
+                    + " C " + (parent.x0 + parent.x1) / 2px + " " + root.base-y / 1px + " " + (parent.x0 + parent.x1) / 2px + " " + parent.ys / 1px
+                    + " " + parent.x1 / 1px + " " + parent.ys / 1px
+                    + " L " + parent.x2 / 1px + " " + parent.ys / 1px
+                    + " C " + (parent.x2 + parent.x3) / 2px + " " + parent.ys / 1px + " " + (parent.x2 + parent.x3) / 2px + " " + root.base-y / 1px
+                    + " " + parent.x3 / 1px + " " + root.base-y / 1px + " Z";
+            }
+            Text {
+                x: (parent.x1 + parent.x2) / 2 + 10px;
+                width: 80px;
+                y: parent.ys - 18px;
+                text: s.label;
+                font-size: 11.5px;
+                color: parent.ink;
+            }
+            // The section (move), its ends (lengthen), its top's middle (the speed).
+            Drag { what: 1; which: i; edge: 0; pps: root.pps; x: parent.x0; y: Math.min(root.base-y, parent.ys) - 2px; width: Math.max(8px, parent.x3 - parent.x0); height: Math.abs(parent.ys - root.base-y) + 6px; }
+            // The ends: the whole height at each, easy to catch.
+            Drag { what: 1; which: i; edge: -1; pps: root.pps; x: parent.x1 - 7px; y: root.base-y - 2px; width: 14px; height: Math.max(12px, parent.ys - root.base-y + 8px); }
+            Drag { what: 1; which: i; edge: 1; pps: root.pps; x: parent.x2 - 7px; y: root.base-y - 2px; width: 14px; height: Math.max(12px, parent.ys - root.base-y + 8px); }
+            Rectangle {
+                x: (parent.x1 + parent.x2) / 2 - 6px;
+                y: parent.ys - 6px;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: Theme.panel;
+                border-width: 2px;
+                border-color: parent.ink;
+                Drag { what: 1; which: i; edge: 2; pps: root.pps; speed-h: root.speed-h; }
+            }
+            Rectangle { x: parent.x1 - 5px; y: parent.ys - 5px; width: 10px; height: 10px; border-radius: 5px; background: parent.ink; }
+            Rectangle { x: parent.x2 - 5px; y: parent.ys - 5px; width: 10px; height: 10px; border-radius: 5px; background: parent.ink; }
+        }
+        // The part that renders: the rest of the lanes dimmed, and a bar along the ruler's foot.
+        if CameraState.has-part: Rectangle {
+            x: 0;
+            y: root.shot-y;
+            width: Math.max(0px, root.vxu(CameraState.part-from));
+            height: root.slow-y + root.slow-h - root.shot-y;
+            background: Theme.panel.with-alpha(0.55);
+        }
+        if CameraState.has-part: Rectangle {
+            x: Math.max(0px, root.vxu(CameraState.part-to));
+            y: root.shot-y;
+            width: Math.max(0px, root.lanes-w + 8px - self.x);
+            height: root.slow-y + root.slow-h - root.shot-y;
+            background: Theme.panel.with-alpha(0.55);
+        }
+        if CameraState.has-part: Rectangle {
+            x: root.vxu(CameraState.part-from);
+            y: root.ruler-y + 24px - 3px;
+            width: Math.max(2px, root.vxu(CameraState.part-to) - self.x);
+            height: 3px;
+            background: Theme.accent;
+        }
+        // the playhead
+        Rectangle {
+            x: root.vxu(root.head);
+            y: root.ruler-y;
+            width: 2px;
+            height: root.slow-y + root.slow-h - root.ruler-y;
+            background: Theme.accent;
+        }
+    }
+    Text {
+        x: root.width - 260px;
+        y: root.slow-y + root.slow-h + 8px;
+        width: 240px;
+        horizontal-alignment: right;
+        text: CameraState.video-note;
+        font-size: 11.5px;
+        color: Theme.faint;
+    }
+    Text {
+        x: 14px;
+        y: root.slow-y + root.slow-h + 8px;
+        width: root.width - 300px;
+        text: "Ctrl+wheel zooms, the wheel scrolls. Drag shots, slow motion, freezes and their ends (the dot: the speed). Click a key's diamond to pick it, drag it to move it; Esc or empty space selects nothing. Delete takes the selected one away (a picked key: that key alone).";
+        font-size: 11.5px;
+        color: Theme.faint;
+        overflow: elide;
+    }
+}

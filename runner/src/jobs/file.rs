@@ -1,0 +1,207 @@
+// Reading a job file: the defaults and each job's input, output, range, player and settings, checked once here.
+
+use crate::settings::Settings;
+use serde_json::{Map, Value};
+use std::path::{Component, Path, PathBuf};
+
+/// A job's own keys; everything else in a job is a setting.
+pub const JOB_KEYS: &[&str] = &["input", "output", "start", "end", "player", "name"];
+
+const VIDEO_EXTS: &[&str] = &["mkv", "mp4", "mov"];
+
+#[derive(Clone, Debug)]
+pub struct Job {
+    /// Numbered from 1.
+    pub n: usize,
+    pub name: String,
+    pub input: Option<PathBuf>,
+    pub output: Option<PathBuf>,
+    /// Seconds into a replay, or demo ticks.
+    pub start: Option<f64>,
+    pub end: Option<f64>,
+    /// SourceTV: a name, user id or Steam ID.
+    pub player: Option<String>,
+    /// The job's settings, or why the job can't be read (for people, no "job N:").
+    pub settings: Result<Settings, String>,
+}
+
+impl Job {
+    /// The name, else the input's file name.
+    pub fn label(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        self.input
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "?".into())
+    }
+}
+
+/// a/b/../c -> a/c, without touching the disk (as os.path.normpath).
+fn normalize(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn resolve(base: &Path, p: &str) -> PathBuf {
+    let p = match p.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or(PathBuf::from(p)),
+        None => PathBuf::from(p),
+    };
+    normalize(&base.join(p))
+}
+
+fn apply(s: &mut Settings, changes: &Map<String, Value>) -> Result<(), String> {
+    for (k, v) in changes {
+        if k.starts_with('_') || JOB_KEYS.contains(&k.as_str()) {
+            continue;
+        }
+        s.set(k, v)?;
+    }
+    Ok(())
+}
+
+/// The job file's defaults and jobs. Err: the whole file can't be used.
+pub fn load(path: &Path) -> Result<(Settings, Vec<Job>), String> {
+    let p = path.display();
+    let text = std::fs::read_to_string(path).map_err(|e| format!("can't read {p}: {e}"))?;
+    // Windows PowerShell 5 writes UTF-8 with a byte order mark, which JSON doesn't allow.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let data: Value = serde_json::from_str(text).map_err(|e| format!("{p} isn't valid JSON: {e}"))?;
+    let Some(obj) = data.as_object().filter(|o| o.get("jobs").is_some_and(Value::is_array)) else {
+        return Err(format!("{p} needs a \"jobs\" list (and optionally \"defaults\")"));
+    };
+    if let Some(k) = obj.keys().find(|k| !k.starts_with('_') && *k != "defaults" && *k != "jobs") {
+        return Err(format!("unknown top-level key \"{k}\" (only \"defaults\" and \"jobs\")"));
+    }
+    let list = obj["jobs"].as_array().unwrap();
+    if list.is_empty() {
+        return Err("the job list is empty".into());
+    }
+    let mut defaults = Settings::default();
+    match obj.get("defaults") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(d)) => apply(&mut defaults, d).map_err(|e| format!("defaults: {e}"))?,
+        Some(_) => return Err("\"defaults\" should be an object of settings".into()),
+    }
+    let base = std::path::absolute(path).unwrap_or(path.to_path_buf());
+    let base = base.parent().unwrap_or(Path::new("."));
+    let jobs = list.iter().enumerate().map(|(i, j)| read_job(i + 1, j, &defaults, base)).collect();
+    Ok((defaults, jobs))
+}
+
+/// A job's start, end, player and settings.
+type Parsed = (Option<f64>, Option<f64>, Option<String>, Settings);
+
+fn read_job(n: usize, j: &Value, defaults: &Settings, base: &Path) -> Job {
+    let mut job = Job {
+        n,
+        name: String::new(),
+        input: None,
+        output: None,
+        start: None,
+        end: None,
+        player: None,
+        settings: Ok(defaults.clone()),
+    };
+    let Some(o) = j.as_object() else {
+        job.settings = Err("should be an object with \"input\" and \"output\"".into());
+        return job;
+    };
+    job.name = match o.get("name") {
+        Some(Value::String(s)) => s.clone(),
+        None | Some(Value::Null) => String::new(),
+        Some(v) => v.to_string(),
+    };
+    // Paths as given, so a failed job still shows them.
+    let path = |k: &str| o.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| resolve(base, s));
+    job.input = path("input");
+    job.output = path("output");
+    let check = || -> Result<Parsed, String> {
+        for k in ["input", "output"] {
+            if path(k).is_none() {
+                return Err(format!("needs \"{k}\" (a file path)"));
+            }
+        }
+        let num = |k: &str| -> Result<Option<f64>, String> {
+            match o.get(k) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Number(x)) if x.as_f64().is_some_and(|v| v >= 0.0) => Ok(x.as_f64()),
+                _ => Err(format!("\"{k}\" should be a number (seconds for a replay, ticks for a demo)")),
+            }
+        };
+        let (start, end) = (num("start")?, num("end")?);
+        let player = match o.get("player") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Number(x)) if x.is_i64() => Some(x.to_string()),
+            _ => return Err("\"player\" should be a name, user id or Steam ID".into()),
+        };
+        let mut s = defaults.clone();
+        apply(&mut s, o)?;
+        let out = path("output").unwrap();
+        let ext = out.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !s.hash && !VIDEO_EXTS.contains(&ext.as_str()) {
+            return Err("the output should end in .mkv, .mp4 or .mov".into());
+        }
+        if s.bit_depth == 10 && !crate::game::encoder::ten_bit_choice(&s.encoder) {
+            return Err(format!("10-bit video needs an HEVC encoder (\"encoder\" is \"{}\")", s.encoder));
+        }
+        Ok((start, end, player, s))
+    };
+    match check() {
+        Ok((start, end, player, s)) => {
+            job.start = start;
+            job.end = end;
+            job.player = player;
+            job.settings = Ok(s);
+        }
+        Err(e) => job.settings = Err(e),
+    }
+    job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_relative_to_the_file() {
+        assert_eq!(normalize(Path::new("/a/jobs/../data/x.replay")), PathBuf::from("/a/data/x.replay"));
+        assert_eq!(resolve(Path::new("/a/jobs"), "/abs/y.dem"), PathBuf::from("/abs/y.dem"));
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("srl-bom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("j.json");
+        std::fs::write(&file, "\u{feff}{\"jobs\": [{\"input\": \"a.replay\", \"output\": \"b.mkv\"}]}").unwrap();
+        let loaded = load(&file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(loaded.unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn bad_jobs_keep_their_paths() {
+        let d = Settings::default();
+        let j = read_job(2, &serde_json::json!({"input": "a.replay", "output": "b.avi"}), &d, Path::new("/x"));
+        assert_eq!(j.input, Some(PathBuf::from("/x/a.replay")));
+        assert!(j.settings.unwrap_err().contains(".mkv"));
+        let j = read_job(3, &serde_json::json!({"input": "a", "output": "b.mkv", "fsp": 30}), &d, Path::new("/x"));
+        assert!(j.settings.unwrap_err().contains("did you mean \"fps\""));
+    }
+}

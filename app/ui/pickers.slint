@@ -1,0 +1,208 @@
+// The colour picker and the searchable font list, for the overlays' pages.
+import { Theme, Slider } from "widgets.slint";
+
+// Any colour: a saturation/brightness square, a hue bar and a hex field.
+// Like Slider, it never writes `value`; it reports while dragging (moving)
+// and once per edit (changed).
+export component ColorPicker inherits VerticalLayout {
+    in property <color> value;
+    callback moving(color);
+    callback changed(color);
+    pure callback to-hex(color) -> string;
+    pure callback from-hex(string) -> color;   // transparent when it isn't a colour
+    property <float> h;
+    property <float> s;
+    property <float> v;
+    property <bool> dragging;
+    function load() {
+        let c = root.value.to-hsv();
+        // Greys have no hue: keep the one picked, so the square doesn't jump.
+        if c.saturation > 0.001 && c.value > 0.001 { root.h = c.hue; }
+        root.s = c.saturation;
+        root.v = c.value;
+    }
+    function now() -> color { return hsv(root.h, root.s, root.v); }
+    init => { root.load(); }
+    changed value => { if !root.dragging { root.load(); } }
+    spacing: 8px;
+    sv := Rectangle {
+        height: 120px;
+        border-radius: 6px;
+        clip: true;
+        background: @linear-gradient(90deg, #ffffff 0%, hsv(root.h, 1, 1) 100%);
+        Rectangle { background: @linear-gradient(180deg, #00000000 0%, #000000 100%); }
+        Rectangle {
+            x: root.s * parent.width - self.width / 2;
+            y: (1 - root.v) * parent.height - self.height / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            border-width: 2px;
+            border-color: white;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #000000a0;
+        }
+        TouchArea {
+            mouse-cursor: crosshair;
+            function at(x: length, y: length) {
+                root.s = Math.clamp(x / sv.width, 0, 1);
+                root.v = Math.clamp(1 - y / sv.height, 0, 1);
+                root.moving(root.now());
+            }
+            pointer-event(ev) => {
+                if ev.kind == PointerEventKind.down { root.dragging = true; self.at(self.mouse-x, self.mouse-y); }
+                if ev.kind == PointerEventKind.up && root.dragging { root.dragging = false; root.changed(root.now()); }
+            }
+            moved => { if root.dragging { self.at(self.mouse-x, self.mouse-y); } }
+        }
+    }
+    hue := Rectangle {
+        height: 12px;
+        border-radius: 6px;
+        background: @linear-gradient(90deg, #ff0000 0%, #ffff00 16.67%, #00ff00 33.33%, #00ffff 50%, #0000ff 66.67%, #ff00ff 83.33%, #ff0000 100%);
+        Rectangle {
+            x: root.h / 360 * (parent.width - self.width);
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: hsv(root.h, 1, 1);
+            border-width: 2px;
+            border-color: white;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #000000a0;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            function at(x: length) {
+                root.h = Math.clamp(x / hue.width, 0, 0.9999) * 360;
+                // Picking a hue on a grey would show nothing: give it colour.
+                if root.s < 0.05 { root.s = 0.8; }
+                if root.v < 0.05 { root.v = 1; }
+                root.moving(root.now());
+            }
+            pointer-event(ev) => {
+                if ev.kind == PointerEventKind.down { root.dragging = true; self.at(self.mouse-x); }
+                if ev.kind == PointerEventKind.up && root.dragging { root.dragging = false; root.changed(root.now()); }
+            }
+            moved => { if root.dragging { self.at(self.mouse-x); } }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 6px;
+            background: root.dragging ? root.now() : root.value;
+            border-width: 1px;
+            border-color: Theme.line-2;
+        }
+        Rectangle {
+            height: 26px;
+            border-radius: 6px;
+            background: Theme.bg;
+            border-width: 1px;
+            border-color: hex-in.has-focus ? Theme.muted : Theme.line;
+            hex-in := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                text: root.to-hex(root.dragging ? root.now() : root.value);
+                font-family: Theme.mono;
+                font-size: 12.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                function commit() {
+                    let c = root.from-hex(self.text);
+                    if c.alpha > 0 { root.changed(c); } else { self.text = root.to-hex(root.value); }
+                }
+                accepted => { self.commit(); }
+                changed has-focus => { if !self.has-focus { self.commit(); } }
+            }
+        }
+    }
+}
+
+// A searchable list of the fonts installed on this computer, each shown in
+// its own font.
+export component FontList inherits VerticalLayout {
+    in property <[string]> fonts;
+    in property <string> current;
+    callback search(string);
+    callback picked(string);
+    spacing: 6px;
+    Rectangle {
+        height: 28px;
+        border-radius: 6px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: q.has-focus ? Theme.muted : Theme.line;
+        if q.text == "": Text {
+            x: 9px;
+            text: "Search installed fonts";
+            font-size: 12.5px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+        q := TextInput {
+            x: 9px;
+            width: parent.width - 18px;
+            font-size: 12.5px;
+            color: Theme.text;
+            vertical-alignment: center;
+            single-line: true;
+            edited => { root.search(self.text); }
+        }
+    }
+    Rectangle {
+        height: 210px;
+        border-radius: 6px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.line;
+        clip: true;
+        Flickable {
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                alignment: start;
+                padding: 4px;
+                for f in root.fonts: Rectangle {
+                    height: 30px;
+                    border-radius: 5px;
+                    background: f == root.current ? Theme.panel-2 : f-touch.has-hover ? Theme.panel : transparent;
+                    // The name in the app's font (symbol fonts would make it
+                    // unreadable), a sample in the font itself.
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: f;
+                            font-size: 12.5px;
+                            color: f == root.current ? Theme.text : Theme.muted;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: "1043 u/s";
+                            font-family: f;
+                            font-size: 15px;
+                            color: f == root.current ? Theme.text : Theme.muted;
+                            vertical-alignment: center;
+                            horizontal-stretch: 0;
+                        }
+                    }
+                    f-touch := TouchArea { mouse-cursor: pointer; clicked => { root.picked(f); } }
+                }
+                if root.fonts.length == 0: Text {
+                    text: "No font matches";
+                    font-size: 12px;
+                    color: Theme.faint;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

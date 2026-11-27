@@ -1,0 +1,126 @@
+// The file's timeline under the clip track, on the track's zoom: one line per person, then speed (overview.rs).
+import { Theme } from "widgets.slint";
+import { AppState } from "state.slint";
+
+export component Lanes inherits Flickable {
+    in property <length> gutter;           // the name column, as wide as the track's label
+    out property <length> row-h: 22px;
+    property <float> v0: AppState.clip-info.view-start;
+    property <float> span: AppState.clip-info.view-end - AppState.clip-info.view-start;
+    height: Math.min(AppState.lanes.length, 6) * self.row-h;
+    content-width: self.width;
+    content-height: AppState.lanes.length * self.row-h;
+    for lane[i] in AppState.lanes: lane-row := Rectangle {
+        y: i * root.row-h;
+        height: root.row-h;
+        width: root.width;
+        property <length> bar-w: self.width - root.gutter;
+        function px(v: float) -> length { return self.bar-w * (v - root.v0) / root.span; }
+        Rectangle {
+            x: 0;
+            width: root.gutter;
+            Text {
+                x: 0;
+                width: parent.width - 10px;
+                text: lane.name;
+                font-size: 12px;
+                font-weight: lane.followed ? 650 : 400;
+                color: lane.followed ? Theme.accent : (name-touch.has-hover ? Theme.text : Theme.muted);
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            name-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.lane-follow(i); }
+            }
+        }
+        bar := Rectangle {
+            x: root.gutter;
+            width: lane-row.bar-w;
+            clip: true;
+            background: bar-touch.has-hover ? #ffffff07 : transparent;
+            // the clip, as on the track
+            Rectangle {
+                x: lane-row.px(AppState.clip-info.start);
+                width: lane-row.px(AppState.clip-info.end) - lane-row.px(AppState.clip-info.start);
+                background: #f0a63a14;
+            }
+            for s in lane.alive: Rectangle {
+                x: lane-row.px(s.start);
+                width: Math.max(1px, lane-row.px(s.end) - lane-row.px(s.start));
+                y: (parent.height - self.height) / 2;
+                height: 6px;
+                background: Theme.line-2;
+            }
+            for s in lane.moving: Rectangle {
+                x: lane-row.px(s.start);
+                width: Math.max(1px, lane-row.px(s.end) - lane-row.px(s.start));
+                y: (parent.height - self.height) / 2;
+                height: 10px;
+                background: lane.followed ? Theme.accent : Theme.stv;
+                opacity: lane.followed ? 1 : 0.7;
+            }
+            if bar-touch.dragging: Rectangle {
+                x: Math.min(bar-touch.x0, bar-touch.mouse-x);
+                width: Math.abs(bar-touch.mouse-x - bar-touch.x0);
+                background: #f0a63a30;
+                border-width: 1px;
+                border-color: Theme.accent;
+            }
+            bar-touch := TouchArea {
+                in-out property <bool> dragging;
+                in-out property <length> x0;
+                mouse-cursor: pointer;
+                function value-at(x: length) -> float {
+                    return root.v0 + Math.clamp(x, 0, bar.width) / bar.width * root.span;
+                }
+                pointer-event(ev) => {
+                    if ev.button != PointerEventButton.left { return; }
+                    if ev.kind == PointerEventKind.down {
+                        self.x0 = self.mouse-x;
+                        self.dragging = true;
+                    }
+                    if ev.kind == PointerEventKind.up && self.dragging {
+                        self.dragging = false;
+                        // a click (moved under 4 px) takes the stretch under it
+                        if Math.abs(self.mouse-x - self.x0) < 4px {
+                            AppState.lane-pick(i, self.value-at(self.x0), self.value-at(self.x0));
+                        } else {
+                            AppState.lane-pick(i, self.value-at(Math.min(self.x0, self.mouse-x)), self.value-at(Math.max(self.x0, self.mouse-x)));
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; opacity: 0.6; }
+    }
+}
+
+// Speed of whom the video shows, as information: the top is the fastest in view.
+export component SpeedStrip inherits HorizontalLayout {
+    in property <length> gutter;
+    property <float> v0: AppState.clip-info.view-start;
+    property <float> span: AppState.clip-info.view-end - AppState.clip-info.view-start;
+    height: 40px;
+    VerticalLayout {
+        width: root.gutter;
+        alignment: center;
+        Text { text: "Speed"; font-size: 12px; color: Theme.muted; }
+        Text { text: AppState.speed-top; font-size: 11px; color: Theme.faint; font-family: Theme.mono; }
+    }
+    Rectangle {
+        background: Theme.panel-2;
+        Rectangle {
+            x: parent.width * (AppState.clip-info.start - root.v0) / root.span;
+            width: parent.width * (AppState.clip-info.end - AppState.clip-info.start) / root.span;
+            background: #f0a63a14;
+        }
+        for v[i] in AppState.speed: Rectangle {
+            x: parent.width * i / AppState.speed.length;
+            width: parent.width / AppState.speed.length + 1px;
+            height: v < 0 ? 0 : Math.max(1px, (parent.height - 4px) * v);
+            y: parent.height - self.height;
+            background: #4fd1c599;
+        }
+    }
+}

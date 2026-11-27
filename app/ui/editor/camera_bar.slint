@@ -1,0 +1,58 @@
+// The buttons above the Camera page's timeline: a key or a shot at the playhead, slow motion, preview, delete, clear all, undo.
+import { Theme, Button } from "../widgets.slint";
+import { CameraState } from "camera_state.slint";
+
+export component Bar inherits HorizontalLayout {
+    property <bool> asking;
+    height: 44px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 6px;
+    Text { text: "At the playhead:"; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; }
+    if CameraState.live-ready: Button {
+        y: (parent.height - self.height) / 2;
+        small: true;
+        primary: true;
+        text: "Set key here  K";
+        clicked => { CameraState.set-key(); }
+    }
+    for name[i] in ["Player's view", "Chase", "Orbit", "Side-on"]: Button {
+        y: (parent.height - self.height) / 2;
+        enabled: i > 0 || CameraState.own-view;
+        small: true;
+        text: name;
+        clicked => { CameraState.add-shot(i); }
+    }
+    Button { y: (parent.height - self.height) / 2; small: true; text: "Slow motion"; clicked => { CameraState.add-slow(); } }
+    Button { y: (parent.height - self.height) / 2; small: true; text: "Freeze"; clicked => { CameraState.add-freeze(); } }
+    Rectangle { width: 8px; }
+    Button { y: (parent.height - self.height) / 2; small: true; icon: "✦"; text: "Slow-mo orbit"; clicked => { CameraState.moment(0); } }
+    Rectangle { horizontal-stretch: 1; }
+    if CameraState.live-ready: Button {
+        y: (parent.height - self.height) / 2;
+        small: true;
+        icon: CameraState.previewing ? "■" : "▶";
+        text: CameraState.previewing ? "Stop  Esc" : CameraState.sel-what >= 0 ? "Preview it  Space" : "Preview  Space";
+        clicked => { if CameraState.previewing { CameraState.stop-preview(); } else { CameraState.preview(); } }
+    }
+    Button { y: (parent.height - self.height) / 2; small: true; text: "Delete"; enabled: CameraState.sel-what >= 0; clicked => { CameraState.delete(); } }
+    // Clear all asks first, in place of its button.
+    if !root.asking: Button {
+        y: (parent.height - self.height) / 2;
+        small: true;
+        text: "Clear all";
+        enabled: CameraState.shots.length > 0 || CameraState.sections.length > 0;
+        clicked => { root.asking = true; }
+    }
+    if root.asking: Text { text: "Remove every shot and slow motion?"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
+    if root.asking: Button {
+        y: (parent.height - self.height) / 2;
+        small: true;
+        primary: true;
+        text: "Clear all";
+        clicked => { root.asking = false; CameraState.clear-all(); }
+    }
+    if root.asking: Button { y: (parent.height - self.height) / 2; small: true; text: "Cancel"; clicked => { root.asking = false; } }
+    Button { y: (parent.height - self.height) / 2; small: true; text: "Undo"; enabled: CameraState.can-undo; clicked => { CameraState.undo(); } }
+    Button { y: (parent.height - self.height) / 2; small: true; text: "Redo"; enabled: CameraState.can-redo; clicked => { CameraState.redo(); } }
+}

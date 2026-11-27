@@ -1,0 +1,191 @@
+// A video clip's colour and detail. In the clip column one row (side_page.slint);
+// its page: the preset (a drop-down), sliders for light, colour and detail,
+// and three colour wheels.
+import { Theme, KeyFocus, MenuItem } from "../widgets.slint";
+import { SummaryRow, SidePage, Group, Link } from "side_page.slint";
+import { EditorState } from "state.slint";
+import { ValueRow } from "title_look.slint";
+
+// The row in the clip column.
+export component ColourRow inherits SummaryRow {
+    title: "Colour";
+    changed: EditorState.colour-changed;
+    summary: EditorState.colour-summary;
+    unchanged: "As recorded";
+    page: 1;
+    reset => { EditorState.colour-pick(0); }
+}
+
+// A choice from a list (a preset, a Look, the bars' ratio): a button that
+// drops the list down; `current` -1 shows `other`.
+export component Picker inherits Rectangle {
+    in property <[string]> items;
+    in property <int> current;
+    in property <string> other: "Your own";
+    callback picked(int);
+    height: 32px;
+    border-radius: 8px;
+    background: touch.has-hover ? Theme.panel-2 : Theme.bg;
+    border-width: 1px;
+    border-color: Theme.line-2;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text {
+            text: root.current >= 0 ? root.items[root.current] : root.other;
+            font-size: 13px;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Text { text: "▾"; font-family: Theme.symbols; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { list.show(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+    list := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: root.width;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: 4px;
+                for name[i] in root.items: MenuItem {
+                    text: name;
+                    checked: i == root.current;
+                    clicked => { root.picked(i); }
+                }
+            }
+        }
+    }
+}
+
+// One wheel: drag the point towards a colour to tint that part; double-click or reset centres it.
+component ColourWheel inherits VerticalLayout {
+    in property <int> which;     // 0 shadows, 1 midtones, 2 highlights
+    in property <string> label;
+    property <float> wx: EditorState.colour-wheels[root.which * 2];
+    property <float> wy: EditorState.colour-wheels[root.which * 2 + 1];
+    property <bool> dragging;
+    property <float> drag-x;
+    property <float> drag-y;
+    property <float> shown-x: root.dragging ? root.drag-x : root.wx;
+    property <float> shown-y: root.dragging ? root.drag-y : root.wy;
+    spacing: 2px;
+    alignment: start;
+    disc := Rectangle {
+        width: 82px;
+        height: 82px;
+        Image {
+            source: EditorState.wheel-image;
+            width: parent.width;
+            height: parent.height;
+            image-rendering: smooth;
+        }
+        // The centre, faint, and the point.
+        Rectangle { width: 5px; height: 5px; border-radius: 2.5px; background: #ffffff40; }
+        Rectangle {
+            x: parent.width / 2 + root.shown-x / 100 * (parent.width / 2 - 6px) - self.width / 2;
+            y: parent.height / 2 - root.shown-y / 100 * (parent.height / 2 - 6px) - self.height / 2;
+            width: 11px;
+            height: 11px;
+            border-radius: 5.5px;
+            background: transparent;
+            border-width: 2px;
+            border-color: white;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #000000c0;
+        }
+        function set-from(mx: length, my: length) {
+            let r = self.width / 2 - 6px;
+            let x = Math.clamp((mx - self.width / 2) / r * 100, -100, 100);
+            let y = Math.clamp((self.height / 2 - my) / r * 100, -100, 100);
+            let len = Math.sqrt(x * x + y * y);
+            root.drag-x = len > 100 ? x * 100 / len : x;
+            root.drag-y = len > 100 ? y * 100 / len : y;
+            EditorState.colour-wheel(root.which, root.drag-x, root.drag-y, false);
+        }
+        TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(ev) => {
+                if ev.button != PointerEventButton.left { return; }
+                if ev.kind == PointerEventKind.down {
+                    KeyFocus.back += 1;
+                    root.dragging = true;
+                    parent.set-from(self.mouse-x, self.mouse-y);
+                }
+                if ev.kind == PointerEventKind.up && root.dragging {
+                    root.dragging = false;
+                    EditorState.colour-wheel(root.which, root.drag-x, root.drag-y, true);
+                }
+            }
+            moved => { if root.dragging { parent.set-from(self.mouse-x, self.mouse-y); } }
+            double-clicked => { EditorState.colour-wheel(root.which, 0, 0, true); }
+        }
+    }
+    Text { text: root.label; font-size: 12px; color: Theme.muted; horizontal-alignment: center; }
+    // Centre it again: only when it is off the centre (the space stays, so nothing jumps).
+    HorizontalLayout {
+        height: 20px;
+        alignment: center;
+        if root.wx != 0 || root.wy != 0: Link { text: "reset"; clicked => { EditorState.colour-wheel(root.which, 0, 0, true); } }
+    }
+}
+
+// A slider from -100 to +100 for one setting (its index in colour-values).
+export component GradeRow inherits ValueRow {
+    in property <int> which;
+    value-text: (self.shown > 0 ? "+" : "") + Math.round(self.shown);
+    minimum: -100; maximum: 100; step: 1;
+    typed: true;
+    value: EditorState.colour-values[root.which];
+    moving(v) => { EditorState.colour-set(root.which, v, false); }
+    changed(v) => { EditorState.colour-set(root.which, v, true); }
+}
+
+// Its own page: the preset, the sliders, the wheels.
+export component ColourPage inherits SidePage {
+    title: "Colour";
+    can-reset: EditorState.colour-changed;
+    reset => { EditorState.colour-pick(0); }
+    Group { text: "Preset"; }
+    Picker {
+        items: EditorState.colour-presets;
+        current: EditorState.colour-preset;
+        picked(i) => { EditorState.colour-pick(i); }
+    }
+    Text {
+        text: "A preset sets everything below; change it from there.";
+        wrap: word-wrap;
+        font-size: 11.5px;
+        color: Theme.faint;
+    }
+    Group { text: "Light"; }
+    for name[i] in ["Brightness", "Contrast", "Shadows", "Highlights"]: GradeRow { label: name; which: i; }
+    Group { text: "Colour"; }
+    for name[i] in ["Saturation", "Vibrance", "Warmth"]: GradeRow { label: name; which: i + 4; }
+    Group { text: "Detail"; }
+    GradeRow { label: "Sharpen"; which: 7; }
+    Group { text: "Colour wheels"; }
+    HorizontalLayout {
+        alignment: space-between;
+        ColourWheel { which: 0; label: "Shadows"; }
+        ColourWheel { which: 1; label: "Midtones"; }
+        ColourWheel { which: 2; label: "Highlights"; }
+    }
+    Text {
+        text: "Shadows and Highlights light or darken only the darks or the brights. Sharpen below 0 softens. Type a number to go past the slider's end (up to 200). Drag a wheel's point towards a colour to tint that part.";
+        wrap: word-wrap;
+        font-size: 11.5px;
+        color: Theme.faint;
+    }
+}

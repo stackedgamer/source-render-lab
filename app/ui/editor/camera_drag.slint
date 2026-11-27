@@ -1,0 +1,45 @@
+// Dragging a shot or slow motion on the Camera page's timeline (camera_lanes.slint).
+import { KeyFocus } from "../widgets.slint";
+import { CameraState } from "camera_state.slint";
+
+// Dragging something on a lane: reports seconds (or, for the speed, a share of the lane's height) moved.
+// A shot by hand's key: `what` 3, `edge` which key (never the speed).
+export component Drag inherits TouchArea {
+    in property <int> what;
+    in property <int> which;
+    in property <int> edge;
+    in property <float> pps;
+    in property <length> speed-h;
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> moving;
+    property <bool> speed: self.what != 3 && self.edge == 2;
+    callback down();
+    mouse-cursor: self.what == 3 ? pointer : self.edge == 0 ? move : self.speed ? row-resize : col-resize;
+    pointer-event(e) => {
+        if e.button != PointerEventButton.left { return; }
+        if e.kind == PointerEventKind.down {
+            KeyFocus.back += 1;
+            // In the window's coordinates: the block moves with the drag, the window doesn't.
+            self.press-x = self.absolute-position.x + self.mouse-x;
+            self.press-y = self.absolute-position.y + self.mouse-y;
+            self.moving = false;
+            CameraState.select(self.what, self.which);
+            self.down();
+        }
+        if e.kind == PointerEventKind.up && self.moving {
+            self.moving = false;
+            CameraState.drag(self.what, self.which, self.edge, self.amount(), true);
+        }
+    }
+    moved => {
+        if self.pressed {
+            self.moving = true;
+            CameraState.drag(self.what, self.which, self.edge, self.amount(), false);
+        }
+    }
+    pure function amount() -> float {
+        return self.speed ? (self.press-y - self.absolute-position.y - self.mouse-y) / self.speed-h
+            : (self.absolute-position.x + self.mouse-x - self.press-x) / 1px / self.pps;
+    }
+}

@@ -1,0 +1,77 @@
+// The Edit screen: media list | viewer | clip and export, the timeline below;
+// drag the line between them to share the height.
+import { Theme, Toggle } from "../widgets.slint";
+import { EditorState } from "state.slint";
+import { ProjectMenu } from "project_menu.slint";
+import { Viewer } from "viewer.slint";
+import { Bin } from "bin.slint";
+import { Inspector } from "inspector.slint";
+import { Timeline } from "timeline.slint";
+import { CameraState } from "camera_state.slint";
+import { CameraTimeline } from "camera_lanes.slint";
+import { CameraSide } from "camera_side.slint";
+import { LivePanel } from "camera_live.slint";
+
+// Placed by hand, not a layout: the timeline's height follows the screen's.
+export component EditorScreen inherits Rectangle {
+    init => { EditorState.shown(); }
+    // The timeline: as dragged, else all of its tracks; never so tall the picture goes.
+    property <length> max-tl: Math.max(120px, root.height - 300px);
+    property <length> tl-h: CameraState.open ? Math.min(300px, root.max-tl)
+        : Math.clamp(EditorState.timeline-h > 0 ? EditorState.timeline-h : timeline.natural-h, 120px, root.max-tl);
+    HorizontalLayout {
+        y: 0;
+        height: root.height - root.tl-h - 7px;
+        Bin { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    ProjectMenu { horizontal-stretch: 0; }
+                    Rectangle { horizontal-stretch: 1; }
+                    // The viewer without the clips' effects, to compare: applies to all of them.
+                    Text { text: "Effects"; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: EditorState.effects;
+                        toggled => { EditorState.effects-toggle(); }
+                    }
+                }
+                Text { text: EditorState.project-note; font-size: 12px; color: Theme.muted; overflow: elide; x: 6px; }
+            }
+            if !CameraState.open || !CameraState.live: Viewer { vertical-stretch: 1; }
+            if CameraState.open && CameraState.live: LivePanel { vertical-stretch: 1; }
+        }
+        if !CameraState.open: Inspector { }
+        if CameraState.open: CameraSide { }
+    }
+    // The divider: drag it up or down.
+    Rectangle {
+        y: root.height - root.tl-h - 7px;
+        height: 7px;
+        background: split.has-hover || split.pressed ? Theme.accent.with-alpha(0.5) : Theme.line;
+        Rectangle { width: 36px; height: 3px; border-radius: 1.5px; background: Theme.line-2; }
+        split := TouchArea {
+            property <length> press-y;
+            property <length> press-h;
+            mouse-cursor: row-resize;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    self.press-y = self.absolute-position.y + self.mouse-y;
+                    self.press-h = root.tl-h;
+                }
+            }
+            moved => {
+                if self.pressed {
+                    EditorState.timeline-h = Math.clamp(self.press-h - (self.absolute-position.y + self.mouse-y - self.press-y), 120px, root.max-tl);
+                }
+            }
+            double-clicked => { EditorState.timeline-h = 0; }
+        }
+    }
+    timeline := Timeline { y: root.height - root.tl-h; height: root.tl-h; visible: !CameraState.open; }
+    if CameraState.open: CameraTimeline { y: root.height - root.tl-h; height: root.tl-h; }
+}

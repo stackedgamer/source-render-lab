@@ -1,0 +1,52 @@
+// The timeline's ruler: the export range's strip on top (render_range.slint),
+// then the times; pressing or dragging on the times moves the playhead.
+import { Theme } from "../widgets.slint";
+import { EditorState } from "state.slint";
+import { RangeStrip } from "render_range.slint";
+
+export component Ruler inherits Rectangle {
+    in property <length> range-h;
+    pure function x-of(t: float) -> length { return (t - EditorState.view-start) * EditorState.pps * 1px; }
+    pure function t-of(x: length) -> float { return Math.max(0, EditorState.view-start + x / 1px / EditorState.pps); }
+    // Ruler ticks: the smallest step that leaves 90 px between labels.
+    property <float> step: self.pick-step(90 / EditorState.pps);
+    pure function pick-step(min: float) -> float {
+        return min <= 0.1 ? 0.1 : min <= 0.25 ? 0.25 : min <= 0.5 ? 0.5 : min <= 1 ? 1 : min <= 2 ? 2 : min <= 5 ? 5
+            : min <= 10 ? 10 : min <= 15 ? 15 : min <= 30 ? 30 : min <= 60 ? 60 : min <= 120 ? 120 : min <= 300 ? 300
+            : min <= 600 ? 600 : min <= 1800 ? 1800 : 3600;
+    }
+    background: Theme.bg;
+    RangeStrip { y: 0; height: root.range-h; }
+    for k in 80: Rectangle {
+        property <float> t: (Math.floor(EditorState.view-start / root.step) + k) * root.step;
+        x: root.x-of(self.t);
+        y: root.range-h;
+        height: parent.height - root.range-h;
+        width: 1px;
+        visible: self.x < root.width;
+        Rectangle { y: parent.height - 7px; height: 7px; background: Theme.line-2; }
+        Text {
+            x: 4px;
+            y: 3px;
+            width: 80px;
+            text: EditorState.tick-label(parent.t, root.step);
+            font-size: 10.5px;
+            font-family: Theme.mono;
+            color: Theme.faint;
+        }
+    }
+    TouchArea {
+        y: root.range-h;
+        height: parent.height - root.range-h;
+        mouse-cursor: col-resize;
+        pointer-event(ev) => {
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down {
+                EditorState.seek(root.t-of(self.mouse-x), false);
+            }
+            if ev.button == PointerEventButton.left && ev.kind == PointerEventKind.up {
+                EditorState.seek(root.t-of(self.mouse-x), true);
+            }
+        }
+        moved => { if self.pressed { EditorState.seek(root.t-of(self.mouse-x), false); } }
+    }
+}

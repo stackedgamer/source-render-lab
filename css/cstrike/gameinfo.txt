@@ -1,0 +1,62 @@
+// Source Render Lab: a separate CS:S game folder. Started with -game pointing here, the
+// game loads CS:S's content read-only and writes everything (config, movies,
+// logs, SourceMod data) into this folder, never into the real cstrike/.
+"GameInfo"
+{
+	game	"Counter-Strike Source"
+	title	"COUNTER-STRIKE'"
+	title2	"source"
+	type multiplayer_only
+	nomodels 1
+	nohimodel 1
+	nocrosshair 0
+	advcrosshair 3
+	bots 1
+	nodegraph 0
+
+	FileSystem
+	{
+		SteamAppId				240
+		SearchPaths
+		{
+			// This folder first; all writes go here.
+			mod+mod_write+default_write_path+game+game_write	|gameinfo_path|.
+
+			// The user's own custom content in the real install (models, sounds,
+			// HUD), read only (2026-11-13). Above the stock VPKs so it shows as in
+			// their game; below this folder, so our configs always win.
+			game+mod			cstrike/custom/*
+
+			game+mod			cstrike/cstrike_english.vpk
+			game+mod			cstrike/cstrike_pak.vpk
+			game				|all_source_engine_paths|hl2/hl2_textures.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_vo_english.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_misc.vpk
+			game				|all_source_engine_paths|hl2/hl2_misc.vpk
+			platform			|all_source_engine_paths|platform/platform_misc.vpk
+
+			// The real game's loose files and binaries, read only.
+			game				cstrike
+			// Metamod:Source runs as the game DLL (it loads the real server.so from the
+			// next gamebin line), so its plugins are loaded during DLLInit. srl_tickrate
+			// needs that: the engine reads the tick interval right after DLLInit, long
+			// before a VSP (addons/metamod.vdf) would be loaded.
+			gamebin				|gameinfo_path|addons/metamod/bin
+			// Windows 64-bit: Metamod 1.12's loader looks for the real server.dll
+			// in <gamebin>/ rather than <gamebin>/x64/ (where the engine looks), so
+			// without this it only finds the 32-bit cstrike/bin/server.dll and the
+			// game crashes. The engine (which appends x64 or linux64) and Linux
+			// Metamod find nothing extra here.
+			gamebin				cstrike/bin/x64
+			gamebin				cstrike/bin
+			game				|all_source_engine_paths|hl2
+			platform			|all_source_engine_paths|platform
+
+			game+download		|gameinfo_path|download
+			// What servers sent with their maps (textures, models, sounds) in the
+			// real install, read only, searched last as in the real game: demos and
+			// replays of such maps need it (2026-11-13).
+			game				cstrike/download
+		}
+	}
+}

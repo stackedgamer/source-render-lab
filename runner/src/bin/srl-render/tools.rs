@@ -1,0 +1,216 @@
+// srl-render's tools: what a demo holds, and mixing or measuring footsteps.
+
+use srl_runner::demo::header::{commands, read_header, views};
+use srl_runner::overlay::paint::{still, SAMPLE};
+use srl_runner::overlay::Overlays;
+use srl_runner::replay::steps::{fit, mix, Sounds, GAIN};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use std::process::ExitCode;
+
+pub(crate) fn fail(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("{msg}");
+    ExitCode::FAILURE
+}
+
+pub(crate) fn write(path: &str, text: &str) -> Result<(), String> {
+    std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The header and what the demo holds; --views writes the recorded camera,
+/// one line per tick: tick, origin x y z, pitch, yaw, roll (each packet starts
+/// with the view the client drew that frame).
+pub fn demo_info(args: &[String]) -> ExitCode {
+    let Some(path) = args.first() else { return fail("usage: srl-render demo-info <demo.dem> [--views out.tsv]") };
+    let run = || -> Result<(), String> {
+        let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        let h = read_header(&b)?;
+        let cmds = commands(&b, h.demo_protocol)?;
+        let mut counts: BTreeMap<u8, usize> = BTreeMap::new();
+        for c in &cmds {
+            *counts.entry(c.cmd).or_default() += 1;
+        }
+        let v = views(&b, &h)?;
+        let first_packet = cmds.iter().find(|c| c.cmd == 2).map(|c| c.tick);
+        let last = cmds.last().map(|c| c.tick);
+        let (m, s) = ((h.seconds / 60.0).floor(), h.seconds % 60.0);
+        println!("map {}, player {}, server {}, game {}", h.map, h.client, h.server, h.game);
+        println!(
+            "{} ticks at {} tick ({}:{s:05.2}), {} frames; demo protocol {}, network protocol {}",
+            h.ticks, h.tickrate, m as i64, h.frames, h.demo_protocol, h.network_protocol
+        );
+        let opt = |t: Option<i32>| t.map(|t| t.to_string()).unwrap_or("?".into());
+        println!(
+            "packets on ticks {}-{} ({} ticks with a camera); last tick {}",
+            opt(first_packet),
+            opt(v.keys().next_back().copied()),
+            v.len(),
+            opt(last)
+        );
+        let names = [
+            "",
+            "signon",
+            "packet",
+            "synctick",
+            "consolecmd",
+            "usercmd",
+            "datatables",
+            "stop",
+            "stringtables",
+            "stringtables",
+        ];
+        let list: Vec<String> =
+            counts.iter().map(|(c, k)| format!("{} {k}", names.get(*c as usize).copied().unwrap_or("?"))).collect();
+        println!("commands: {}", list.join(", "));
+        if let (Some("--views"), Some(out)) = (args.get(1).map(String::as_str), args.get(2)) {
+            let mut text = String::new();
+            for (tick, (o, a)) in &v {
+                let _ = writeln!(
+                    text,
+                    "{tick}\t{:.3}\t{:.3}\t{:.3}\t{:.4}\t{:.4}\t{:.4}",
+                    o[0], o[1], o[2], a[0], a[1], a[2]
+                );
+            }
+            write(out, &text)?;
+            println!("wrote {out}");
+        }
+        Ok(())
+    };
+    run().map_or_else(fail, |_| ExitCode::SUCCESS)
+}
+
+/// Mixes footsteps into an engine wav, or (--fit) measures the engine's gain and delay.
+pub fn mix_steps(args: &[String]) -> ExitCode {
+    let usage = "usage: srl-render mix-steps <steps> <engine.wav> <out.wav> <map.bsp> [--gain G] [--offset-ms MS]\n\
+                 \x20      srl-render mix-steps --fit <steps> <wav> <map.bsp>";
+    let lab = srl_runner::session::Lab::from_env();
+    let install = match srl_runner::game::install::find_install(&srl_runner::game::profile::CSS) {
+        Ok(i) => i,
+        Err(e) => return fail(e),
+    };
+    let ffmpeg = srl_runner::game::install::tool(&lab, "ffmpeg");
+    if args.first().map(String::as_str) == Some("--fit") {
+        let [_, steps, wav, bsp] = args else { return fail(usage) };
+        let mut sounds = Sounds::new(Path::new(bsp), &lab.game_dir(&srl_runner::game::profile::CSS), &install, ffmpeg);
+        let r = fit(Path::new(steps), Path::new(wav), &mut sounds);
+        for m in &sounds.missing {
+            eprintln!("mix_steps: {m}");
+        }
+        return match r {
+            Ok(report) => {
+                print!("{report}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => fail(format!("mix_steps: {e}")),
+        };
+    }
+    if args.len() < 4 {
+        return fail(usage);
+    }
+    let (mut gain, mut offset) = (GAIN, 0.0);
+    if let Some(o) = std::env::var("SRL_STEP_OFFSET_MS").ok().and_then(|v| v.parse().ok()) {
+        offset = o;
+    }
+    for pair in args[4..].chunks(2) {
+        match (pair[0].as_str(), pair.get(1).and_then(|v| v.parse::<f64>().ok())) {
+            ("--gain", Some(g)) => gain = [g as f32; 2],
+            ("--offset-ms", Some(o)) => offset = o,
+            _ => return fail(usage),
+        }
+    }
+    let mut sounds = Sounds::new(Path::new(&args[3]), &lab.game_dir(&srl_runner::game::profile::CSS), &install, ffmpeg);
+    let r = mix(Path::new(&args[0]), Path::new(&args[1]), Path::new(&args[2]), &mut sounds, gain, offset, true);
+    for m in &sounds.missing {
+        eprintln!("mix_steps: {m}");
+    }
+    match r {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(format!("mix_steps: {e}")),
+    }
+}
+
+/// srl-render overlay-still <out.png> <width> <height> <overlays JSON>
+pub fn overlay_still(args: &[String]) -> ExitCode {
+    let [png, w, h, json] = args else {
+        eprintln!("usage: srl-render overlay-still <out.png> <width> <height> <overlays JSON>");
+        return ExitCode::FAILURE;
+    };
+    let size = (w.parse::<u32>(), h.parse::<u32>());
+    let overlays = serde_json::from_str(json).map_err(|e| e.to_string()).and_then(|v| Overlays::from_json(&v));
+    let r = match (size, overlays) {
+        ((Ok(w), Ok(h)), Ok(o)) => still(&o, w, h, &SAMPLE, Path::new(png)),
+        ((Err(e), _) | (_, Err(e)), _) => Err(e.to_string()),
+        (_, Err(e)) => Err(e),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("overlay-still: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// srl-render demo-to-replay <demo.dem> [out.replay] [start-tick end-tick] [--player <steam id | bot user id>]
+pub fn demo_to_replay(args: &[String]) -> ExitCode {
+    let usage =
+        "usage: srl-render demo-to-replay <demo.dem> [out.replay] [start-tick end-tick] [--player <steam id | bot user id>]";
+    let mut args = args.to_vec();
+    let who = match args.iter().position(|a| a == "--player") {
+        Some(i) if i + 1 < args.len() => {
+            let key = args.remove(i + 1);
+            args.remove(i);
+            match srl_runner::demo::to_replay::Who::parse(&key) {
+                Some(w) => Some(w),
+                None => return fail(format!("--player: \"{key}\" isn't a Steam ID or a user id")),
+            }
+        }
+        Some(_) => return fail(usage),
+        None => None,
+    };
+    let Some(demo) = args.first() else { return fail(usage) };
+    let rest = &args[1..];
+    let (out, ticks) = match rest.first() {
+        Some(o) if o.parse::<i32>().is_err() => (Some(Path::new(o)), &rest[1..]),
+        _ => (None, rest),
+    };
+    let range = match ticks {
+        [] => None,
+        [a, b] => match (a.parse::<i32>(), b.parse::<i32>()) {
+            (Ok(a), Ok(b)) if a < b => Some((a, b)),
+            _ => return fail(usage),
+        },
+        _ => return fail(usage),
+    };
+    let elsewhere = srl_runner::session::Lab::from_env().root.join("data").join("demos");
+    let path = out.map_or_else(
+        || srl_runner::demo::to_replay::replay_path(Path::new(demo), range, &elsewhere),
+        Path::to_path_buf,
+    );
+    match srl_runner::demo::to_replay::convert_file(Path::new(demo), &path, range, who) {
+        Ok(s) => {
+            println!(
+                "wrote {}: {} ticks at {} tick, replay tick 0 = demo tick {}",
+                path.display(),
+                s.frames,
+                s.tickrate,
+                s.first_tick
+            );
+            for f in &s.followed {
+                let who = if f.own { "the recorder playing" } else { "followed" };
+                println!("  ticks {}-{}: {} ({who})", f.start, f.end, f.name);
+            }
+            println!(
+                "  {} ticks filled between updates (longest gap {}), {} cuts (teleports, other players, long gaps), \
+                 {} landings put back in gaps",
+                s.filled, s.longest_gap, s.cuts, s.landings
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(format!("demo-to-replay: {e}")),
+    }
+}

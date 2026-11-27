@@ -1,0 +1,432 @@
+// The game's depth (docs/capture.md): `depth_ms` / `depth_one` read the copied
+// depth buffer, one sample per pixel (MSAA on / off), into a float buffer, and
+// with `colour` set the presented frame packed as RGBA8 after it, so both can
+// be saved as pictures. With `half` set they instead write the distance at
+// half resolution (one sample per 2x2 pixels), from which `follow` updates the
+// values kept from frame to frame (the depth of field's focus, the haze's
+// colour) and `look` works out, per half-resolution point, ambient occlusion
+// (how much of the light around it nearby surfaces block, 1 = none), the
+// haze's amount, the depth of field's blur size and whether it is sky (for
+// the light shafts); the recording interpolates them up. `follow` also places
+// the sun on screen for the light shafts. For bounced light `look_at` also
+// keeps each point's surface (its direction and distance) and `follow` the
+// camera, for the recording's passes on the blended frame. For motion blur's
+// gap fill `look_at` works out how far each point moved on screen since the
+// game frame before, from its distance and the camera's motion (gap.rs).
+
+struct Params {
+    width: u32,
+    height: u32,
+    colour: u32,
+    half: u32,
+    // The camera: tangents of half the field of view, near plane in game
+    // units, pitch in radians (down positive).
+    tan_x: f32,
+    tan_y: f32,
+    near: f32,
+    pitch: f32,
+    // Ambient occlusion: the radius it looks within (units), its strength (0
+    // off), and a frame count that turns the sample pattern so the blur
+    // samples average its noise.
+    ao_radius: f32,
+    ao_strength: f32,
+    frame: u32,
+    // The frame's view returns linear values.
+    srgb: u32,
+    // Haze: density (0 off), start (units), a fixed linear colour (r < 0:
+    // follow the sky's), and how fast the sky's colour is followed per read.
+    haze_density: f32,
+    haze_start: f32,
+    haze_r: f32,
+    haze_g: f32,
+    haze_b: f32,
+    sky_rate: f32,
+    // Depth of field: the largest blur radius in half-resolution pixels (0
+    // off), the focus distance (0: what is at the screen centre), how fast
+    // the focus follows it per read.
+    dof_radius: f32,
+    dof_focus: f32,
+    focus_rate: f32,
+    // The camera's yaw in radians (0 along +x, left positive), and the light
+    // shafts: toward the sun in the map's coordinates (z up), on (1) or off.
+    yaw: f32,
+    sun_x: f32,
+    sun_y: f32,
+    sun_z: f32,
+    shafts: u32,
+    // Bounced light: on (1) or off.
+    bounce: u32,
+    // The camera's roll in radians (Source's: the picture turned clockwise).
+    roll: f32,
+    // Motion blur's gap fill: on (1) or off.
+    gap: u32,
+}
+
+var<immediate> p: Params;
+@group(0) @binding(0) var ms: texture_depth_multisampled_2d;
+@group(0) @binding(1) var one: texture_depth_2d;
+@group(0) @binding(2) var<storage, read_write> dst: array<f32>;
+@group(0) @binding(3) var frame: texture_2d<f32>;
+// Per half-resolution point (occlusion, haze amount, signed blur radius: near
+// negative, 1 if sky), then values kept between frames: the haze colour (rgb,
+// w = 1 once the sky was seen), the focus (x = 1 / distance, y = 1 once set)
+// and the sun on screen (x, y from -1 to 1, y up; z how much the shafts show);
+// with bounced light then the camera (tan_x, tan_y) and per point its
+// surface (the direction it faces, x right, y up, z ahead; w its distance).
+// With the gap fill then (`gap_base`) the camera's motion since the frame
+// before (gap.rs `header`, 4 vec4s) and per point how far it moved on screen
+// since then (x right, y down, in full-resolution pixels; z its distance).
+// With depth of field then (`dof_base`) per point its 2x2 pixels' distances.
+@group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
+
+// The half-resolution grid ambient occlusion works on.
+fn half_size() -> vec2<u32> {
+    return vec2((p.width + 1u) / 2u, (p.height + 1u) / 2u);
+}
+
+// D3D9 depth: d = f/(f-n) (1 - n/z), so z = n / (1 - d) with the far plane
+// far away; the sky (d = 1) lands millions of units away.
+fn distance(d: f32) -> f32 {
+    return p.near / max(1.0 - d, 1e-6);
+}
+
+// The depth pixel a half-resolution point reads: the top left of its 2x2.
+fn half_source(id: vec2<u32>) -> vec2<i32> {
+    return vec2<i32>(min(id * 2u, vec2(p.width - 1u, p.height - 1u)));
+}
+
+// The bottom right pixel of the 2x2 whose top left is `q`, kept on the picture.
+fn block_corner(q: vec2<i32>) -> vec2<i32> {
+    return min(q + 1, vec2(i32(p.width) - 1, i32(p.height) - 1));
+}
+
+fn store(id: vec2<u32>, d: f32) {
+    let i = id.y * p.width + id.x;
+    dst[i] = d;
+    if (p.colour != 0u) {
+        let c = textureLoad(frame, vec2<i32>(id), 0);
+        dst[p.width * p.height + i] = bitcast<f32>(pack4x8unorm(c));
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn depth_ms(@builtin(global_invocation_id) id: vec3<u32>) {
+    let hs = half_size();
+    if (p.half != 0u) {
+        if (id.x < hs.x && id.y < hs.y) {
+            let q = half_source(id.xy);
+            dst[id.y * hs.x + id.x] = distance(textureLoad(ms, q, 0));
+            if (p.dof_radius > 0.0) {
+                let e = block_corner(q);
+                look[dof_base() + id.y * hs.x + id.x] = vec4(
+                    distance(textureLoad(ms, q, 0)), distance(textureLoad(ms, vec2(e.x, q.y), 0)),
+                    distance(textureLoad(ms, vec2(q.x, e.y), 0)), distance(textureLoad(ms, e, 0)));
+            }
+        }
+        return;
+    }
+    if (id.x >= p.width || id.y >= p.height) {
+        return;
+    }
+    store(id.xy, textureLoad(ms, vec2<i32>(id.xy), 0));
+}
+
+@compute @workgroup_size(8, 8)
+fn depth_one(@builtin(global_invocation_id) id: vec3<u32>) {
+    let hs = half_size();
+    if (p.half != 0u) {
+        if (id.x < hs.x && id.y < hs.y) {
+            let q = half_source(id.xy);
+            dst[id.y * hs.x + id.x] = distance(textureLoad(one, q, 0));
+            if (p.dof_radius > 0.0) {
+                let e = block_corner(q);
+                look[dof_base() + id.y * hs.x + id.x] = vec4(
+                    distance(textureLoad(one, q, 0)), distance(textureLoad(one, vec2(e.x, q.y), 0)),
+                    distance(textureLoad(one, vec2(q.x, e.y), 0)), distance(textureLoad(one, e, 0)));
+            }
+        }
+        return;
+    }
+    if (id.x >= p.width || id.y >= p.height) {
+        return;
+    }
+    store(id.xy, textureLoad(one, vec2<i32>(id.xy), 0));
+}
+
+// The point a half-resolution pixel shows, in game units from the camera (x
+// right, y up, z ahead).
+fn view_pos(x: i32, y: i32) -> vec3<f32> {
+    let hs = vec2<i32>(half_size());
+    let cx = clamp(x, 0, hs.x - 1);
+    let cy = clamp(y, 0, hs.y - 1);
+    let z = dst[u32(cy * hs.x + cx)];
+    let u = (f32(2 * cx) + 0.5) / f32(p.width) * 2.0 - 1.0;
+    let v = 1.0 - (f32(2 * cy) + 0.5) / f32(p.height) * 2.0;
+    return vec3(u * p.tan_x * z, v * p.tan_y * z, z);
+}
+
+// Where the gap fill's part of `look` starts.
+fn gap_base() -> u32 {
+    let n = half_size().x * half_size().y;
+    return select(n + 3u, 2u * n + 4u, p.bounce != 0u);
+}
+
+// Where the depth of field's part of `look` starts: per point the distances
+// of its 2x2 pixels (top left, top right, bottom left, bottom right), so the
+// recording can keep in-focus pixels sharp at full resolution.
+fn dof_base() -> u32 {
+    let n = half_size().x * half_size().y;
+    return gap_base() + select(0u, 4u + n, p.gap != 0u);
+}
+
+// How far the point `c` (seen at half-resolution point x, y) moved on screen
+// since the frame before, in full-resolution pixels; nothing for a point the
+// camera before couldn't see or a camera the clock didn't tell.
+fn screen_motion(c: vec3<f32>) -> vec2<f32> {
+    let g = gap_base();
+    let cam = look[g + 3u];
+    if (cam.z == 0.0) {
+        return vec2(0.0);
+    }
+    let r0 = look[g];
+    let r1 = look[g + 1u];
+    let r2 = look[g + 2u];
+    let b = vec3(dot(r0.xyz, c) + r0.w, dot(r1.xyz, c) + r1.w, dot(r2.xyz, c) + r2.w);
+    if (b.z < 1.0) {
+        return vec2(0.0);
+    }
+    let now = vec2(c.x / (c.z * p.tan_x), c.y / (c.z * p.tan_y));
+    let then = vec2(b.x / (b.z * cam.x), b.y / (b.z * cam.y));
+    return (now - then) * vec2(0.5 * f32(p.width), -0.5 * f32(p.height));
+}
+
+const SAMPLES: u32 = 6u;
+const SKY: f32 = 1e6;
+
+// The direction a surface faces, from its neighbours, taking on each axis the
+// one nearer in depth so edges don't bend it; toward the camera.
+fn normal_at(x: i32, y: i32, c: vec3<f32>) -> vec3<f32> {
+    let l = view_pos(x - 1, y);
+    let r = view_pos(x + 1, y);
+    let u = view_pos(x, y - 1);
+    let b = view_pos(x, y + 1);
+    let dx = select(c - l, r - c, abs(r.z - c.z) < abs(c.z - l.z));
+    let dy = select(c - u, b - c, abs(b.z - c.z) < abs(c.z - u.z));
+    var n = normalize(cross(dx, dy));
+    if (dot(n, c) > 0.0) {
+        n = -n;
+    }
+    return n;
+}
+
+fn ambient_occlusion(x: i32, y: i32, c: vec3<f32>, n: vec3<f32>) -> f32 {
+    let hs = half_size();
+    // The radius in half-resolution pixels at this distance, kept to a tenth
+    // of the picture.
+    let rp = min(p.ao_radius * f32(hs.y) * 0.5 / (p.tan_y * c.z), f32(hs.y) * 0.1);
+    if (rp < 1.0) {
+        return 1.0;
+    }
+    // A spiral of samples, turned per pixel (interleaved gradient noise) and per frame.
+    let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
+    let turn = (noise + f32(p.frame % 64u) * 0.618034) * 6.2831853;
+    let r2 = p.ao_radius * p.ao_radius;
+    var occ = 0.0;
+    for (var k = 0u; k < SAMPLES; k++) {
+        let t = (f32(k) + 0.5) / f32(SAMPLES);
+        let a = turn + f32(k) * 2.3999632;
+        let s = view_pos(x + i32(round(cos(a) * rp * t)), y + i32(round(sin(a) * rp * t)));
+        let v = s - c;
+        let dist2 = dot(v, v);
+        let cosine = dot(v, n) * inverseSqrt(dist2 + 1e-4);
+        occ += max(cosine - 0.15, 0.0) * max(1.0 - dist2 / r2, 0.0);
+    }
+    return clamp(1.0 - p.ao_strength * occ / f32(SAMPLES) * 2.0, 0.0, 1.0);
+}
+
+// How high a half-resolution point's direction points above the horizon:
+// the sine of its elevation.
+fn elevation(x: i32, y: i32) -> f32 {
+    let u = (f32(2 * x) + 0.5) / f32(p.width) * 2.0 - 1.0;
+    let v = 1.0 - (f32(2 * y) + 0.5) / f32(p.height) * 2.0;
+    let d = normalize(vec3(u * p.tan_x, v * p.tan_y, 1.0));
+    let cp = cos(p.pitch);
+    return -d.x * sin(p.roll) * cp + d.y * cos(p.roll) * cp - d.z * sin(p.pitch);
+}
+
+// The haze's amount at a distance; the sky (and the 3D skybox, which the depth
+// shows as sky) takes the amount far away, fading out above the horizon the
+// way the sky clears overhead.
+fn haze_amount(x: i32, y: i32, c: vec3<f32>) -> f32 {
+    if (c.z > SKY) {
+        let far = 1.0 - exp2(-p.haze_density * max(16384.0 - p.haze_start, 0.0) / 1000.0);
+        return far * (1.0 - smoothstep(0.0, 0.35, elevation(x, y)));
+    }
+    return 1.0 - exp2(-p.haze_density * max(length(c) - p.haze_start, 0.0) / 1000.0);
+}
+
+// The depth of field's blur radius in half-resolution pixels, negative in
+// front of the focus: a thin lens (in proportion to 1 - focus / distance),
+// with the band around the focus kept sharp.
+fn blur_radius(z: f32, focus_inverse: f32) -> f32 {
+    let t = 1.0 - z * focus_inverse;
+    let sharp = 0.2;
+    let amount = clamp((abs(t) - sharp) / (1.0 - sharp), 0.0, 1.0);
+    return sign(t) * amount * p.dof_radius;
+}
+
+var<workgroup> sums: array<vec4<f32>, 256>;
+
+// One workgroup: the values kept from frame to frame.
+// Where the sun is on screen, and how much of the light shafts to show: all
+// while it is on screen, fading out as it moves a picture's half-width past
+// the edge, none behind the camera.
+fn sun_on_screen() -> vec4<f32> {
+    let cp = cos(p.pitch);
+    let sp = sin(p.pitch);
+    let cy = cos(p.yaw);
+    let sy = sin(p.yaw);
+    let cr = cos(p.roll);
+    let sr = sin(p.roll);
+    // Source's AngleVectors.
+    let forward = vec3(cp * cy, cp * sy, -sp);
+    let right = vec3(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp);
+    let up = vec3(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp);
+    let sun = vec3(p.sun_x, p.sun_y, p.sun_z);
+    let z = dot(sun, forward);
+    if (z <= 0.02) {
+        return vec4(0.0);
+    }
+    let u = dot(sun, right) / (z * p.tan_x);
+    let v = dot(sun, up) / (z * p.tan_y);
+    let out = max(abs(u), abs(v));
+    return vec4(u, v, (1.0 - smoothstep(1.0, 2.0, out)) * smoothstep(0.02, 0.15, z), 0.0);
+}
+
+@compute @workgroup_size(256)
+fn follow(@builtin(local_invocation_index) li: u32) {
+    let hs = half_size();
+    let n = hs.x * hs.y;
+    if (li == 0u && p.shafts != 0u) {
+        look[n + 2u] = sun_on_screen();
+    }
+    if (li == 0u && p.bounce != 0u) {
+        look[n + 3u] = vec4(p.tan_x, p.tan_y, 0.0, 0.0);
+    }
+    // The haze's colour, on a 32x32 grid: the sky's from just above the
+    // horizon up (lower down the depth's sky is often the 3D skybox's
+    // scenery), and the scene's own as far as the haze covers it, at a tenth
+    // of the weight: outdoors the sky decides, indoors the far walls do.
+    if (p.haze_density > 0.0) {
+        var acc = vec4(0.0);
+        if (p.haze_r < 0.0) {
+            for (var k = 0u; k < 4u; k++) {
+                let g = li * 4u + k;
+                let x = i32((g % 32u) * hs.x / 32u + hs.x / 64u);
+                let y = i32((g / 32u) * hs.y / 32u + hs.y / 64u);
+                var c = textureLoad(frame, vec2(2 * x, 2 * y), 0).rgb;
+                if (p.srgb == 0u) {
+                    c = select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
+                }
+                let at = view_pos(x, y);
+                var w = 0.1 * haze_amount(x, y, at);
+                if (at.z > SKY) {
+                    w = smoothstep(0.03, 0.25, elevation(x, y));
+                }
+                acc += vec4(c * w, w);
+            }
+        }
+        sums[li] = acc;
+    }
+    workgroupBarrier();
+    for (var step = 128u; step > 0u; step = step / 2u) {
+        if (li < step) {
+            sums[li] += sums[li + step];
+        }
+        workgroupBarrier();
+    }
+    if (li == 0u && p.haze_density > 0.0) {
+        // w: the sky and far scene seen so far (their weight); until then a light grey-blue.
+        var kept = look[n];
+        let seen = sums[0].w;
+        if (p.haze_r >= 0.0) {
+            kept = vec4(p.haze_r, p.haze_g, p.haze_b, 1.0);
+        } else if (seen > 0.0) {
+            // The average of all seen at first, later following it slowly;
+            // a sliver of sky moves it less than a sky-filled frame.
+            let r = max(seen / (kept.w + seen), p.sky_rate * min(seen / 32.0, 1.0));
+            kept = vec4(mix(kept.rgb, sums[0].rgb / seen, r), min(kept.w + seen, 1e9));
+        } else if (kept.w == 0.0) {
+            kept = vec4(0.45, 0.5, 0.56, 0.0);
+        }
+        look[n] = kept;
+    }
+    workgroupBarrier();
+    // The focus: what is at the screen centre (a patch 6% of the height across,
+    // 8x8 points, averaged as 1 / distance so the sky counts as very far).
+    if (p.dof_radius > 0.0) {
+        var inv = 0.0;
+        if (li < 64u) {
+            let side = max(hs.y * 6u / 100u, 8u);
+            let x = hs.x / 2u - side / 2u + (li % 8u) * side / 8u;
+            let y = hs.y / 2u - side / 2u + (li / 8u) * side / 8u;
+            inv = 1.0 / max(dst[y * hs.x + x], 1.0);
+        }
+        sums[li] = vec4(inv, 0.0, 0.0, 0.0);
+    }
+    workgroupBarrier();
+    for (var step = 128u; step > 0u; step = step / 2u) {
+        if (li < step) {
+            sums[li] += sums[li + step];
+        }
+        workgroupBarrier();
+    }
+    if (li == 0u && p.dof_radius > 0.0) {
+        var kept = look[n + 1u];
+        var want = max(sums[0].x / 64.0, 1.0 / 8192.0);
+        if (p.dof_focus > 0.0) {
+            want = 1.0 / p.dof_focus;
+        }
+        let r = select(p.focus_rate, 1.0, kept.y == 0.0 || p.dof_focus > 0.0);
+        look[n + 1u] = vec4(mix(kept.x, want, r), 1.0, 0.0, 0.0);
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
+    let hs = half_size();
+    if (id.x >= hs.x || id.y >= hs.y) {
+        return;
+    }
+    let i = id.y * hs.x + id.x;
+    let x = i32(id.x);
+    let y = i32(id.y);
+    let c = view_pos(x, y);
+    let sky = c.z > SKY;
+    var occ = 1.0;
+    var normal = vec3(0.0, 0.0, -1.0);
+    if ((p.ao_strength > 0.0 || p.bounce != 0u) && !sky) {
+        normal = normal_at(x, y, c);
+    }
+    if (p.ao_strength > 0.0 && !sky) {
+        occ = ambient_occlusion(x, y, c, normal);
+    }
+    if (p.bounce != 0u) {
+        look[hs.x * hs.y + 4u + i] = vec4(normal, c.z);
+    }
+    var haze = 0.0;
+    if (p.haze_density > 0.0) {
+        haze = haze_amount(x, y, c);
+    }
+    var blur = 0.0;
+    if (p.dof_radius > 0.0) {
+        // The block's nearest pixel decides, so a block an in-focus edge
+        // touches stays sharp and no far blur is gathered over it.
+        let px = look[dof_base() + i];
+        blur = blur_radius(min(min(px.x, px.y), min(px.z, px.w)), look[hs.x * hs.y + 1u].x);
+    }
+    look[i] = vec4(occ, haze, blur, select(0.0, 1.0, sky));
+    if (p.gap != 0u) {
+        look[gap_base() + 4u + i] = vec4(screen_motion(c), c.z, 0.0);
+    }
+}

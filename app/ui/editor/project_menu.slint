@@ -1,0 +1,54 @@
+// The project's name with its menu: new, open, recent projects, save, save as.
+import { Theme, KeyFocus, MenuItem, MenuDivider } from "../widgets.slint";
+import { EditorState } from "state.slint";
+
+export component ProjectMenu inherits Rectangle {
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.panel-2 : transparent;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 2px;
+        padding-bottom: 2px;
+        spacing: 6px;
+        Text { text: EditorState.project-name; font-size: 17px; font-weight: 650; overflow: elide; }
+        Text { text: "▾"; font-family: Theme.symbols; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { menu.show(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+    menu := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 300px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000080;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+                MenuItem { text: "New project"; clicked => { EditorState.new-project(); } }
+                MenuItem { text: "Open project…"; clicked => { EditorState.open-project(); } }
+                if EditorState.recent.length > 0: HorizontalLayout {
+                    padding-left: 10px;
+                    padding-bottom: 2px;
+                    Text { text: "Recent"; font-size: 11px; color: Theme.faint; height: 22px; vertical-alignment: bottom; }
+                }
+                for r[i] in EditorState.recent: MenuItem {
+                    text: r.name;
+                    hint: r.folder;
+                    clicked => { EditorState.open-recent(i); }
+                }
+                MenuDivider { }
+                MenuItem { text: "Save"; hint: "Ctrl+S"; clicked => { EditorState.save(); } }
+                MenuItem { text: "Save as…"; clicked => { EditorState.save-as(); } }
+            }
+        }
+    }
+}

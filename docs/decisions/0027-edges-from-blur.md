@@ -1,0 +1,6 @@
+# 0027 Edges from the blur: a sub-pixel shift per blended frame, off by default
+**Status:** accepted   **Date:** 2026-11-22
+**Context:** Motion blur already draws 16 frames per video frame; shifting each by its own fraction of a pixel makes the blend a supersampled picture for free. 4x MSAA smooths polygon edges but not alpha-tested leaves and fences.
+**Decision:** `blur_antialias` (0-1 px, app: Look → Edges from blur, 1 px): the layer shifts the viewport of the scene's draws (window-sized passes with a depth buffer), grown 1 px. Points: a K-point rank-1 lattice in a fixed order, so any K frames in a row hold each once (no net shift, whatever frame a video frame starts on). Hyperion 15 s: 67.5 video fps off and on; camera within 0.03 px of off. Still camera: 80% of the finest texture detail kept at 1 px, 94% at 0.5; moving: no loss.
+**Rejected:** Halton or R2 sequences by frame count (16 in a row leave a net shift up to 0.2 px a video frame, a shimmer); counting frames at the present (DXVK presents from another thread, out of step); shifting only part of the pixel by default (the point is supersampling; 0.5 is there for sharper still shots).
+**Revisit if:** it should be on by default, or a game records its scene in passes this doesn't count (its frames then share one shift: no smoothing, the camera off by up to half a pixel).

@@ -1,0 +1,6 @@
+# 0025 Light shafts once per video frame, the sun from the map
+**Status:** accepted   **Date:** 2026-11-22
+**Context:** Light shafts (sunbeams through gaps and around edges) need the sun's place on screen and what blocks it. The depth already gives the sky (0022), the clock the camera (0023).
+**Decision:** The sun's direction and colour are the map's `light_environment` (VRAD's reading of `angles`, `pitch`, `_light`), read by the runner from the BSP and passed to the layer; the clock adds the camera's yaw. The shafts are worked out once per video frame on the blended frame (half resolution, two passes of 24 taps): the radial blur is linear, so per sample differs only by the sun's move within the shutter. Checked on hyperion: the computed sun lies on the game's sun sprite. A map without a sun gets none. Hyperion, 4x MSAA: 61 against 49 video fps, most of it the depth copy every game frame that depth of field pays too.
+**Rejected:** finding the sun from the sky's brightest pixels: clouds and the 3D skybox fool it and it vanishes when the sun is off screen, where shafts still show. Per-sample shafts: 17 times the work for no visible change.
+**Revisit if:** a map whose `env_sun` disagrees with its `light_environment`; or copying the depth only for the game frames that are read (helps depth of field too).

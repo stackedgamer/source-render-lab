@@ -1,0 +1,49 @@
+// Source Render Lab: a separate Half-Life 2: Deathmatch game folder. Started with -game pointing here,
+// the game loads Half-Life 2: Deathmatch's content read-only and writes everything (config,
+// movies, logs) into this folder, never into the real hl2mp/. The VPK names follow
+// the 2025 install layout; compare with the install's own hl2mp/gameinfo.txt on
+// the first launch.
+"GameInfo"
+{
+	game	"Half-Life 2: Deathmatch"
+	type multiplayer_only
+	nomodels 1
+	nohimodel 1
+	nocrosshair 0
+	nodegraph 0
+
+	FileSystem
+	{
+		SteamAppId				320
+		SearchPaths
+		{
+			// This folder first; all writes go here.
+			mod+mod_write+default_write_path+game+game_write	|gameinfo_path|.
+
+			game+mod			hl2mp/custom/*
+
+			game+mod			hl2mp/hl2mp_english.vpk
+			game+mod			hl2mp/hl2mp_pak.vpk
+			game				|all_source_engine_paths|hl2/hl2_textures.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_vo_english.vpk
+			game				|all_source_engine_paths|hl2/hl2_sound_misc.vpk
+			game				|all_source_engine_paths|hl2/hl2_misc.vpk
+			platform			|all_source_engine_paths|platform/platform_misc.vpk
+
+			// The real game's loose files and binaries, read only.
+			game				hl2mp
+			// Metamod:Source runs as the game DLL (it loads the real server library
+			// from the next gamebin line), so srl_tickrate loads during DLLInit (as in
+			// css/cstrike).
+			gamebin				|gameinfo_path|addons/metamod/bin
+			// Windows: Metamod 1.12's loader looks for server.dll in <gamebin>/, not x64/.
+			gamebin				hl2mp/bin/x64
+			gamebin				hl2mp/bin
+			game				|all_source_engine_paths|hl2
+			platform			|all_source_engine_paths|platform
+
+			game+download		|gameinfo_path|download
+			game				hl2mp/download
+		}
+	}
+}

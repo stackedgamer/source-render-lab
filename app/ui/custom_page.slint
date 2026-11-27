@@ -1,0 +1,85 @@
+// Look's Custom page in the settings column: the console commands the render runs after the Look toggles, one per line.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Button, KeyFocus } from "widgets.slint";
+import { AppState } from "state.slint";
+
+export component CustomPage inherits ScrollView {
+    // Another video, or My defaults: show their commands.
+    property <int> sel: AppState.selected;
+    property <bool> scope: AppState.scope-defaults;
+    changed sel => { if AppState.page == 4 { AppState.custom-open(); } }
+    changed scope => { if AppState.page == 4 { AppState.custom-open(); } }
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 12px;
+        padding-right: 22px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Look"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { AppState.custom-commit(AppState.custom-draft); AppState.page = 0; }
+                }
+            }
+            Text { text: "Custom"; font-size: 15px; font-weight: 650; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        Text {
+            text: "Console commands for the render, one per line. They run after the Look settings, so a line here wins over its toggle, which then greys out. // starts a note.";
+            font-size: 12px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: Math.max(260px, field.preferred-height + 20px);
+            border-radius: 8px;
+            background: Theme.bg;
+            border-width: 1px;
+            border-color: field.has-focus ? Theme.accent : (field-hover.has-hover ? Theme.faint : Theme.line-2);
+            animate border-color { duration: Theme.quick; }
+            field-hover := TouchArea { mouse-cursor: text; clicked => { field.focus(); } }
+            field := TextInput {
+                x: 10px;
+                y: 10px;
+                width: parent.width - 20px;
+                height: parent.height - 20px;
+                text <=> AppState.custom-draft;
+                font-family: Theme.mono;
+                font-size: 12.5px;
+                color: Theme.text;
+                single-line: false;
+                wrap: word-wrap;
+                // Clicking away keeps what was typed.
+                changed has-focus => { if !self.has-focus { AppState.custom-commit(self.text); } }
+            }
+        }
+        Text {
+            text: "Filled in with what the toggles set. Lines left as they are leave the toggles in charge.";
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Button {
+                small: true;
+                text: "Done";
+                clicked => { AppState.custom-commit(AppState.custom-draft); AppState.page = 0; }
+            }
+            Button {
+                small: true;
+                text: "Clear my commands";
+                enabled: AppState.custom-count > 0 || AppState.settings.custom != "";
+                clicked => { AppState.custom-commit(""); AppState.custom-open(); }
+            }
+        }
+    }
+}

@@ -1,0 +1,308 @@
+// The app's state, shared by the window and its parts: Rust reads and writes it as
+// ui.global::<AppState>().
+import { Theme } from "widgets.slint";
+
+// One overlay drawn on the video (speed, keys, timer).
+export struct Overlay {
+    on: bool,
+    style: int,              // speed: number, bar, gain; keys: boxes, minimal
+    font: string,            // "Play", "Sans", "Mono", or any installed font's family name
+    size: float,
+    color: color,
+    backdrop: int,           // 0 none, 1 box, 2 pill
+    backdrop-opacity: float,
+    outline: bool,
+    opacity: float,          // the whole overlay, 0.1-1
+    units: bool,             // speed: the "UNITS / S" line
+    x: float,                // centre, as a share of the video's width and height
+    y: float,
+}
+
+export struct Settings {
+    blur-on: bool,
+    samples: int,
+    exposure: float,
+    hud: bool,
+    viewmodel: bool,
+    chat: bool,
+    detail: int,             // the game's detail, for the render only: 0 maximum, 1 fast (simple round shadows)
+    edges: int,              // smooth edges (the game's MSAA): 0 off, 1 4x, 2 8x
+    soft-shutter: bool,      // motion blur's streaks fade out at their ends (the runner's shutter_fade)
+    blur-aa: bool,           // smoother edges from the blur: each blended frame a fraction of a pixel apart (the runner's blur_antialias)
+    hdr: bool,               // the game's HDR lighting
+    ao: bool,                // ambient occlusion: soft shadows where surfaces meet (the capture layer)
+    dof: bool,               // depth of field: the background softly out of focus (the capture layer)
+    dof-strength: float,     // its largest blur, the runner's depth_of_field (0.5-4)
+    dof-focus: float,        // the sharp distance in game units, 0 = what is at the screen centre
+    haze: bool,              // distance haze: far parts of the map fade into a colour (the capture layer)
+    haze-density: float,     // the runner's haze (0.1-2 here)
+    haze-start: float,       // where it starts, game units
+    haze-colour: color,      // any colour; transparent: the sky's (auto)
+    shafts: bool,            // light shafts: beams of sunlight when the sun is near the screen (the capture layer)
+    shafts-strength: float,  // the runner's light_shafts (0.25-4)
+    shafts-length: float,    // how far they reach, 0.1-1 of the way to the sun
+    shafts-colour: color,    // any colour; transparent: the map's sun's (auto)
+    bounce: bool,            // bounced light: lit surfaces tint nearby ones with their colour (the capture layer)
+    bounce-strength: float,  // the runner's bounce_light (0.25-4)
+    weapon: int,             // CS:S replays: what the player holds, an index into WEAPONS (settings.rs); 0 the bot's knife
+    fall-damage: bool,       // replays: hard landings play the fall-damage sound (the runner's fall_damage_sound)
+    map-sound: bool,         // replays: the map's own sound under the footsteps (the runner's map_sound)
+    player-model: string,    // CS:S camera keys: the followed player's model, as the runner's player_model ("" as recorded, ct_gign, models/player/….mdl)
+    custom: string,          // Look's Custom: console commands, one per line, after the toggles (look_custom.rs)
+    width: int,              // the video's size in pixels, even
+    height: int,
+    fps: int,                // video frames a second
+    format: int,
+    ten-bit: bool,           // 10 bits per colour in the video (the runner's bit_depth 10; HEVC)
+    overlay-output: int,     // 0 in the video, 1 separate file, 2 both
+    out-folder: string,      // where renders go; "" the app's own (out/app)
+    speed: Overlay,
+    keys: Overlay,
+    timer: Overlay,
+}
+
+// kind: 0 replay, 1 demo, 2 SourceTV. state: 0 ready, 1 checking, 2 rendering, 3 done, 4 failed.
+// A queue row's camera path: its number, name ("#2 · 1:18 – 1:24") and state; state 0 not rendered,
+// 1 rendering, 2 rendered, 3 changed since its video, 4 failed.
+export struct CamPathRow {
+    no: int,
+    name: string,
+    note: string,
+    state: int,
+}
+
+export struct QueueRow {
+    name: string,
+    meta: string,
+    kind: int,
+    changed: bool,
+    ticked: bool,      // rendered with the queue (unticked: left out)
+    state: int,
+    progress: float,
+    status: string,
+    // A missing map (fastdl.me): a line about it, a button ("" = none) and
+    // the download's progress (-1 = none).
+    map-note: string,
+    map-button: string,
+    map-progress: float,
+    // A CS:S demo's Make a replay button ("" = none); greyed out until it can (a SourceTV demo: no player picked yet).
+    replay-button: string,
+    replay-ready: bool,
+    // Its camera paths, and a line about them ("3 camera paths · 2 rendered"; "" none).
+    paths: [CamPathRow],
+    paths-line: string,
+    camera-ok: bool,   // camera paths work in its game (not Momentum yet)
+}
+
+
+// A run on Momentum's leaderboard. state: 0 not added, 1 downloading, 2 added.
+export struct MomRow {
+    rank: string,
+    player: string,
+    time: string,
+    state: int,
+}
+
+// The selected item's clip, in the file's own units (seconds or ticks).
+export struct Clip {
+    title: string,
+    subtitle: string,
+    summary: string,
+    kind: int,
+    length: float,
+    start: float,
+    end: float,
+    view-start: float,
+    view-end: float,
+}
+
+// A file's timeline (overview.rs): spans in the clip's units (seconds or ticks).
+export struct Span {
+    start: float,
+    end: float,
+}
+
+// One person's line: when they can be followed, and when they moved.
+export struct Lane {
+    name: string,
+    followed: bool,
+    alive: [Span],
+    moving: [Span],
+}
+
+export global AppState {
+    // ---- state from Rust
+    in-out property <int> mode;               // 0 render, 1 edit
+    in property <[QueueRow]> queue;
+    in property <int> selected: -1;
+    in property <string> queue-total;
+    in property <string> queue-eta;
+    in property <bool> rendering;
+    in property <bool> loaded;          // false for the first frame: the launch screen alone (launch.rs)
+    in property <string> update-version;  // a newer release's tag (update.rs), else empty
+    in property <string> update-url;      // its page on GitHub
+    callback open-update(string);
+    callback hide-update();               // ✕: not this version again
+    in property <string> game-status;   // "No game installed" when there is none, else empty (the header shows nothing)
+    in-out property <Settings> settings;
+    in property <int> mask;                   // which settings this video changed (bit per field)
+    in property <int> mask-hi;                // and bits 32 on, shifted down
+    in property <Settings> defaults;          // to show which fields differ
+    in-out property <length> settings-scroll; // the settings column's scroll (a test step's)
+    in-out property <int> page;               // settings column: 0 main, 1 speed, 2 keys, 3 timer, 4 Look's Custom, 5-8 a Look effect (look_page.slint), 9 Video size, 10 Player model
+    in-out property <bool> scope-defaults;    // editing "My defaults" instead of "This video"
+    in property <string> speed-estimate;
+    in property <string> speed-note;
+    in-out property <Clip> clip-info;
+    in property <bool> css-replay: true;      // a CS:S replay, or the defaults: Weapon and the replay sounds apply
+    in property <bool> model-ok: true;        // Player model applies: a CS:S file, or the defaults
+    in property <string> model-label: "As recorded"; // the shown settings' Player model, in words (player_models.rs)
+    // The Player model page (page 10): the custom models found, filtered by the search.
+    in property <[string]> custom-model-names;
+    in property <[string]> custom-model-labels;
+    in property <int> custom-models-total;
+    in-out property <string> model-search;
+    out property <[string]> stock-model-names: ["", "ct_gign", "ct_gsg9", "ct_sas", "ct_urban", "t_arctic", "t_guerilla", "t_leet", "t_phoenix"];
+    out property <[string]> stock-model-labels: ["As recorded", "GIGN (CT)", "GSG-9 (CT)", "SAS (CT)", "SEAL (CT)", "Arctic (T)", "Guerilla (T)", "Elite Crew (T)", "Phoenix (T)"];
+    callback models-open();                   // the page opened: look for models again
+    callback model-search-changed();
+    callback add-model();                     // Add a model…: a .mdl copied in with its textures
+    in property <string> toast;
+    in property <string> drop-hint;           // files held over the window: where they would go
+
+    callback add-files();
+    callback map-action(int);                 // a queue row's missing-map button
+    callback make-replay(int);                // a demo row's Make a replay
+    // Adding a SourceJump run by ID or link.
+    in-out property <string> run-input;
+    in property <string> run-status;
+    in property <bool> run-error;
+    in property <bool> run-busy;
+    callback add-run(string);
+    // A Momentum map's leaderboard over the queue (momentum/), from the run box.
+    in property <bool> mom-open;
+    in property <string> mom-map;
+    in property <string> mom-board;           // "Bhop · Normal"
+    in property <int> mom-boards;             // how many the map has (arrows from 2)
+    in property <[MomRow]> mom-rows;
+    in property <string> mom-status;
+    in property <bool> mom-error;
+    in property <bool> mom-busy;
+    in property <bool> mom-more;              // more rows on the site
+    in property <bool> mom-installed;         // Momentum installed with its momtv folder
+    callback mom-board-step(int);
+    callback mom-add(int);
+    callback mom-more-rows();
+    callback mom-close();
+    callback mom-open-folder(int);            // 0 momtv/local, 1 momtv/online
+    callback select(int);
+    callback remove(int);
+    callback tick(int);                    // a row's checkbox: in or out of the queue's render
+    callback render-all();
+    callback edited();
+    // Overlay fields go through Rust (which = 0 speed, 1 keys, 2 timer);
+    // commit = false while dragging.
+    callback ov-set(int, string, float, bool);
+    callback ov-color(int, color, bool);     // commit = false while dragging
+    callback ov-font(int, string);
+    in property <[string]> font-list;        // installed fonts matching the search
+    callback font-search(string);
+    pure callback color-hex(color) -> string;
+    pure callback parse-hex(string) -> color;
+    callback ov-reset(int, string);
+    callback preview-changed();   // blur sliders while dragging
+    // Look's Custom (look_custom.rs): per toggle (HUD, weapon, text messages)
+    // what Custom sets it to (-1 not set, 0 off, 1 on, 2 something else),
+    // how many commands it has, and its page's text.
+    in property <[int]> look-custom: [-1, -1, -1];
+    in property <int> custom-count;
+    in-out property <string> custom-draft;
+    callback custom-open();                   // fills custom-draft
+    callback custom-commit(string);           // keeps the page's text
+    public pure function taken(i: int) -> bool { return root.look-custom[i] >= 0; }
+    public pure function look-on(i: int, own: bool) -> bool { return root.taken(i) ? root.look-custom[i] == 1 : own; }
+    in property <string> out-folder-name;    // the folder's name as shown (out_folder.rs)
+    callback pick-out-folder();
+    callback reset-field(int);
+    callback reset-all();
+    callback make-default();
+    callback scope-changed();
+    callback range-changed();
+    callback whole-file();
+    callback open-in-editor(int);
+    callback open-camera(int, int);        // a row's camera path (its number; -1 a new one): the Camera page
+    callback delete-camera-path(int, int); // a row's camera path (its number) goes
+    pure callback clip-label(float) -> string;
+    // The file's timeline: 0 none, 1 reading, 2 ready, 3 failed.
+    in property <int> lanes-state;
+    in property <[Lane]> lanes;
+    in property <string> lanes-note;
+    in property <string> lanes-warning;
+    callback lane-follow(int);                 // a lane's name: follow them
+    callback lane-pick(int, float, float);     // a click (a == b) or drag on a lane, in the clip's units
+    // Speed of whom the video shows over the view: per column a share of the top (-1 unknown), and the top.
+    in property <[float]> speed;
+    in property <string> speed-top;
+
+    // ---- helpers
+    public pure function ch(bit: int) -> bool {
+        // Bit 31 makes the mask negative; the floor still shifts like the bits do.
+        Math.abs(Math.mod(Math.floor((bit < 32 ? root.mask : root.mask-hi) / Math.pow(2, Math.mod(bit, 32))), 2)) == 1 && !root.scope-defaults
+    }
+    // Sample scene: which blur length is closest to the settings.
+    public pure function level() -> int {
+        if !root.settings.blur-on { return 0; }
+        if root.settings.exposure < 0.177 { return 1; }
+        if root.settings.exposure < 0.354 { return 2; }
+        if root.settings.exposure < 0.707 { return 3; }
+        return 4;
+    }
+    // The test scene, drawn and blurred by the app (preview.rs, scene.rs).
+    in property <image> preview-image;
+    in property <[image]> level-images;
+    // The live preview (gpu.rs): drawn on the graphics card every frame. Without
+    // it (no OpenGL) the CPU still above is shown.
+    in property <bool> gpu-ok;
+    in property <image> gpu-image;
+    in property <[image]> gpu-levels;
+    in-out property <bool> preview-on: true;  // "Preview" (Motion blur section): off draws no picture at all
+    in-out property <bool> motion-on: false;  // "Play": the preview runs; off holds it on the strip's moment
+    in-out property <float> strafe: 0.1;      // 0 straight ahead, 1 the widest swing
+    in-out property <float> run-speed: 1043;  // u/s
+    // Rounded corners as a fraction of the picture's width: gpu.rs cuts them
+    // into the pictures themselves (a rounded clip here would make Slint cache
+    // the picture and stop it moving).
+    out property <float> preview-round: 0.0125;
+    out property <float> level-round: 0.035;
+    out property <[string]> level-names: ["None", "Short", "Standard", "Long", "Very long"];
+    out property <[float]> level-exposure: [0.25, 0.125, 0.25, 0.5, 1.0];
+    // Distance haze's swatches: the sky's (auto, shown as a light blue-grey: preview/look.rs), then fixed ones.
+    out property <[color]> haze-colors: [#aab4c0, #d0d4da, #d9c6a5, #9fb8d6, #b49aa8, #3a3f47];
+    // Light shafts' swatches: the map's sun's (auto, shown as warm white), then fixed ones.
+    out property <[color]> shaft-colors: [#fff2dc, #ffffff, #ffd890, #ffb070, #c8dcff];
+    // Which swatch a colour is: 0 auto (transparent), -1 none (picked freely).
+    public pure function swatch-in(c: color, list: [color]) -> int {
+        if c.alpha == 0 { return 0; }
+        return c == list[1] ? 1 : c == list[2] ? 2 : c == list[3] ? 3 : c == list[4] ? 4 : list.length > 5 && c == list[5] ? 5 : -1;
+    }
+    // Video size presets (the Video size page).
+    out property <[int]> size-w: [1280, 1920, 2560, 3840, 1440];
+    out property <[int]> size-h: [720, 1080, 1440, 2160, 1080];
+    out property <[string]> size-names: ["720p", "1080p", "1440p", "4K", "4:3"];
+    out property <[color]> speed-colors: [#ffffff, #f0a63a, #6fe0ff, #9dff8a, #ff8ad8, #ffe066, #111111];
+    out property <[string]> font-names: ["Play", "Sans", "Mono", "Other…"];
+    public pure function font-of(f: string) -> string { return f == "Sans" ? "" : f == "Mono" ? Theme.mono : f; }
+    public pure function font-index(f: string) -> int { return f == "Play" ? 0 : f == "Sans" ? 1 : f == "Mono" ? 2 : 3; }
+    // The overlay whose page is open, and its default.
+    out property <int> sel-ov: root.page - 1;
+    out property <Overlay> cur: root.sel-ov == 0 ? root.settings.speed : root.sel-ov == 1 ? root.settings.keys : root.settings.timer;
+    out property <Overlay> dcur: root.sel-ov == 0 ? root.defaults.speed : root.sel-ov == 1 ? root.defaults.keys : root.defaults.timer;
+    public pure function cd(a: bool) -> bool { return a && !root.scope-defaults; }
+    public pure function swatch-of(c: color) -> int {
+        return c == root.speed-colors[0] ? 0 : c == root.speed-colors[1] ? 1 : c == root.speed-colors[2] ? 2 : c == root.speed-colors[3] ? 3
+            : c == root.speed-colors[4] ? 4 : c == root.speed-colors[5] ? 5 : c == root.speed-colors[6] ? 6 : -1;
+    }
+    // On an overlay's page: the colour picker or the font list is open.
+    in-out property <bool> color-open;
+    in-out property <bool> font-choosing;
+}

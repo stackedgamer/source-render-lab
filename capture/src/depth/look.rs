@@ -1,0 +1,395 @@
+// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill; their settings and the push constants of depth.wgsl.
+
+use crate::config::CONFIG;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Instant, SystemTime};
+
+#[derive(Clone)]
+pub(crate) struct Ao {
+    /// How dark fully blocked corners get, 0 to about 2.
+    pub strength: f32,
+    /// How far around a point it looks for surfaces, in game units (a player is 32 wide).
+    pub radius: f32,
+    /// `SRL_CAPTURE_AO_SHOW=1`: the video shows only the occlusion, on grey (for tuning).
+    pub show: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Dof {
+    /// The farthest background's blur radius, in 0.5% of the picture's height.
+    pub strength: f32,
+    /// The sharp distance in game units; None: the followed player with a
+    /// camera path (the clock's), else what is at the screen centre.
+    pub focus: Option<f32>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Haze {
+    /// How thick: far things are half faded `1000 / density` units past `start`.
+    pub density: f32,
+    pub start: f32,
+    /// Linear RGB; None: the sky's colour near the horizon, the far scene's
+    /// where there is little sky (indoors), followed slowly.
+    pub colour: Option<[f32; 3]>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Shafts {
+    /// How bright, 0 to 4.
+    pub strength: f32,
+    /// How far they reach from the sky toward the camera, as a share of the
+    /// way to the sun on screen, 0.1 to 1.
+    pub length: f32,
+    /// Linear RGB, the sun's (the runner reads it from the map) or chosen.
+    pub colour: [f32; 3],
+    /// Toward the sun in the map's coordinates (x, y, z up), unit length.
+    pub sun: [f32; 3],
+}
+
+/// Screen-space bounced light: lit surfaces tint nearby ones with their colour.
+#[derive(Clone)]
+pub(crate) struct Bounce {
+    /// How much light bounces, 0 to 4.
+    pub light: f32,
+    /// How far it reaches, in game units.
+    pub radius: f32,
+    /// `SRL_CAPTURE_BOUNCE_SHOW=1`: the video shows only the bounced light (for tuning).
+    pub show: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct Look {
+    pub ao: Option<Ao>,
+    pub dof: Option<Dof>,
+    pub haze: Option<Haze>,
+    pub shafts: Option<Shafts>,
+    pub bounce: Option<Bounce>,
+    /// Motion blur's gap fill (`gap.rs`): each blended frame smeared toward the
+    /// next along how far the camera's motion moves each point in a game step.
+    pub gap: bool,
+}
+
+impl Look {
+    pub(crate) fn any(&self) -> bool {
+        self.ao.is_some()
+            || self.dof.is_some()
+            || self.haze.is_some()
+            || self.shafts.is_some()
+            || self.bounce.is_some()
+            || self.gap
+    }
+
+    /// The effects worked out once per video frame, on the blended frame.
+    pub(crate) fn per_video_frame(&self) -> bool {
+        self.dof.is_some() || self.shafts.is_some() || self.bounce.is_some()
+    }
+
+    /// Whether every blended game frame needs the depth; depth of field and
+    /// light shafts work on the finished video frame, so alone they read the
+    /// last one's.
+    pub(crate) fn every_sample(&self) -> bool {
+        self.ao.is_some() || self.haze.is_some() || self.gap
+    }
+
+    /// Where the gap fill's camera and motion start in the depth's buffer
+    /// (depth.wgsl `look`), after the other effects', for a picture of
+    /// `points` half-resolution points.
+    pub(crate) fn gap_base(&self, points: u64) -> u64 {
+        if self.bounce.is_some() { 2 * points + 4 } else { points + 3 }
+    }
+
+    /// Where the depth of field's per-pixel distances start (depth.wgsl
+    /// `dof_base`): after the gap fill's part.
+    pub(crate) fn dof_base(&self, points: u64) -> u64 {
+        self.gap_base(points) + if self.gap { 4 + points } else { 0 }
+    }
+
+    /// The depth's buffer's size in vec4s.
+    pub(crate) fn buffer_len(&self, points: u64) -> u64 {
+        self.dof_base(points) + if self.dof.is_some() { points } else { 0 }
+    }
+}
+
+fn var(k: &str) -> Option<String> {
+    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// `rrggbb` (sRGB, as a picture shows it) to linear light.
+fn colour(hex: &str) -> Option<[f32; 3]> {
+    let hex = hex.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let mut c = [0.0; 3];
+    for (i, v) in c.iter_mut().enumerate() {
+        let s = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()? as f32 / 255.0;
+        *v = if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) };
+    }
+    Some(c)
+}
+
+/// From the environment the runner sets: `SRL_CAPTURE_AO=<strength>` (with
+/// `_RADIUS`, 48, and `_SHOW`), `SRL_CAPTURE_DOF=<strength>` (with `_FOCUS`,
+/// game units or auto), `SRL_CAPTURE_HAZE=<density>` (with `_START`, 0, and
+/// `_COLOUR`, rrggbb or auto), `SRL_CAPTURE_SHAFTS=<strength>` (with
+/// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
+/// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
+/// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
+/// blur).
+fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
+    let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
+    Look {
+        ao: number("SRL_CAPTURE_AO").filter(|s| *s > 0.0).map(|s| Ao {
+            strength: s.min(4.0),
+            radius: number("SRL_CAPTURE_AO_RADIUS").unwrap_or(48.0).clamp(1.0, 512.0),
+            show: var("SRL_CAPTURE_AO_SHOW").is_some_and(|v| v == "1"),
+        }),
+        dof: number("SRL_CAPTURE_DOF").filter(|s| *s > 0.0).map(|s| Dof {
+            strength: s.min(4.0),
+            focus: number("SRL_CAPTURE_DOF_FOCUS").filter(|f| *f > 0.0).map(|f| f.clamp(8.0, 65536.0)),
+        }),
+        haze: number("SRL_CAPTURE_HAZE").filter(|d| *d > 0.0).map(|d| Haze {
+            density: d.min(16.0),
+            start: number("SRL_CAPTURE_HAZE_START").unwrap_or(0.0).clamp(0.0, 65536.0),
+            colour: var("SRL_CAPTURE_HAZE_COLOUR").and_then(|c| colour(&c)),
+        }),
+        shafts: number("SRL_CAPTURE_SHAFTS").filter(|s| *s > 0.0).and_then(|s| {
+            Some(Shafts {
+                strength: s.min(4.0),
+                length: number("SRL_CAPTURE_SHAFTS_LENGTH").unwrap_or(0.5).clamp(0.1, 1.0),
+                colour: var("SRL_CAPTURE_SHAFTS_COLOUR").and_then(|c| colour(&c)).unwrap_or([1.0, 0.9, 0.75]),
+                sun: sun(&var("SRL_CAPTURE_SHAFTS_SUN")?)?,
+            })
+        }),
+        bounce: number("SRL_CAPTURE_BOUNCE").filter(|s| *s > 0.0).map(|s| Bounce {
+            light: s.min(4.0),
+            radius: number("SRL_CAPTURE_BOUNCE_RADIUS").unwrap_or(128.0).clamp(16.0, 1024.0),
+            show: var("SRL_CAPTURE_BOUNCE_SHOW").is_some_and(|v| v == "1"),
+        }),
+        gap: var("SRL_CAPTURE_GAP_FILL").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
+    }
+}
+
+/// What the layer is set up for: the settings (renders), or in the live
+/// viewfinder every effect, so the app's changes show while the game is open
+/// (`now`): those off start at nothing. Light shafts only with the map's sun.
+pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
+    let set = read(&var);
+    if !CONFIG.viewfinder {
+        return set;
+    }
+    let sun = var("SRL_CAPTURE_SHAFTS_SUN").and_then(|v| sun(&v));
+    Look {
+        ao: set.ao.clone().or(Some(Ao { strength: 0.0, radius: 48.0, show: false })),
+        dof: set.dof.clone().or(Some(Dof { strength: 0.0, focus: None })),
+        // Colour None: the sky is read, for when the haze's colour goes to auto.
+        haze: Some(Haze { density: 0.0, start: 0.0, colour: None }),
+        shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
+        bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
+        gap: set.gap,
+    }
+});
+
+/// The live viewfinder's settings file (`SRL_CAPTURE_LOOK_FILE`, `KEY=value`
+/// lines of the same variables), how often it is looked at, and what it said.
+struct Live {
+    file: Option<std::path::PathBuf>,
+    checked: Option<Instant>,
+    modified: Option<SystemTime>,
+    look: Arc<Look>,
+}
+
+static LIVE: LazyLock<Mutex<Live>> = LazyLock::new(|| {
+    let file = if CONFIG.viewfinder { var("SRL_CAPTURE_LOOK_FILE").map(Into::into) } else { None };
+    Mutex::new(Live { file, checked: None, modified: None, look: Arc::new(read(&var)) })
+});
+
+/// The effects' strengths now: the settings, or in the live viewfinder the
+/// file the app rewrites (read again when it changes, looked at 5 times a
+/// second). What's off here is skipped; LOOK says what there is room for.
+pub(crate) fn now() -> Arc<Look> {
+    let mut live = LIVE.lock().unwrap();
+    let Some(file) = live.file.clone() else { return live.look.clone() };
+    if live.checked.is_some_and(|t| t.elapsed().as_millis() < 200) {
+        return live.look.clone();
+    }
+    live.checked = Some(Instant::now());
+    let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+    if modified.is_some() && modified != live.modified {
+        live.modified = modified;
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            let vars: HashMap<String, String> = text
+                .lines()
+                .filter_map(|l| l.split_once('='))
+                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+                .filter(|(_, v)| !v.is_empty())
+                .collect();
+            // The sun and the tuning switches stay as the game started.
+            let get = |k: &str| {
+                vars.get(k).cloned().or_else(|| if k.ends_with("_SUN") || k.ends_with("_SHOW") { var(k) } else { None })
+            };
+            let mut look = read(&get);
+            look.gap = LOOK.gap;
+            look.shafts = look.shafts.filter(|_| LOOK.shafts.is_some());
+            live.look = Arc::new(look);
+        }
+    }
+    live.look.clone()
+}
+
+/// "x y z", any length but zero, to a unit vector.
+fn sun(v: &str) -> Option<[f32; 3]> {
+    let n: Vec<f32> = v.split_whitespace().filter_map(|t| t.parse().ok()).filter(|f: &f32| f.is_finite()).collect();
+    let [x, y, z] = n[..] else { return None };
+    let len = (x * x + y * y + z * z).sqrt();
+    (len > 1e-6).then(|| [x / len, y / len, z / len])
+}
+
+/// Log lines saying what is on: in the live viewfinder what the app has set
+/// now (LOOK there is only the room, every effect at nothing).
+pub(crate) fn describe() -> Vec<String> {
+    let look = if CONFIG.viewfinder { now() } else { Arc::new(LOOK.clone()) };
+    let mut v = Vec::new();
+    if let Some(a) = &look.ao {
+        v.push(format!("ambient occlusion: strength {}, radius {} units", a.strength, a.radius));
+    }
+    if let Some(d) = &look.dof {
+        let focus = d
+            .focus
+            .map_or("the followed player with a camera path, else the screen centre".into(), |f| format!("{f} units"));
+        v.push(format!("depth of field: strength {}, focus on {focus}", d.strength));
+    }
+    if let Some(h) = &look.haze {
+        let colour = h.colour.map_or("auto (the sky's, indoors the far walls')".into(), |c| format!("{c:?} (linear)"));
+        v.push(format!("distance haze: density {}, from {} units, colour {colour}", h.density, h.start));
+    }
+    if let Some(s) = &look.shafts {
+        v.push(format!(
+            "light shafts: strength {}, length {}, colour {:?} (linear), toward the sun {:?}",
+            s.strength, s.length, s.colour, s.sun
+        ));
+    } else if var("SRL_CAPTURE_SHAFTS").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|s| s > 0.0) {
+        v.push("light shafts: no sun given (the map has none), so none".into());
+    }
+    if let Some(b) = &look.bounce {
+        v.push(format!("bounced light: strength {}, radius {} units", b.light, b.radius));
+    }
+    if look.gap {
+        v.push("motion blur's gap fill: each blended frame smeared toward the next along the camera's motion".into());
+    }
+    v
+}
+
+/// The game's camera when the clock can't say: Source's field of view is 90
+/// degrees across a 4:3 picture, so the vertical one is the same at any width.
+const TAN_Y: f32 = 0.75;
+/// Source's near plane, in game units.
+const NEAR: f32 = 7.0;
+
+/// The camera of one frame: the horizontal field of view in degrees (as the
+/// game has widened it for the window), the pitch, down positive, the yaw
+/// and the roll (the light shafts' sun is placed with them, the haze's sky
+/// with pitch and roll); the position in game units (zeros if unknown); with
+/// a camera path the distance to the followed player along the view (the
+/// depth of field focuses there).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct View {
+    pub fov: Option<f32>,
+    pub pitch: f32,
+    pub yaw: f32,
+    pub roll: f32,
+    pub origin: [f32; 3],
+    pub focus: Option<f32>,
+}
+
+/// The largest depth of field blur radius, in half-resolution pixels.
+pub(crate) fn dof_radius(look: &Look, height: u32) -> f32 {
+    look.dof.as_ref().map_or(0.0, |d| d.strength * 0.005 * height as f32 * 0.5)
+}
+
+/// How far a followed value moves per depth read to cover most of the way in
+/// `seconds` of video: reads come once per blended game frame, or per video
+/// frame (`every_sample`).
+fn rate(seconds: f32) -> f32 {
+    let fps = CONFIG
+        .fps
+        .split_once('/')
+        .and_then(|(a, b)| Some(a.parse::<f32>().ok()? / b.parse::<f32>().ok()?))
+        .or_else(|| CONFIG.fps.parse().ok())
+        .unwrap_or(60.0);
+    let reads = if LOOK.every_sample() { CONFIG.blur_frames as f32 } else { 1.0 };
+    1.0 - (-1.0 / (fps * reads * seconds)).exp()
+}
+
+/// Tangents of half the view's field of view across and up.
+pub(super) fn tangents(view: &View, w: u32, h: u32) -> (f32, f32) {
+    match view.fov {
+        Some(fov) => {
+            let tx = (fov.to_radians() * 0.5).tan();
+            (tx, tx * h as f32 / w as f32)
+        }
+        None => (TAN_Y * w as f32 / h as f32, TAN_Y),
+    }
+}
+
+pub(super) const PARAMS_SIZE: u32 = 116;
+
+/// The shaders' push constants (depth.wgsl `Params`).
+pub(super) struct Frame {
+    pub w: u32,
+    pub h: u32,
+    /// Read the frame's colour too (dumps), or the distance at half resolution.
+    pub colour: bool,
+    pub half: bool,
+    pub count: u64,
+    /// The swapchain's view returns linear values.
+    pub srgb: bool,
+    pub view: View,
+}
+
+pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
+    let now = now();
+    let (strength, radius) = now.ao.as_ref().map_or((0.0, 1.0), |a| (a.strength, a.radius));
+    let (tan_x, tan_y) = tangents(&f.view, f.w, f.h);
+    let haze = now.haze.as_ref();
+    let fixed = haze.and_then(|h| h.colour);
+    let sun = LOOK.shafts.as_ref().map_or([0.0; 3], |s| s.sun);
+    let words: [[u8; 4]; 29] = [
+        f.w.to_ne_bytes(),
+        f.h.to_ne_bytes(),
+        (f.colour as u32).to_ne_bytes(),
+        (f.half as u32).to_ne_bytes(),
+        tan_x.to_ne_bytes(),
+        tan_y.to_ne_bytes(),
+        NEAR.to_ne_bytes(),
+        f.view.pitch.to_radians().to_ne_bytes(),
+        radius.to_ne_bytes(),
+        strength.to_ne_bytes(),
+        (f.count as u32).to_ne_bytes(),
+        (f.srgb as u32).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.density).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.start).to_ne_bytes(),
+        fixed.map_or(-1.0, |c| c[0]).to_ne_bytes(),
+        fixed.map_or(0.0, |c| c[1]).to_ne_bytes(),
+        fixed.map_or(0.0, |c| c[2]).to_ne_bytes(),
+        rate(1.0).to_ne_bytes(),
+        dof_radius(&now, f.h).to_ne_bytes(),
+        now.dof.as_ref().and_then(|d| d.focus).or(f.view.focus).unwrap_or(0.0).to_ne_bytes(),
+        rate(0.3).to_ne_bytes(),
+        f.view.yaw.to_radians().to_ne_bytes(),
+        sun[0].to_ne_bytes(),
+        sun[1].to_ne_bytes(),
+        sun[2].to_ne_bytes(),
+        (now.shafts.is_some() as u32).to_ne_bytes(),
+        // Where the gap fill's part starts depends on it (depth.wgsl `gap_base`): what there is room for.
+        (LOOK.bounce.is_some() as u32).to_ne_bytes(),
+        f.view.roll.to_radians().to_ne_bytes(),
+        (LOOK.gap as u32).to_ne_bytes(),
+    ];
+    let mut p = [0u8; PARAMS_SIZE as usize];
+    for (i, word) in words.iter().enumerate() {
+        p[i * 4..i * 4 + 4].copy_from_slice(word);
+    }
+    p
+}

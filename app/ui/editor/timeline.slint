@@ -1,0 +1,286 @@
+// The timeline: the buttons above it (timeline_bar.slint), the tracks' names
+// on the left (drag one to move the track among its kind), the ruler, the
+// text, the video tracks (the first lowest; each one higher is in front) and
+// the sound tracks with their clips (drag to move, up or down onto another
+// track of its kind, drag an edge to trim) and crossfades, the playhead.
+// Wheel scrolls, Ctrl+wheel zooms, Shift+wheel (or the wheel over the names)
+// scrolls the tracks up and down; Rust does the edits and the snapping.
+import { Theme, Button, KeyFocus } from "../widgets.slint";
+import { EditorState, TlClip } from "state.slint";
+import { ClipView } from "timeline_clip.slint";
+import { TimelineBar } from "timeline_bar.slint";
+import { RangeShade } from "render_range.slint";
+import { TrackHead, TrackScrollBar } from "track_head.slint";
+import { ClipMenu } from "clip_menu.slint";
+import { Ruler } from "ruler.slint";
+
+export component Timeline inherits Rectangle {
+    // Its height comes from the screen (the divider above it); all of its tracks
+    // fit in natural-h. Taller than shown, the tracks scroll up and down.
+    out property <length> natural-h: 50px + self.natural-end + 40px;
+    background: Theme.panel;
+    property <length> head-w: 84px;
+    // The ruler: the export range's strip (range-h) above the times.
+    property <length> range-h: 14px;
+    property <length> ruler-h: 24px + self.range-h;
+    // How far the tracks are scrolled down (Shift+wheel, the wheel over the names, the bar on the right).
+    in-out property <length> scroll-y;
+    property <length> max-sy: Math.max(0, self.natural-h - self.height);
+    property <length> sy: Math.clamp(self.scroll-y, 0, self.max-sy);
+    // Where the tracks end, not scrolled.
+    property <length> natural-end: 32px + self.range-h + self.titles-h + 4px + EditorState.video-tracks * self.video-row + 4px
+        + EditorState.sound-tracks * self.sound-row;
+    public function scroll-by(d: length) { self.scroll-y = Math.clamp(self.sy + d, 0, self.max-sy); }
+    property <length> titles-y: 32px + self.range-h - self.sy;
+    property <length> titles-h: 30px;
+    // The video tracks, the one in front at the top; under them the sound tracks, the first at the top.
+    property <length> top-y: self.titles-y + self.titles-h + 4px;
+    property <length> video-row: 52px + 4px;
+    property <length> sound-top: self.top-y + EditorState.video-tracks * self.video-row + 4px;
+    property <length> sound-row: 40px + 4px;
+    property <length> lanes-end: self.sound-top + EditorState.sound-tracks * self.sound-row;
+    pure function video-y(v: int) -> length { return self.top-y + (EditorState.video-tracks - 1 - v) * self.video-row; }
+    pure function sound-y(a: int) -> length { return self.sound-top + a * self.sound-row; }
+    pure function row-y(c: TlClip) -> length { return c.track == 0 ? self.video-y(c.lane) : c.track == 1 ? self.sound-y(c.lane) : self.titles-y; }
+    pure function row-h(c: TlClip) -> length { return c.track == 0 ? self.video-row - 4px : c.track == 1 ? self.sound-row - 4px : self.titles-h; }
+    // The track of its kind at height y: above the video tracks a new one in front, under the sound tracks a new one.
+    pure function video-at(y: length) -> int {
+        return y < self.top-y ? EditorState.video-tracks
+            : Math.clamp(EditorState.video-tracks - 1 - Math.floor((y - self.top-y) / self.video-row), 0, EditorState.video-tracks - 1);
+    }
+    // Where a dragged title goes: -2 the titles row (above the video tracks), else a video track.
+    pure function text-at(y: length) -> int {
+        return y < self.top-y ? -2 : Math.min(self.video-at(y), EditorState.video-tracks - 1);
+    }
+    pure function sound-at(y: length) -> int {
+        return y >= self.lanes-end ? EditorState.sound-tracks
+            : Math.clamp(Math.floor((y - self.sound-top) / self.sound-row), 0, EditorState.sound-tracks - 1);
+    }
+    pure function x-of(t: float) -> length { return (t - EditorState.view-start) * EditorState.pps * 1px; }
+    pure function t-of(x: length) -> float { return Math.max(0, EditorState.view-start + x / 1px / EditorState.pps); }
+    // The view follows the playhead while playing.
+    property <float> ph: EditorState.playhead;
+    changed ph => {
+        if EditorState.playing && (self.x-of(self.ph) > area.width - 40px || self.x-of(self.ph) < 0) {
+            EditorState.view-start = Math.max(0, self.ph - 40 / EditorState.pps);
+        }
+    }
+    // The right-click menu: on a clip Copy, Cut, Paste here, Split here, Delete; on an empty track Paste here.
+    property <length> menu-x;
+    property <length> menu-y;
+    property <float> menu-t;
+    property <bool> menu-clip;
+    function open-menu(x: length, y: length, t: float, on-clip: bool) {
+        self.menu-x = x - self.absolute-position.x;
+        self.menu-y = y - self.absolute-position.y;
+        self.menu-t = t;
+        self.menu-clip = on-clip;
+        menu.show();
+    }
+    menu := ClipMenu {
+        x: Math.min(root.menu-x, root.width - 190px);
+        y: Math.min(root.menu-y, root.height - (root.menu-clip ? 170px : 44px));
+        at: root.menu-t;
+        on-clip: root.menu-clip;
+    }
+    Rectangle { y: 0; height: 1px; background: Theme.line; }
+    VerticalLayout {
+        TimelineBar { }
+        HorizontalLayout {
+        // the tracks' names
+        Rectangle {
+            width: root.head-w;
+            background: Theme.bg;
+            clip: true;
+            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+            TouchArea {
+                scroll-event(ev) => { root.scroll-by(-ev.delta-y); accept }
+            }
+            TrackHead { y: root.titles-y; width: root.head-w; height: root.titles-h; label: "Text"; }
+            for v in EditorState.video-tracks: TrackHead {
+                y: root.video-y(v);
+                width: root.head-w;
+                height: root.video-row - 4px;
+                label: "Video " + (v + 1);
+                removable: EditorState.video-tracks > 1 && EditorState.video-empty[v];
+                movable: EditorState.video-tracks > 1;
+                remove => { EditorState.remove-track(0, v); }
+                dropped(y) => { EditorState.move-track(0, v, Math.min(root.video-at(y - area.absolute-position.y), EditorState.video-tracks - 1)); }
+            }
+            for a in EditorState.sound-tracks: TrackHead {
+                y: root.sound-y(a);
+                width: root.head-w;
+                height: root.sound-row - 4px;
+                label: "Sound " + (a + 1);
+                removable: EditorState.sound-tracks > 1 && EditorState.sound-empty[a];
+                movable: EditorState.sound-tracks > 1;
+                remove => { EditorState.remove-track(1, a); }
+                dropped(y) => { EditorState.move-track(1, a, Math.min(root.sound-at(y - area.absolute-position.y), EditorState.sound-tracks - 1)); }
+            }
+            // Over the ruler's height: the names scrolled up pass under it.
+            Rectangle { y: 0; height: root.ruler-h; background: Theme.bg; }
+        }
+        area := Rectangle {
+            clip: true;
+            changed width => {
+                EditorState.track-px = self.width / 1px;
+                if EditorState.fitted { EditorState.fit(); }
+            }
+            // The empty track: a click moves the playhead there and clears the selection;
+            // a right-click offers Paste there. Wheel: scroll; Ctrl+wheel: zoom at the mouse.
+            TouchArea {
+                pointer-event(ev) => {
+                    if ev.button == PointerEventButton.right && ev.kind == PointerEventKind.down {
+                        KeyFocus.back += 1;
+                        root.open-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y,
+                            root.t-of(self.mouse-x), false);
+                    }
+                }
+                clicked => {
+                    KeyFocus.back += 1;
+                    EditorState.select(-1);
+                    EditorState.seek(root.t-of(self.mouse-x), true);
+                }
+                scroll-event(ev) => {
+                    if ev.modifiers.control {
+                        EditorState.zoom(ev.delta-y > 0 ? 1.25 : 0.8, root.t-of(self.mouse-x));
+                    } else if ev.modifiers.shift {
+                        root.scroll-by(-ev.delta-y);
+                    } else {
+                        EditorState.scroll(-(ev.delta-y + ev.delta-x) / 1px);
+                    }
+                    accept
+                }
+            }
+            // the lanes
+            Rectangle {
+                y: root.titles-y;
+                height: root.titles-h;
+                background: #ffffff05;
+            }
+            if !EditorState.has-titles: Text {
+                x: 14px;
+                y: root.titles-y + (root.titles-h - self.height) / 2;
+                text: "Text: T or the Text button puts some at the playhead; drag it in the picture to move it";
+                font-size: 11.5px;
+                color: Theme.faint;
+            }
+            for v in EditorState.video-tracks: Rectangle {
+                y: root.video-y(v);
+                height: root.video-row - 4px;
+                background: #ffffff05;
+            }
+            for a in EditorState.sound-tracks: Rectangle {
+                y: root.sound-y(a);
+                height: root.sound-row - 4px;
+                background: #ffffff05;
+            }
+            if EditorState.clips.length > 0 && EditorState.sound-empty[0]: Text {
+                x: 14px;
+                y: root.sound-y(0) + (root.sound-row - 4px - self.height) / 2;
+                text: "Sound: videos' sound comes here, linked; sound files (mp3, wav, ...) from the media list";
+                font-size: 11.5px;
+                color: Theme.faint;
+            }
+
+            // the clips
+            for c in EditorState.clips: ClipView {
+                c: c;
+                x: root.x-of(c.start);
+                y: root.row-y(c);
+                width: Math.max(2px, c.len * EditorState.pps * 1px);
+                height: root.row-h(c);
+                menu(x, y, t) => { root.open-menu(x, y, t, true); }
+                dragging(what, by, y, done) => {
+                    EditorState.drag(c.id, what, by, EditorState.pps,
+                        what != 0 ? -1 : c.text ? root.text-at(y - area.absolute-position.y)
+                            : c.track == 0 ? root.video-at(y - area.absolute-position.y)
+                            : c.track == 1 ? root.sound-at(y - area.absolute-position.y) : -1, done);
+                }
+            }
+            // crossfades: over the cut, as long as the blend (drawn after every clip, so on top)
+            for c in EditorState.clips: Rectangle {
+                visible: c.xfade > 0;
+                x: root.x-of(c.start - c.xfade-lead);
+                y: root.row-y(c) + 2px;
+                width: Math.max(6px, c.xfade * EditorState.pps * 1px);
+                height: root.row-h(c) - 4px;
+                border-radius: 4px;
+                background: #000000a0;
+                border-width: 1px;
+                border-color: c.selected ? Theme.text : #ffffffb0;
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    // In pixels: a Path keeps its viewbox's shape.
+                    viewbox-width: self.width / 1px;
+                    viewbox-height: self.height / 1px;
+                    stroke: #ffffffd0;
+                    stroke-width: 1.5px;
+                    commands: "M 0 0 L " + self.width / 1px + " " + self.height / 1px + " M 0 " + self.height / 1px + " L " + self.width / 1px + " 0";
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { KeyFocus.back += 1; EditorState.select(c.id); }
+                }
+            }
+            if EditorState.clips.length == 0: Text {
+                x: 14px;
+                y: root.video-y(0) + (root.video-row - 4px - self.height) / 2;
+                text: "Your timeline is empty: add a video from the media list.";
+                font-size: 12.5px;
+                color: Theme.faint;
+            }
+            RangeShade { y: root.ruler-h; height: parent.height - root.ruler-h; }
+            // ruler: after the clips, so tracks scrolled up pass under it
+            Ruler { y: 0; height: root.ruler-h; range-h: root.range-h; }
+            // playhead
+            Rectangle {
+                x: root.x-of(EditorState.playhead) - 1px;
+                y: 0;
+                width: 2px;
+                height: Math.min(parent.height, root.lanes-end + 2px);
+                background: Theme.accent;
+                visible: self.x > -2px && self.x < area.width;
+                Path {
+                    x: -5px;
+                    y: 0;
+                    width: 12px;
+                    height: 8px;
+                    fill: Theme.accent;
+                    commands: "M 0 0 L 12 0 L 6 8 Z";
+                }
+            }
+            // the tracks' scroll bar, when they don't all fit
+            if root.max-sy > 0: TrackScrollBar {
+                x: parent.width - 8px;
+                y: root.ruler-h;
+                width: 6px;
+                height: parent.height - root.ruler-h;
+                scrolled: root.sy;
+                most: root.max-sy;
+                content: root.natural-h;
+                shown: root.height;
+                scroll(to) => { root.scroll-y = to; }
+            }
+            HorizontalLayout {
+                x: 10px;
+                y: root.lanes-end + 6px;
+                width: parent.width - 20px;
+                height: 28px;
+                spacing: 6px;
+                Button { text: "+ Video track"; small: true; clicked => { EditorState.add-track(0); } }
+                Button { text: "+ Sound track"; small: true; clicked => { EditorState.add-track(1); } }
+                Text {
+                    text: "Drag a clip to move it (up or down: onto another track), its edges to trim. Ctrl+click a second clip, then Link (Ctrl+L). S splits, Delete removes, Shift+Delete closes the gap.";
+                    font-size: 11.5px;
+                    color: Theme.faint;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+            }
+        }
+        }
+    }
+}

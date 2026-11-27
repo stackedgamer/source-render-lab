@@ -1,0 +1,41 @@
+# The game folder
+How CS:S runs for a render without touching the user's own install or settings: the separate folder `css/cstrike`, its configs, and what the runner resets.
+
+**Key files (tracked):** `css/cstrike/gameinfo.txt`, `cfg/autoexec.cfg`, `cfg/srl_render.cfg` (replays), `cfg/srl_demo.cfg` (demos), `cfg/config.base.cfg`, `videoconfig_linux.base.cfg`, empty `cfg/server.cfg` and `listenserver.cfg`, `addons/metamod/metaplugins.ini`. Everything else in `css/` is the game's or SourceMod's own files and stays local.
+
+## How it works
+- The game starts from the real install with `-game <css/cstrike>`, always `-insecure`, `-vulkan` on Windows, windowed, rcon on 127.0.0.1 only. Content is mounted read-only; every write (config, the movie wav, SourceMod files) lands in our folder.
+- Mount order in `gameinfo.txt`: our folder, the install's `custom/*` (the user's custom models, sounds, HUD), the stock VPKs, then our and the install's `download/` (files servers sent with maps). Always on. Our configs still win because our folder comes first; the empty `server.cfg`/`listenserver.cfg` stop a user's own copies from changing a render.
+- Metamod:Source 1.12 runs as the game DLL (`gamebin |gameinfo_path|addons/metamod/bin` ahead of the real `cstrike/bin`), so its plugins load during `DLLInit`, which srl_tickrate needs. SourceMod 1.12 (64-bit) with `srl_replay.smx`.
+- **Config reset:** before every launch and after the game quits, `config.base.cfg` is copied over `config.cfg`, so nothing one render (or a demo) changes leaks into the next. Lasting client settings go in `autoexec.cfg` or `config.base.cfg`.
+- **Video settings:** `videoconfig_linux.cfg` is written from `videoconfig_linux.base.cfg` before every launch with the game's best picture (16x anisotropic and trilinear filtering, full textures, the most detailed models at any distance (`r_lod 0`), expensive water reflecting everything, the map's colour correction, the game's own motion blur off), shadows by `detail` (`maximum`: shaped, rendered into textures; `fast`: round blobs), and `ScreenMSAA` from `antialias` (0/2/4/8; the app's "Smooth edges", 4x by default). The same values follow as live commands (`video::LIVE`; the only way on Windows). HDR: `mat_hdr_level` 2 or 0 from `hdr`, in the video config and as `+mat_hdr_level` on the command line, which runs after `autoexec.cfg` and a Steam Cloud `config.cfg`; maps built without HDR fall back to normal lighting.
+- **Momentum Mod:** `momentum/momentum` (tracked: `gameinfo.txt`, `cfg/game_postent.cfg`), the same idea: our folder first and writable, then the install's `momentum/custom/*`, `momentum` and its binaries, read only; the real gameinfo's mounts of other games' content are copied. No reset or video config of our own: the player's `cfg/video.txt` is copied in before each launch (`runner.md`, replays and demos) with the highest levels set (`setting.cpu_level` 2, `gpu_level` 3, `mem_level` 2, `gpu_mem_level` 2, `csm_quality_level` 3, 16x filtering); `fast` adds `r_shadowrendertotexture 0` to its commands.
+- Maps are found in `css/cstrike/maps`, then the install's `custom/<folder>/maps`, `maps`, `download/maps`; one found in the install is copied over (`find_demo_map` in the runner). Missing maps can come from fastdl.me (`app.md`).
+
+## Detail: what each setting does (2026-11-21)
+Stills from one frame per setting (waterfall replay start, de_dust2, hyperion and culture demos), speed on lego 15 s, 4x MSAA, 64 x 0.25.
+- 16x filtering: the one big visible gain, floors and slopes at a glance angle and far walls stay sharp; costs nothing measurable. `r_lod 0`: small far props keep their full model (a flower, 0.1% of the picture); free. Shaped shadows: players and objects cast their real shape (a hard black blob on hyperion's wall and a faint smudge under TF2 players otherwise); the whole cost, 72.8 against 76 fps.
+- No visible change in the tested scenes, kept as free: expensive water and entity reflections, colour correction (maps without it look the same). Tested and left out, no change anywhere: `r_staticprop_lod 0` (`r_lod` covers it), `cl_detaildist`/`cl_detailfade` (grass), `r_propsmaxdist`, `r_decals`, `r_shadowmaxrendered`, `lod_TransitionDist`. `mat_picmip` 0 is already full size (no larger mip exists). HDR is its own setting, on.
+- Fade distances of props are the mapper's (`fademindist`/`fademaxdist`); no client setting overrides them.
+
+## Gotchas
+- The folder must be named `cstrike` (SourceMod picks game files by folder name). VPKs need the `mod` tag, or `valve.rc` isn't found and `+map` never runs.
+- Metamod picks its game build by the `-game` value, which is our folder's full path, so it falls back to guessing: both games run its `metamod.2.hl2dm.so` (the 2025 SDK 2013 build); without that file it logs "Detected engine 13 but could not load" in `addons/metamod/bin/linux64/metamod-fatal.log` and nothing loads.
+- `css/libs/libtier0_srv.so` and `libvstdlib_srv.so` (each game's `<folder>/libs`; the launch makes them when missing) must be **symlinks** to the install's `bin/linux64/libtier0.so`/`libvstdlib.so`. As copies, Metamod gets its own tier0, every SourceMod message and rcon reply is lost and a render stops at "couldn't arm". Zip with `zip -y`.
+- Metamod 2.0 (dev) has a plugin API SourceMod 1.12/1.13 refuse: use 1.12. The VSP way (`addons/metamod.vdf`) loads plugins too late; those files are parked in `addons/vsp-off/`.
+- `cl_drawhud` is cheat-protected: it's in `srl_render.cfg` (after `sv_cheats 1`), not `autoexec.cfg`.
+- Texture filtering changed live during a demo stalls the game (a minute and more at full CPU); the live commands match the video config, so on Linux they change nothing.
+- MSAA is read only at launch and the game saves `ScreenMSAA 0` when it quits, which once hid that it works. `mat_antialias` in a running game does nothing.
+- Demos once saved `sv_noclipspeed 14` into `config.cfg`, which changed how the replay bot moves: the reason for the config reset. `srl_render.cfg` also sets `sv_noclipspeed 5` itself.
+- The game writes a few files into the real install even so (`steam_appid.txt`, sound caches, `platform/config/*.vdf`); `SRL_CLEAN_INSTALL` (on by default on Windows) deletes the ones new since launch.
+- **The client font list** (`resource/clientscheme.res`) is written at every start (`runner/src/game/note_font.rs`): the one the game would load (the install's `custom/*` first, else the stock archive; CS:S and TF2) with its DebugOverlay font 28 instead of 14, so the viewfinder's note reads at 720p. The engine reads fonts from there, not from `sourcescheme.res`. Renders don't draw that font.
+- Steam Cloud: at every start the game downloads the account's `config.cfg`; `+cl_cloud_settings 0` (always passed) stops the upload back. `autoexec.cfg` sets what a personal config could change in a render (`volume 1`, `r_waterforceexpensive 1`); HDR comes from the command line.
+- Each extra `custom/` folder costs about 0.3 s of setup per video (searched for every file the map loads); the files inside don't matter.
+
+## TF2 (`tf2/tf`)
+The same rules: `gameinfo.txt` mounts our folder first, then the install's `tf/custom/*`, VPKs, `tf/`, `download/`; `config.base.cfg` (TF2's defaults, the first-launch prompts answered) and `videoconfig_linux.base.cfg`, reset as for CS:S; `autoexec.cfg` and `srl_demo.cfg` as CS:S's. Metamod 1.12 as the game DLL with `srl_tickrate` (`addons/metamod/metaplugins.ini`, `tf2/libs` links as `css/libs`); no SourceMod (demos need none). Linux starts `tf_linux64` directly with the install's `bin/linux64` on `LD_LIBRARY_PATH` (`decisions/0021`). Maps: `tf2/tf/maps`, then the install's.
+
+## DoD:S (`dods/dod`) and HL2DM (`hl2dm/hl2mp`)
+Set up like TF2, untested (not yet tried on an install): `gameinfo.txt` with the 2025 VPK names (compare with the install's own on the first launch), CS:S's `autoexec.cfg`, `srl_demo.cfg`, empty `server.cfg`/`listenserver.cfg`, the TF2 `videoconfig_linux.base.cfg`, a minimal `config.base.cfg` (replace with the game's first-launch `config.cfg`). `tickrate/build.sh dods|hl2dm` builds `srl_tickrate` and copies TF2's Metamod in. Started directly like TF2.
+
+**Decisions:** `0008-separate-game-folder.md`, `0012-game-msaa.md`, `0021-tf2-without-start-script.md`.

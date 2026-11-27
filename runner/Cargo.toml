@@ -1,0 +1,33 @@
+[package]
+name = "runner"
+version = "0.1.0"
+edition = "2021"
+description = "Source Render Lab's job runner: renders replays and demos with the game."
+
+[lib]
+name = "srl_runner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "srl-render"
+path = "src/bin/srl-render/main.rs"
+
+[dependencies]
+serde_json = "1"
+# The map's packed files (a zip inside the .bsp) may be deflated; already in the
+# workspace through the app's image and download crates.
+flate2 = "1"
+# Drawing the overlays (overlay/): shapes and anti-aliasing, glyph outlines, and
+# finding installed fonts. All three are already built for the app (Slint), so
+# nothing new is downloaded.
+tiny-skia = "0.12"
+ttf-parser = "0.25"
+fontdb = "0.24"
+
+# Momentum replays pack their frames with LZMA (momentum/frames.rs): a small
+# pure-Rust decoder, rather than linking liblzma.
+lzma-rs = "0.3"
+
+[target."cfg(unix)".dependencies]
+# Ctrl+C in the command line closes the game first (signal handler).
+libc = "0.2.191"

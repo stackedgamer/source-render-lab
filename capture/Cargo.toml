@@ -1,0 +1,17 @@
+[package]
+name = "capture"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["std", "debug"] }
+
+[lib]
+name = "srl_capture_layer"
+crate-type = ["cdylib"]
+
+[build-dependencies]
+naga = { version = "30.0.1", features = ["wgsl-in", "spv-out"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"

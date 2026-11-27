@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refuses a commit holding anything personal (everything committed is public): release/privacy-scan.sh on the staged files.
+# Set up once per clone: git config core.hooksPath release/hooks
+exec "$(git rev-parse --show-toplevel)/release/privacy-scan.sh" --staged

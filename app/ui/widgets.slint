@@ -1,0 +1,471 @@
+// Small building blocks: colours (Theme), switches, segmented buttons, sliders,
+// buttons, setting rows, menu lines. Our own, so the look stays ours.
+
+export global Theme {
+    out property <color> bg: #0f1114;
+    out property <color> panel: #16191d;
+    out property <color> panel-2: #1c2025;
+    out property <color> line: #262b31;
+    out property <color> line-2: #323840;
+    out property <color> text: #e8eaed;
+    out property <color> muted: #9097a0;
+    out property <color> faint: #636a73;
+    out property <color> accent: #f0a63a;
+    out property <color> accent-ink: #1a1306;
+    out property <color> accent-soft: #f0a63a24;
+    out property <color> ok: #5fc48a;
+    out property <color> err: #ef6b5f;
+    out property <color> replay: #6fa8ff;
+    out property <color> demo: #b98cff;
+    out property <color> stv: #4fd1c5;
+    out property <string> mono: "DejaVu Sans Mono";
+    // Symbols (✦ ▶ ✕ ✓ ◆ …) by name from the app's own copy: Windows' default font lacks most of them
+    // and drew boxes or emoji in their place.
+    out property <string> symbols: "DejaVu Sans";
+    out property <duration> quick: 160ms;
+    // A settings row's height. Controls centre on this, not on the whole row:
+    // a row's help text underneath must not push its control down.
+    out property <length> row-h: 36px;
+}
+
+// The keyboard's way back from a text field to the window's shortcuts: pressing
+// a control counts this up (as a native button takes the focus), the window's
+// key scope then takes the keyboard (app.slint).
+export global KeyFocus {
+    in-out property <int> back;
+}
+
+export component Toggle inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    // Greyed and not clickable, but still showing on or off (set elsewhere).
+    in property <bool> locked;
+    out property <bool> shown-on: root.on && root.enabled;
+    callback toggled();
+    width: 36px;
+    height: 21px;
+    border-radius: self.height / 2;
+    background: root.shown-on ? Theme.accent : Theme.line-2;
+    opacity: root.enabled && !root.locked ? 1 : 0.4;
+    animate background { duration: Theme.quick; }
+    knob := Rectangle {
+        x: root.shown-on ? root.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 15px;
+        height: 15px;
+        border-radius: self.height / 2;
+        background: white;
+        animate x { duration: 220ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    }
+    TouchArea {
+        enabled: root.enabled && !root.locked;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+export component Seg inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    callback picked(int);
+    height: 28px;
+    border-radius: 7px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.line;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 0px;
+        for opt[i] in root.options: Rectangle {
+            border-radius: 5px;
+            background: i == root.current ? Theme.panel-2 : transparent;
+            border-width: i == root.current ? 1px : 0px;
+            border-color: Theme.line-2;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                Text {
+                    text: opt;
+                    font-size: 12.5px;
+                    color: i == root.current ? Theme.text : Theme.muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.picked(i); }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+            }
+        }
+    }
+}
+
+export component Slider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0;
+    // The setting's value. The slider never writes it (that would cut the
+    // binding, and a reset elsewhere wouldn't move the thumb any more): while
+    // dragging it shows its own drag value, and reports it.
+    in property <float> value;
+    out property <float> shown: root.dragging ? root.drag-value : root.value;
+    callback moving(float);   // while dragging
+    callback changed(float);  // on release: one drag is one edit
+    property <bool> dragging;
+    property <float> drag-value;
+    width: 120px;
+    height: 20px;
+    property <float> frac: Math.clamp((root.shown - root.minimum) / (root.maximum - root.minimum), 0, 1);
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        height: 4px;
+        border-radius: 2px;
+        background: #3c434c;
+    }
+    Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: root.frac * root.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.muted;
+    }
+    thumb := Rectangle {
+        x: root.frac * (root.width - self.width);
+        y: (parent.height - self.height) / 2;
+        width: 15px;
+        height: 15px;
+        border-radius: self.height / 2;
+        background: Theme.text;
+        border-width: 3px;
+        border-color: Theme.panel;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000080;
+        animate x { duration: root.dragging ? 0ms : 180ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    }
+    function set-from(x: length) {
+        let f = Math.clamp((x - thumb.width / 2) / (root.width - thumb.width), 0, 1);
+        let v = root.minimum + f * (root.maximum - root.minimum);
+        let snapped = root.step > 0 ? Math.round(v / root.step) * root.step : v;
+        if snapped != root.drag-value || !root.dragging {
+            root.drag-value = snapped;
+            root.moving(snapped);
+        }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down {
+                KeyFocus.back += 1;
+                root.drag-value = root.value;
+                root.dragging = true;
+                root.set-from(self.mouse-x);
+            }
+            if ev.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.changed(root.drag-value);
+            }
+        }
+        moved => { if root.dragging { root.set-from(self.mouse-x); } }
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    // A symbol before and after the text, in Theme.symbols.
+    in property <string> icon;
+    in property <string> icon-after;
+    in property <bool> primary;
+    in property <bool> small;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: root.small ? 28px : (root.primary ? 40px : 32px);
+    border-radius: 8px;
+    background: root.primary ? (touch.has-hover ? Theme.accent.brighter(8%) : Theme.accent) : Theme.panel-2;
+    border-width: 1px;
+    border-color: root.primary ? Theme.accent : (touch.has-hover ? Theme.faint : Theme.line-2);
+    opacity: root.enabled ? 1 : 0.5;
+    animate background, border-color { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: root.small ? 9px : 12px;
+        padding-right: root.small ? 9px : 12px;
+        spacing: 5px;
+        alignment: center;
+        if root.icon != "": Text {
+            text: root.icon;
+            font-family: Theme.symbols;
+            font-size: root.small ? 12.5px : 14px;
+            color: root.primary ? Theme.accent-ink : Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.text;
+            font-size: root.small ? 12.5px : 14px;
+            font-weight: root.primary ? 600 : 400;
+            color: root.primary ? Theme.accent-ink : Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.icon-after != "": Text {
+            text: root.icon-after;
+            font-family: Theme.symbols;
+            font-size: root.small ? 12.5px : 14px;
+            color: root.primary ? Theme.accent-ink : Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+export component Swatches inherits HorizontalLayout {
+    in property <[color]> colors;
+    in property <int> current;
+    callback picked(int);
+    spacing: 5px;
+    for c[i] in root.colors: Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: c;
+        border-width: i == root.current ? 2px : 0px;
+        border-color: Theme.text;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(i); }
+            pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+        }
+    }
+}
+
+// A settings row: label on the left (with "reset" after it when this video
+// changed the setting), the control (children) on the right, help underneath.
+// The dot sits in the section's left padding.
+export component SettingRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> help;
+    in property <bool> changed;
+    callback reset();
+    spacing: 0px;
+    HorizontalLayout {
+        height: Theme.row-h;
+        spacing: 8px;
+        Rectangle {
+            width: 5px;
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: Theme.accent;
+                opacity: root.changed ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+            if root.changed: Text {
+                text: "reset";
+                font-size: 11.5px;
+                color: reset-touch.has-hover ? Theme.accent : Theme.faint;
+                vertical-alignment: center;
+                reset-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.reset(); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        @children
+    }
+    if root.help != "": HorizontalLayout {
+        padding-left: 13px;
+        Text {
+            text: root.help;
+            font-size: 11.5px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+    if root.help != "": Rectangle { height: 6px; }
+}
+
+export component SectionTitle inherits Text {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 1px;
+    color: Theme.muted;
+}
+
+// A number you can click and type (e.g. a position in pixels). Shows the
+// value; while editing, a text field that commits on Enter or when it loses
+// focus.
+export component NumberField inherits Rectangle {
+    in property <float> value;
+    in property <bool> decimal;  // takes a decimal point (else digits only)
+    callback committed(float);
+    property <bool> editing;
+    width: 62px;
+    height: 26px;
+    y: 5px;
+    border-radius: 6px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: root.editing ? Theme.accent : (num-touch.has-hover ? Theme.faint : Theme.line);
+    animate border-color { duration: Theme.quick; }
+    if !root.editing: Text {
+        text: root.value;
+        font-family: Theme.mono;
+        font-size: 12.5px;
+        color: Theme.text;
+    }
+    num-touch := TouchArea {
+        enabled: !root.editing;
+        mouse-cursor: text;
+        clicked => { root.editing = true; }
+    }
+    if root.editing: input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        text: root.value;
+        font-family: Theme.mono;
+        font-size: 12.5px;
+        color: Theme.text;
+        vertical-alignment: center;
+        input-type: root.decimal ? InputType.decimal : InputType.number;
+        single-line: true;
+        init => { self.focus(); self.select-all(); }
+        accepted => {
+            // The field goes away with the keyboard in it: hand the keys back.
+            if root.editing { root.editing = false; root.committed(self.text.to-float()); KeyFocus.back += 1; }
+        }
+        changed has-focus => {
+            if !self.has-focus && root.editing { root.editing = false; root.committed(self.text.to-float()); }
+        }
+    }
+}
+
+// A line in a drop-down menu: its text, a faint hint on the right (a key, a folder).
+export component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <bool> checked; // a tick on the right
+    callback clicked();
+    height: 30px;
+    border-radius: 5px;
+    background: touch.has-hover ? Theme.panel-2 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+        Text { text: root.text; font-size: 13px; color: Theme.text; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        if root.checked: Text { text: "✓"; font-family: Theme.symbols; font-size: 12px; color: Theme.faint; vertical-alignment: center; horizontal-stretch: 0; }
+        if root.hint != "": Text { text: root.hint; font-size: 12px; color: Theme.faint; vertical-alignment: center; overflow: elide; horizontal-stretch: 0; max-width: 140px; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+export component MenuDivider inherits Rectangle {
+    height: 9px;
+    Rectangle { y: 4px; height: 1px; background: Theme.line; }
+}
+
+// "Edit ›" at a row's right: opens that setting's own page.
+export component EditLink inherits Rectangle {
+    in property <string> text: "Edit ›";
+    callback clicked();
+    width: link-text.preferred-width + 6px;
+    link-text := Text {
+        x: 0;
+        text: root.text;
+        font-size: 12.5px;
+        color: link-touch.has-hover ? Theme.accent : Theme.muted;
+    }
+    link-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+// The info card's text (app.slint draws it over the window): an InfoDot sets it, or the app asks a
+// question with it (app/src/ask.rs): its answers as buttons, the first one the suggested one.
+export global Info {
+    in-out property <bool> open;
+    in-out property <string> title;
+    in-out property <string> body;
+    in-out property <[string]> answers;
+    callback answered(int);
+}
+
+// A small "?" that opens the info card with the full story, so the column
+// itself keeps only a line.
+export component InfoDot inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: dot-touch.has-hover ? Theme.accent : Theme.faint;
+    background: dot-touch.has-hover ? Theme.accent-soft : transparent;
+    Text { text: "?"; font-size: 11.5px; font-weight: 700; color: dot-touch.has-hover ? Theme.accent : Theme.muted; }
+    dot-touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Info.title = root.title; Info.body = root.body; Info.answers = []; Info.open = true; }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+}
+
+// The info card itself, over the window; a click outside, Close or Cancel shuts it.
+export component InfoCard inherits Rectangle {
+    background: #0f1114b0;
+    TouchArea { clicked => { Info.open = false; } }
+    Rectangle {
+        width: 460px;
+        height: card.preferred-height;
+        border-radius: 12px;
+        background: Theme.panel-2;
+        border-width: 1px;
+        border-color: Theme.line-2;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: #00000080;
+        // Clicks on the card stay on it.
+        TouchArea { }
+        card := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: Info.title; font-size: 16px; font-weight: 650; color: Theme.text; wrap: word-wrap; }
+            Text { text: Info.body; font-size: 13px; color: Theme.muted; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                for a[i] in Info.answers: Button {
+                    small: true;
+                    primary: i == 0;
+                    text: a;
+                    clicked => { Info.open = false; Info.answered(i); }
+                }
+                Button { small: true; text: Info.answers.length > 0 ? "Cancel" : "Close"; clicked => { Info.open = false; } }
+            }
+        }
+    }
+}

@@ -1,0 +1,258 @@
+// The editor's state, shared by its parts: Rust reads and writes it as
+// ui.global::<EditorState>() (app/src/editor/). Times are seconds, for drawing
+// only; Rust keeps the exact ones.
+
+// A clip on the timeline. Rows stay in the same order while a clip is dragged.
+export struct TlClip {
+    id: int,
+    name: string,
+    start: float,
+    len: float,
+    selected: bool,
+    hue: int,          // which media: the clip's colour
+    track: int,        // 0 video, 1 sound, 2 titles
+    text: bool,        // a title (on the titles track or a video track)
+    lane: int,         // which track of its kind: video 0 the first (at the back, drawn lowest), sound 0 the top
+    linked: bool,      // linked to other clips (its picture or sound)
+    with-sel: bool,    // linked to the selected clip, or picked with Ctrl+click
+    keys: [float],     // its keys (position, size, opacity, speed), seconds from its start
+    fade-in: float,    // seconds
+    fade-out: float,
+    xfade: float,      // the crossfade from the clip before, seconds
+    xfade-lead: float, // its part before the cut
+}
+
+// A file in the media list: in the project, or a finished render from the queue.
+export struct BinItem {
+    name: string,
+    meta: string,
+    queue: bool,
+}
+
+// Another project opened lately, for the project menu.
+export struct RecentProject {
+    name: string,
+    folder: string,    // "in <folder's name>", only when it isn't the usual projects folder
+}
+
+export global EditorState {
+    // ---- project
+    in property <string> project-name;
+    in property <string> project-note;
+    in property <[RecentProject]> recent;   // newest first, not the open one
+    callback open-recent(int);
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    callback new-project();
+    callback open-project();
+    callback save();                   // now (it also saves by itself a second after a change)
+    callback save-as();
+    callback undo();
+    callback redo();
+
+    // ---- media list
+    in property <[BinItem]> bin;
+    callback open-files();
+    callback bin-add(int);
+    callback bin-remove(int);               // out of the project (its clips too) or off the list; never off the disk
+    callback shown();                  // the Edit screen came up: the queue's renders may have changed
+
+    // ---- viewer and playback
+    in property <image> frame;
+    in property <float> aspect: 16 / 9;
+    in property <bool> playing;
+    in property <string> time-label: "0:00.00";
+    in property <string> stats;
+    callback play-pause();
+    callback step(int);                // frames
+    callback jump(float);              // seconds; J/L
+    callback seek(float, bool);        // seconds, released
+
+    // ---- timeline
+    in property <[TlClip]> clips;
+    in property <float> duration;      // where the last clip ends
+    in property <bool> has-titles;
+    in property <int> video-tracks: 1; // the first at the back, drawn lowest
+    in property <int> sound-tracks: 1; // the first at the top, under the video tracks
+    in property <[bool]> video-empty;  // per track: no clips (it can be removed if not the last)
+    in property <[bool]> sound-empty;
+    callback add-track(int);           // 0 video (in front), 1 sound (at the bottom)
+    callback remove-track(int, int);   // kind (0 video, 1 sound), which; only an empty one
+    callback move-track(int, int, int); // kind, from, to (among its kind)
+    in-out property <length> timeline-h; // the timeline's height (the divider above it); 0 until dragged
+    in property <string> link-label: "Unlink"; // Link when clips are picked with Ctrl+click, else Unlink
+    in property <bool> link-enabled;
+    callback link-toggle();            // Ctrl+L
+    in property <float> frame-len: 1 / 60;
+    in-out property <float> playhead;
+    in-out property <float> view-start; // the left edge
+    in-out property <float> pps: 60;    // zoom: pixels per second
+    in property <int> selected: -1;
+    callback select(int);
+    callback select-add(int);          // Ctrl+click: picks another clip too (to link them)
+    // what: 0 move, 1 start edge, 2 end edge, 3 / 4 the start / end edge with Ctrl (speed);
+    // by: seconds dragged; pps for snapping;
+    // to: the track of its kind a moved clip goes onto (video-tracks: a new one in front,
+    // sound-tracks: a new one at the bottom; -1: its own); a title: a video track, or -2 the titles track.
+    callback drag(int, int, float, float, int, bool);
+    callback split();
+    callback delete(bool);             // ripple
+    // The part to export (render_range.slint): seconds; done on release (one undo step).
+    in property <bool> range-on;
+    in property <float> range-a;
+    in property <float> range-b;
+    in property <string> range-label;  // "0:01.00 – 0:03.00 (2.00 s)"
+    callback range-set(int, float, float, bool); // what (0 new, 1 start, 2 end, 3 moved), from, to, done
+    callback range-clear();
+    callback range-in();               // I: it starts at the playhead
+    callback range-out();              // O: it ends at the playhead
+    callback copy();                   // the selected clip (and picked ones), with what they are linked to (Ctrl+C)
+    callback cut();                    // copy, then delete (Ctrl+X)
+    callback paste(float);             // at a time (seconds; < 0: the playhead), then the playhead to its end (Ctrl+V)
+    in property <bool> can-paste;      // something copied
+    callback add-title();              // at the playhead (T)
+    callback crossfade();              // into the selected clip, or at the cut nearest the playhead (Ctrl+T)
+    pure callback tick-label(float, float) -> string;   // a ruler time, and the step between ticks
+    in-out property <float> track-px: 800; // the timeline's width, kept by the timeline
+    // Zooming keeps time `at` where it is on screen.
+    // The whole timeline is in view (Fit) and stays so when the window resizes, until zoomed or scrolled.
+    out property <bool> fitted;
+    public function zoom(f: float, at: float) {
+        root.fitted = false;
+        root.zoom-anchor = (at - root.view-start) * root.pps;
+        root.pps = Math.clamp(root.pps * f, 0.02, 12 / root.frame-len);
+        root.view-start = Math.max(0, at - root.zoom-anchor / root.pps);
+    }
+    public function fit() {
+        root.pps = Math.clamp((root.track-px - 60) / Math.max(root.duration, 1), 0.02, 12 / root.frame-len);
+        root.view-start = 0;
+        root.fitted = true;
+    }
+    public function scroll(px: float) {
+        root.fitted = false;
+        root.view-start = Math.max(0, root.view-start + px / root.pps);
+    }
+    property <float> zoom-anchor;
+
+    // ---- the right column's page: 0 the clip, 1 its colour, 2 its position and size, 3 export settings, 4 its look
+    in-out property <int> page;
+    // ---- the selected clip
+    in property <string> sel-name;
+    in property <string> sel-place;
+    in property <string> sel-source;
+    in property <bool> sel-title;      // a title: its text and look
+    in property <bool> sel-sound;      // a sound clip: volume
+    in property <string> sel-link;     // what it is linked to ("" if nothing)
+    in property <float> sel-len;       // seconds
+    in property <bool> sel-has-sound;  // a sound clip, or a video clip linked to its sound: Volume
+    in property <float> sel-volume;    // percent (a video clip: its linked sound's)
+    in property <float> sel-fade-in;   // seconds
+    in property <float> sel-fade-out;
+    in property <bool> sel-can-xfade;  // the clip before ends where it starts
+    in property <float> sel-xfade;     // seconds
+    // which: 0 volume (percent), 1 fade in, 2 fade out, 3 crossfade (seconds); done on release (one undo step).
+    callback clip-set(int, float, bool);
+    // its position, size and opacity at the playhead (a video clip or a title)
+    in property <bool> sel-placed;
+    in property <[float]> place-values: [0, 0, 100, 100]; // x, y (% of the video's width, height), size, opacity (%)
+    in property <[int]> place-keys: [0, 0, 0, 0];         // 0 no keys, 1 keys elsewhere, 2 a key at the playhead
+    in property <bool> key-before;     // a key earlier in the clip (to jump to)
+    in property <bool> key-after;
+    // which: 0 x, 1 y, 2 size, 3 opacity, in the percent shown; done on release.
+    callback place-set(int, float, bool);
+    callback place-key(int);           // a key at the playhead, or take that one away
+    callback place-reset();
+    in property <bool> place-animated; // it has keys
+    in property <bool> place-smooth;   // smooth curves between them, else straight lines
+    callback set-smooth(bool);
+    in property <bool> place-changed;  // moved, sized, faded or animated
+    in property <string> place-summary; // folded: what is set, in a few words
+    // The picture in the viewer: drag a clip (its box, shares of the picture) to move it.
+    in property <[float]> sel-box: [];  // the selected clip's box at the playhead (x0, y0, x1, y1), [] if none showing
+    callback viewer-press(float, float); // shares of the picture: picks the clip there (front first)
+    callback viewer-drag(float, float, bool); // moved by (shares of the picture), done on release
+    callback key-jump(int);            // -1 the key before, 1 the key after
+    // its speed at the playhead (a file's picture or sound, not a title)
+    in property <bool> sel-speedable;
+    // ---- the viewer
+    in property <bool> effects: true;        // off: the clips without their effects (colour, ...), the viewer only
+    callback effects-toggle();               // E
+    // ---- a video clip's colour (colour.slint, src/editor/colour.rs)
+    in property <bool> sel-colourable;
+    in property <bool> colour-changed;       // not the file's own colours
+    in property <string> colour-summary;     // folded: the preset, or "Your own"
+    // brightness, contrast, shadows, highlights, saturation, vibrance, warmth: -100..100
+    in property <[float]> colour-values: [0, 0, 0, 0, 0, 0, 0];
+    // the wheels' points (shadows x, y, midtones x, y, highlights x, y): -100..100, y up
+    in property <[float]> colour-wheels: [0, 0, 0, 0, 0, 0];
+    in property <image> wheel-image;
+    in property <[string]> colour-presets;   // their names (srl_editor::project::Colour::presets)
+    in property <int> colour-preset;         // the preset it is at, -1: none
+    callback colour-set(int, float, bool);   // which, percent, done (released: one undo step)
+    callback colour-wheel(int, float, float, bool);   // which, x, y, done
+    callback colour-pick(int);               // a preset (0: None, the Reset)
+    // ---- a video clip's look effects (look.slint, src/editor/look.rs)
+    in property <bool> look-changed;         // any effect on
+    in property <string> look-summary;       // folded: the effects that are on
+    // glow, its threshold, size; vignette, its size, softness; grain, its size; clarity; bars (% of the height)
+    in property <[float]> look-values: [0, 70, 40, 0, 50, 50, 0, 40, 0, 0];
+    in property <[string]> looks;            // the Looks' names (srl_editor::project::Look::looks)
+    in property <int> look-preset;           // the Look its colour and effects are at, -1: none
+    in property <[string]> bar-ratios;       // "None", then the ratios offered
+    in property <int> bar-ratio;             // which, -1: a thickness of its own
+    callback look-set(int, float, bool);     // which, percent, done (released: one undo step)
+    callback look-pick(int);                 // a Look: colour and effects (0: None)
+    callback look-ratio(int);                // bars by a ratio (0: no bars)
+    callback look-reset();                   // the effects off, colour kept
+    in property <float> sel-speed: 100;   // percent
+    in property <int> speed-key;          // 0 no keys, 1 keys elsewhere, 2 a key at the playhead
+    callback speed-set(float);            // typed: the speed, or the key at the playhead once it has keys
+    callback speed-key-toggle();
+    // the selected title
+    in-out property <string> sel-text;
+    in property <string> sel-font;
+    in property <float> sel-size;
+    in property <color> sel-color;
+    in property <int> sel-backdrop;    // 0 none, 1 box, 2 pill
+    in property <bool> sel-outline;
+    in property <float> sel-x;         // its centre, a share of the width
+    in property <float> sel-y;
+    callback title-text(string, bool); // done: the text field was left (one undo step)
+    // key: size, x, y, backdrop, outline (0/1); done on release.
+    callback title-set(string, float, bool);
+    callback title-font(string);
+    callback title-color(color, bool);
+
+    // ---- export
+    // What the export makes (srl_editor::export::Settings); the presets fill it in.
+    // It starts as YouTube (srl_editor::export::Settings::YOUTUBE).
+    in-out property <bool> export-mp4: true; // else .mkv
+    in-out property <int> export-codec: 1;  // 0 HEVC, 1 H.264
+    in-out property <int> export-quality: 1; // 0 good, 1 high, 2 the renders' own (Original), 3 a size limit
+    in-out property <int> size-mb: 10;
+    in-out property <int> export-height;    // 0 the project's, 1 1080, 2 720, 3 480
+    in-out property <int> export-fps: 1;    // 0 30, 1 60, 2 120, 3 the project's (not part of a preset)
+    in-out property <int> export-audio: 2;  // 0 128k, 1 192k, 2 320k
+    in-out property <bool> export-ten-bit;  // 10 bits per colour (HEVC); the presets are 8-bit
+    // The preset the settings are: 0 YouTube, 1 Original, 2 Size limit, -1 none (your own).
+    public pure function preset() -> int {
+        if root.export-height != 0 || root.export-ten-bit { return -1; }
+        if root.export-mp4 && root.export-codec == 1 && root.export-quality == 1 && root.export-audio == 2 { return 0; }
+        if !root.export-mp4 && root.export-codec == 0 && root.export-quality == 2 && root.export-audio == 2 { return 1; }
+        if root.export-mp4 && root.export-codec == 1 && root.export-quality == 3 && root.export-audio == 0 { return 2; }
+        return -1;
+    }
+    public function pick-preset(i: int) {
+        root.export-height = 0;
+        root.export-ten-bit = false;
+        root.export-mp4 = i != 1;
+        root.export-codec = i == 1 ? 0 : 1;
+        root.export-quality = i == 0 ? 1 : i == 1 ? 2 : 3;
+        root.export-audio = i == 2 ? 0 : 2;
+    }
+    in property <bool> exporting;
+    in property <float> export-progress;
+    in property <string> export-note;
+    callback export();
+    callback stop-export();
+}

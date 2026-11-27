@@ -1,0 +1,22 @@
+// The Camera page opened from a queue row: the live viewfinder panel | the column, the timeline below
+// (the same page as on the Edit screen, without a render to show).
+import { Theme } from "../widgets.slint";
+import { CameraState } from "camera_state.slint";
+import { CameraTimeline } from "camera_lanes.slint";
+import { CameraSide } from "camera_side.slint";
+import { LivePanel } from "camera_live.slint";
+
+export component CameraScreen inherits Rectangle {
+    property <length> tl-h: Math.min(300px, Math.max(220px, root.height - 380px));
+    HorizontalLayout {
+        y: 0;
+        height: root.height - root.tl-h - 1px;
+        VerticalLayout {
+            padding: 16px;
+            LivePanel { vertical-stretch: 1; }
+        }
+        CameraSide { }
+    }
+    Rectangle { y: root.height - root.tl-h - 1px; height: 1px; background: Theme.line; }
+    if CameraState.open: CameraTimeline { y: root.height - root.tl-h; height: root.tl-h; }
+}

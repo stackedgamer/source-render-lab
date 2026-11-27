@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["capture", "capture/test-app", "app", "runner", "editor"]
+
+[workspace.dependencies]
+ash = "0.38"
+
+[profile.release]
+# File and line in backtraces, no variable info: a release build needs far less memory than with debug = 1.
+debug = "line-tables-only"

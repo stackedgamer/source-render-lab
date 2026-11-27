@@ -1,0 +1,248 @@
+// A Look effect's own page in the settings column (pages 5-8: depth of field, distance haze, light shafts, bounced light): its switch, what it does, and all its settings.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Slider, Swatches, SettingRow, NumberField } from "widgets.slint";
+import { AppState } from "state.slint";
+import { ColorPicker } from "pickers.slint";
+
+// Swatches plus a rainbow dot that opens the picker for any colour (hex too).
+component ColourRow inherits VerticalLayout {
+    in property <string> help;
+    in property <bool> changed;
+    in property <color> value;
+    in property <[color]> swatches;
+    callback reset();
+    callback set(color, bool);   // the colour, and whether it's one edit (not mid-drag)
+    property <int> current: AppState.swatch-in(root.value, root.swatches);
+    SettingRow {
+        label: "Colour";
+        help: root.help;
+        changed: root.changed;
+        reset => { root.reset(); }
+        Swatches {
+            y: (Theme.row-h - 18px) / 2;
+            colors: root.swatches;
+            current: root.current;
+            picked(i) => { root.set(i == 0 ? transparent : root.swatches[i], true); }
+        }
+        Rectangle {
+            y: (Theme.row-h - 18px) / 2;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: @linear-gradient(135deg, #ff5f5f 0%, #ffd75f 25%, #5fff8f 50%, #5fb4ff 75%, #d75fff 100%);
+            border-width: AppState.color-open || root.current == -1 ? 2px : 0px;
+            border-color: Theme.text;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.value;
+                visible: root.current == -1;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { AppState.color-open = !AppState.color-open; } }
+        }
+    }
+    if AppState.color-open: HorizontalLayout {
+        padding-left: 13px;
+        padding-bottom: 10px;
+        ColorPicker {
+            // Auto has no colour of its own: start from its swatch.
+            value: root.value.alpha == 0 ? root.swatches[0] : root.value;
+            to-hex(c) => { return AppState.color-hex(c); }
+            from-hex(s) => { return AppState.parse-hex(s); }
+            moving(c) => { root.set(c, false); }
+            changed(c) => { root.set(c, true); }
+        }
+    }
+}
+
+export component LookPage inherits ScrollView {
+    property <int> which: AppState.page - 5;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 6px;
+        padding-right: 22px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Look"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
+            }
+            Text {
+                text: root.which == 0 ? "Depth of field" : root.which == 1 ? "Distance haze" : root.which == 2 ? "Light shafts" : "Bounced light";
+                font-size: 15px;
+                font-weight: 650;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Toggle {
+                y: (parent.height - self.height) / 2;
+                on: root.which == 0 ? AppState.settings.dof : root.which == 1 ? AppState.settings.haze : root.which == 2 ? AppState.settings.shafts : AppState.settings.bounce;
+                toggled => {
+                    if root.which == 0 { AppState.settings.dof = !AppState.settings.dof; }
+                    if root.which == 1 { AppState.settings.haze = !AppState.settings.haze; }
+                    if root.which == 2 { AppState.settings.shafts = !AppState.settings.shafts; }
+                    if root.which == 3 { AppState.settings.bounce = !AppState.settings.bounce; }
+                    AppState.edited();
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 8px;
+            Text {
+                text: root.which == 0 ? "What the camera looks at stays sharp and the background goes softly out of focus, as with a real lens. Renders take longer."
+                    : root.which == 1 ? "Far parts of the map fade into a colour, which gives big maps depth. Renders take a little longer."
+                    : root.which == 2 ? "Beams of sunlight through gaps and around edges, when the sun is near the picture. Renders take longer."
+                    : "Lit surfaces tint the ones near them with their colour, so light seems to bounce around the room. Renders take longer.";
+                font-size: 12px;
+                color: Theme.faint;
+                wrap: word-wrap;
+            }
+        }
+        // Greyed while off; still adjustable, for when it's switched on.
+        VerticalLayout {
+            property <bool> on: root.which == 0 ? AppState.settings.dof : root.which == 1 ? AppState.settings.haze : root.which == 2 ? AppState.settings.shafts : AppState.settings.bounce;
+            opacity: self.on ? 1 : 0.45;
+            animate opacity { duration: 250ms; }
+            if root.which == 0: VerticalLayout {
+                SettingRow {
+                    label: "Softness";
+                    help: "How out of focus the background gets";
+                    changed: AppState.ch(19); reset => { AppState.reset-field(19); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        minimum: 0.5; maximum: 4; step: 0.5;
+                        value: AppState.settings.dof-strength;
+                        moving(v) => { AppState.settings.dof-strength = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.dof-strength = v; AppState.edited(); }
+                    }
+                }
+                SettingRow {
+                    label: "Focus";
+                    help: AppState.settings.dof-focus <= 0 ? "Auto: sharp on what's at the screen centre" : "Sharp " + Math.round(AppState.settings.dof-focus) + " units away; 0 = auto";
+                    changed: AppState.ch(20); reset => { AppState.reset-field(20); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        width: 100px;
+                        minimum: 0; maximum: 2000; step: 50;
+                        value: AppState.settings.dof-focus;
+                        moving(v) => { AppState.settings.dof-focus = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.dof-focus = v; AppState.edited(); }
+                    }
+                    // Typed: any distance the runner takes, past the slider's end.
+                    NumberField {
+                        width: 52px;
+                        value: Math.round(AppState.settings.dof-focus);
+                        committed(v) => { if v >= 0 { AppState.settings.dof-focus = v < 8 ? 0 : Math.min(Math.round(v), 65536); AppState.edited(); } }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 13px;
+                    Text { text: "A player is 72 units tall; a jump is about 250 units long."; font-size: 11.5px; color: Theme.faint; wrap: word-wrap; }
+                }
+            }
+            if root.which == 1: VerticalLayout {
+                SettingRow {
+                    label: "Thickness";
+                    help: "Higher: far things fade sooner";
+                    changed: AppState.ch(21); reset => { AppState.reset-field(21); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        width: 100px;
+                        minimum: 0.05; maximum: 2; step: 0.05;
+                        value: AppState.settings.haze-density;
+                        moving(v) => { AppState.settings.haze-density = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.haze-density = v; AppState.edited(); }
+                    }
+                    NumberField {
+                        width: 52px;
+                        decimal: true;
+                        value: Math.round(AppState.settings.haze-density * 100) / 100;
+                        committed(v) => { if v > 0 { AppState.settings.haze-density = Math.clamp(Math.round(v * 100) / 100, 0.01, 16); AppState.edited(); } }
+                    }
+                }
+                SettingRow {
+                    label: "Starts at";
+                    help: "Game units from the camera; nearer stays clear";
+                    changed: AppState.ch(22); reset => { AppState.reset-field(22); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        width: 100px;
+                        minimum: 0; maximum: 4000; step: 100;
+                        value: AppState.settings.haze-start;
+                        moving(v) => { AppState.settings.haze-start = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.haze-start = v; AppState.edited(); }
+                    }
+                    NumberField {
+                        width: 52px;
+                        value: Math.round(AppState.settings.haze-start);
+                        committed(v) => { if v >= 0 { AppState.settings.haze-start = Math.min(Math.round(v), 65536); AppState.edited(); } }
+                    }
+                }
+                ColourRow {
+                    help: AppState.settings.haze-colour.alpha == 0 ? "Auto: the sky's near the horizon; indoors the far walls'" : "";
+                    changed: AppState.ch(23);
+                    value: AppState.settings.haze-colour;
+                    swatches: AppState.haze-colors;
+                    reset => { AppState.reset-field(23); }
+                    set(c, done) => { AppState.settings.haze-colour = c; if done { AppState.edited(); } else { AppState.preview-changed(); } }
+                }
+            }
+            if root.which == 2: VerticalLayout {
+                SettingRow {
+                    label: "Brightness";
+                    help: "How bright the beams are";
+                    changed: AppState.ch(24); reset => { AppState.reset-field(24); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        minimum: 0.25; maximum: 4; step: 0.25;
+                        value: AppState.settings.shafts-strength;
+                        moving(v) => { AppState.settings.shafts-strength = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.shafts-strength = v; AppState.edited(); }
+                    }
+                }
+                SettingRow {
+                    label: "Length";
+                    help: "How far the beams reach from the sky";
+                    changed: AppState.ch(25); reset => { AppState.reset-field(25); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        minimum: 0.1; maximum: 1; step: 0.05;
+                        value: AppState.settings.shafts-length;
+                        moving(v) => { AppState.settings.shafts-length = v; AppState.preview-changed(); }
+                        changed(v) => { AppState.settings.shafts-length = v; AppState.edited(); }
+                    }
+                }
+                ColourRow {
+                    help: AppState.settings.shafts-colour.alpha == 0 ? "Auto: the map's sunlight" : "";
+                    changed: AppState.ch(26);
+                    value: AppState.settings.shafts-colour;
+                    swatches: AppState.shaft-colors;
+                    reset => { AppState.reset-field(26); }
+                    set(c, done) => { AppState.settings.shafts-colour = c; if done { AppState.edited(); } else { AppState.preview-changed(); } }
+                }
+            }
+            if root.which == 3: SettingRow {
+                label: "Strength";
+                help: "How much light bounces";
+                changed: AppState.ch(30); reset => { AppState.reset-field(30); }
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0.25; maximum: 4; step: 0.25;
+                    value: AppState.settings.bounce-strength;
+                    moving(v) => { AppState.settings.bounce-strength = v; AppState.preview-changed(); }
+                    changed(v) => { AppState.settings.bounce-strength = v; AppState.edited(); }
+                }
+            }
+        }
+    }
+}

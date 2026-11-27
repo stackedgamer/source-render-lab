@@ -1,0 +1,33 @@
+// The render settings' depth of field, distance haze, light shafts and bounced light rows (Look): a switch each, and Edit › to its own page (look_page.slint). Effects the capture layer works out from the game's depth (look.rs).
+import { Theme, Toggle, SettingRow, EditLink } from "widgets.slint";
+import { AppState } from "state.slint";
+
+export component DepthEffects inherits VerticalLayout {
+    for e[i] in [
+        { name: "Depth of field", bit: 19, b2: 20, b3: 20, on: AppState.settings.dof,
+          help: AppState.settings.dof ? "Background soft, what you look at sharp" : "The background softly out of focus" },
+        { name: "Distance haze", bit: 21, b2: 22, b3: 23, on: AppState.settings.haze,
+          help: "Far parts of the map fade into a colour" },
+        { name: "Light shafts", bit: 24, b2: 25, b3: 26, on: AppState.settings.shafts,
+          help: "Beams of sunlight through gaps and around edges" },
+        { name: "Bounced light", bit: 30, b2: 30, b3: 30, on: AppState.settings.bounce,
+          help: "Lit surfaces tint nearby ones with their colour" }]: SettingRow {
+        label: e.name;
+        help: e.help;
+        // The dot and reset cover the page's settings too.
+        changed: AppState.ch(e.bit) || AppState.ch(e.b2) || AppState.ch(e.b3);
+        reset => { AppState.reset-field(e.bit); AppState.reset-field(e.b2); AppState.reset-field(e.b3); }
+        EditLink { clicked => { AppState.page = 5 + i; } }
+        Toggle {
+            y: (Theme.row-h - self.height) / 2;
+            on: e.on;
+            toggled => {
+                if i == 0 { AppState.settings.dof = !AppState.settings.dof; }
+                if i == 1 { AppState.settings.haze = !AppState.settings.haze; }
+                if i == 2 { AppState.settings.shafts = !AppState.settings.shafts; }
+                if i == 3 { AppState.settings.bounce = !AppState.settings.bounce; }
+                AppState.edited();
+            }
+        }
+    }
+}

@@ -1,0 +1,48 @@
+[package]
+name = "srl-render-app"
+version = "0.1.0"
+edition = "2021"
+description = "Source Render Lab: the desktop app."
+
+[dependencies]
+# unstable-winit-030: files dropped on the window (winit's DroppedFile; Slint
+# has no drop event for files from outside). Safe with the exact version pin.
+slint = { version = "=1.18.1", features = ["unstable-winit-030"] }
+# Load fontconfig at runtime (dlopen) instead of linking it: building needs no
+# fontconfig development files and the app doesn't hard-depend on the library.
+# Slint doesn't pass this feature through, so it's switched on here.
+i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }
+
+serde_json = "1"
+# The job runner, in-process: checks and renders (runner/).
+runner = { path = "../runner" }
+# The video editor (editor/): projects, edits, the picture and sound, export.
+editor = { path = "../editor" }
+# The fonts installed on this computer, for the overlays' font list (Slint
+# itself uses the same library).
+fontdb = "0.24"
+# File pickers: the desktop's own dialog (xdg portal on Linux, the system dialog on Windows).
+rfd = "0.15"
+# Decoding the scrubbing copy's JPEG frames.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Missing maps from fastdl.me and runs from SourceJump (2026-11-13): HTTPS,
+# the .bsp.bz2 unpacking (pure Rust) and the SHA-1 check against the index.
+ureq = "3"
+bzip2 = "0.6"
+sha1 = "0.10"
+# The live preview on the graphics card (gpu.rs), in the OpenGL context Slint
+# draws with; the same version Slint uses.
+glow = "0.18"
+# The local time for "saved at" on every system (Slint already builds it with
+# the same features, so nothing new is downloaded).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Playing the editor's sound on the sound card (ALSA on Linux, WASAPI on
+# Windows). Building on Linux needs libasound2-dev; running needs the system's
+# own libasound.so.2 (on every desktop with sound; never bundled: it loads the
+# system's PipeWire/PulseAudio plugins, which a bundled copy may not match).
+# Windows needs nothing.
+cpal = "0.18.2"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }

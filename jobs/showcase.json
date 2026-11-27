@@ -1,0 +1,85 @@
+{
+ "_about": "Everything on together against the default: bhop_lego2, 81-90.9 s of the run, (a) default settings, (b) 10-bit HEVC, edges from blur, soft ends at Blur length 0.5, bounced light, the depth effects at modest strengths and a camera path (chase, swing into an orbit with eased slow motion, back to chase; keys tuned to stay inside the map). 2026-11-22: default 31.5 s, showcase 64.5 s (recording 69 against 23 video fps).",
+ "jobs": [
+  {
+   "name": "default",
+   "input": "../data/run1927.replay",
+   "output": "../out/jobs/showcase/default.mkv",
+   "start": 81,
+   "end": 90.9
+  },
+  {
+   "name": "showcase",
+   "input": "../data/run1927.replay",
+   "output": "../out/jobs/showcase/showcase.mkv",
+   "start": 81,
+   "end": 90.9,
+   "bit_depth": 10,
+   "blur_antialias": 1,
+   "shutter_fade": 1,
+   "exposure": 0.5,
+   "bounce_light": 1,
+   "ambient_occlusion": 1,
+   "depth_of_field": 1.5,
+   "haze": 0.3,
+   "light_shafts": 1,
+   "camera": [
+    {
+     "t": 0,
+     "preset": "chase",
+     "distance": 150,
+     "height": 55
+    },
+    {
+     "t": 4.0,
+     "preset": "chase",
+     "distance": 150,
+     "height": 55
+    },
+    {
+     "t": 5.6,
+     "preset": "orbit",
+     "distance": 170,
+     "height": 80,
+     "turns": 0.2
+    },
+    {
+     "t": 7.5,
+     "preset": "orbit",
+     "distance": 210,
+     "height": 105,
+     "turns": 0.2,
+     "fov": 80
+    },
+    {
+     "t": 8.8,
+     "preset": "chase",
+     "distance": 140,
+     "height": 55
+    }
+   ],
+   "speed": [
+    {
+     "t": 0,
+     "speed": 1
+    },
+    {
+     "t": 4.8,
+     "speed": 1
+    },
+    {
+     "t": 5.4,
+     "speed": 0.3
+    },
+    {
+     "t": 7.2,
+     "speed": 0.3
+    },
+    {
+     "t": 8.0,
+     "speed": 1
+    }
+   ]
+  }
+ ]
+}

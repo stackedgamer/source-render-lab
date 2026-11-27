@@ -1,0 +1,4 @@
+# Cargo settings for this workspace.
+[build]
+# At most 4 compiler processes at once: a full build at 8 ran the machine out of memory with the game and Steam open.
+jobs = 4

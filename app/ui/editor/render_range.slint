@@ -1,0 +1,85 @@
+// The part of the timeline to export, as in Vegas's loop region: a strip above
+// the ruler where dragging marks it (its ends and its middle drag too; a
+// double-click clears it), and the shade over the tracks outside it. Rust
+// snaps it to frames and to clip edges (src/editor/timeline/range.rs).
+import { Theme, KeyFocus } from "../widgets.slint";
+import { EditorState } from "state.slint";
+
+export component RangeStrip inherits Rectangle {
+    background: #ffffff06;
+    property <length> ax: (EditorState.range-a - EditorState.view-start) * EditorState.pps * 1px;
+    property <length> bx: (EditorState.range-b - EditorState.view-start) * EditorState.pps * 1px;
+    if !EditorState.range-on: Text {
+        x: 8px;
+        text: "Drag here to mark the part to export (or I and O at the playhead)";
+        font-size: 10px;
+        color: Theme.faint;
+        vertical-alignment: center;
+    }
+    if EditorState.range-on: Rectangle {
+        x: root.ax;
+        width: Math.max(2px, root.bx - root.ax);
+        border-radius: 3px;
+        background: Theme.accent.with-alpha(touch.has-hover || touch.pressed ? 0.75 : 0.55);
+        // its ends: what dragging there moves
+        Rectangle { x: 0; width: 3px; background: Theme.accent; }
+        Rectangle { x: parent.width - 3px; width: 3px; background: Theme.accent; }
+    }
+    touch := TouchArea {
+        // 0 a new range, 1 its start, 2 its end, 3 all of it
+        property <int> mode;
+        property <float> press-t;
+        property <float> a0;
+        property <float> b0;
+        property <bool> moved-any;
+        pure function t-at(x: length) -> float { return Math.max(0, EditorState.view-start + x / 1px / EditorState.pps); }
+        mouse-cursor: !EditorState.range-on ? MouseCursor.crosshair
+            : Math.abs(self.mouse-x - root.ax) < 6px || Math.abs(self.mouse-x - root.bx) < 6px ? MouseCursor.ew-resize
+            : self.mouse-x > root.ax && self.mouse-x < root.bx ? MouseCursor.grab : MouseCursor.crosshair;
+        function apply(done: bool) {
+            if self.mode == 0 {
+                EditorState.range-set(0, self.press-t, self.t-at(self.mouse-x), done);
+            } else if self.mode == 1 {
+                EditorState.range-set(1, self.t-at(self.mouse-x), self.b0, done);
+            } else if self.mode == 2 {
+                EditorState.range-set(2, self.a0, self.t-at(self.mouse-x), done);
+            } else {
+                EditorState.range-set(3, Math.max(0, self.a0 + self.t-at(self.mouse-x) - self.press-t),
+                    Math.max(0, self.a0 + self.t-at(self.mouse-x) - self.press-t) + self.b0 - self.a0, done);
+            }
+        }
+        pointer-event(ev) => {
+            if ev.button != PointerEventButton.left { return; }
+            if ev.kind == PointerEventKind.down {
+                KeyFocus.back += 1;
+                self.press-t = self.t-at(self.mouse-x);
+                self.a0 = EditorState.range-a;
+                self.b0 = EditorState.range-b;
+                self.moved-any = false;
+                self.mode = !EditorState.range-on ? 0
+                    : Math.abs(self.mouse-x - root.ax) < 6px ? 1
+                    : Math.abs(self.mouse-x - root.bx) < 6px ? 2
+                    : self.mouse-x > root.ax && self.mouse-x < root.bx ? 3 : 0;
+            }
+            // A click without a drag changes nothing.
+            if ev.kind == PointerEventKind.up && self.moved-any { self.apply(true); }
+        }
+        moved => {
+            if self.pressed && (self.moved-any || Math.abs(self.t-at(self.mouse-x) - self.press-t) * EditorState.pps > 3) {
+                self.moved-any = true;
+                self.apply(false);
+            }
+        }
+        double-clicked => { EditorState.range-clear(); }
+    }
+}
+
+// Over the tracks: darker outside the range (not exported), a line at each end.
+export component RangeShade inherits Rectangle {
+    property <length> ax: Math.max(0, (EditorState.range-a - EditorState.view-start) * EditorState.pps * 1px);
+    property <length> bx: Math.min(self.width, (EditorState.range-b - EditorState.view-start) * EditorState.pps * 1px);
+    if EditorState.range-on: Rectangle { x: 0; width: Math.max(0, root.ax); background: #00000066; }
+    if EditorState.range-on: Rectangle { x: root.bx; width: Math.max(0, root.width - root.bx); background: #00000066; }
+    if EditorState.range-on && root.ax > 0: Rectangle { x: root.ax; width: 1px; background: Theme.accent.with-alpha(0.7); }
+    if EditorState.range-on && root.bx < root.width: Rectangle { x: root.bx - 1px; width: 1px; background: Theme.accent.with-alpha(0.7); }
+}

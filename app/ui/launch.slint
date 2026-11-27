@@ -1,0 +1,23 @@
+// The launch screen: the window's first frame, quick to draw, shown while the screens are built (launch.rs).
+
+import { Theme } from "widgets.slint";
+
+export component LaunchScreen inherits Rectangle {
+    background: Theme.bg;
+    VerticalLayout {
+        alignment: center;
+        spacing: 22px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                width: 455px;
+                height: 80px;
+                source: @image-url("../../branding/lockup-dark.png");
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            Text { text: "Loading…"; font-size: 14px; color: Theme.muted; }
+        }
+    }
+}

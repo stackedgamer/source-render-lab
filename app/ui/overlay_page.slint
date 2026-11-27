@@ -1,0 +1,220 @@
+// An overlay's own page in the settings column: style, font, size, colour, background, position.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField } from "widgets.slint";
+import { AppState, Overlay } from "state.slint";
+import { ColorPicker, FontList } from "pickers.slint";
+
+export component OverlayPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 6px;
+        padding-right: 22px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Overlays"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
+            }
+            Text {
+                text: AppState.sel-ov == 0 ? "Speed" : AppState.sel-ov == 1 ? "Keys" : "Timer";
+                font-size: 15px;
+                font-weight: 650;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Toggle {
+                y: (parent.height - self.height) / 2;
+                on: AppState.cur.on;
+                toggled => { AppState.ov-set(AppState.sel-ov, "on", AppState.cur.on ? 0 : 1, true); }
+            }
+        }
+        if AppState.sel-ov != 2: SettingRow {
+            label: "Style";
+            changed: AppState.cd(AppState.cur.style != AppState.dcur.style);
+            reset => { AppState.ov-reset(AppState.sel-ov, "style"); }
+            Seg {
+                y: (Theme.row-h - self.height) / 2;
+                options: AppState.sel-ov == 0 ? ["Number", "Bar", "Gain"] : ["Boxes", "Minimal"];
+                current: AppState.cur.style;
+                picked(i) => { AppState.ov-set(AppState.sel-ov, "style", i, true); }
+            }
+        }
+        SettingRow {
+            label: "Font";
+            changed: AppState.cd(AppState.cur.font != AppState.dcur.font);
+            reset => { AppState.ov-reset(AppState.sel-ov, "font"); }
+            Seg {
+                y: (Theme.row-h - self.height) / 2;
+                options: AppState.font-names;
+                current: AppState.font-choosing ? 3 : AppState.font-index(AppState.cur.font);
+                picked(i) => {
+                    if i == 3 {
+                        AppState.font-choosing = !AppState.font-choosing;
+                        if AppState.font-choosing { AppState.font-search(""); }
+                    } else {
+                        AppState.font-choosing = false;
+                        AppState.ov-font(AppState.sel-ov, AppState.font-names[i]);
+                    }
+                }
+            }
+        }
+        if AppState.font-index(AppState.cur.font) == 3 && !AppState.font-choosing: HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 4px;
+            Text { text: AppState.cur.font; font-family: AppState.cur.font; font-size: 13px; color: Theme.muted; overflow: elide; }
+        }
+        if AppState.font-choosing: HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 8px;
+            FontList {
+                fonts: AppState.font-list;
+                current: AppState.cur.font;
+                search(q) => { AppState.font-search(q); }
+                picked(f) => { AppState.ov-font(AppState.sel-ov, f); }
+            }
+        }
+        SettingRow {
+            label: "Size";
+            changed: AppState.cd(AppState.cur.size != AppState.dcur.size);
+            reset => { AppState.ov-reset(AppState.sel-ov, "size"); }
+            Slider {
+                y: (Theme.row-h - self.height) / 2;
+                width: 110px;
+                minimum: 0.5; maximum: 2.5; step: 0.05;
+                value: AppState.cur.size;
+                moving(v) => { AppState.ov-set(AppState.sel-ov, "size", v, false); }
+                changed(v) => { AppState.ov-set(AppState.sel-ov, "size", v, true); }
+            }
+            Text { text: Math.round(AppState.cur.size * 100) + "%"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        SettingRow {
+            label: "Colour";
+            changed: AppState.cd(AppState.cur.color != AppState.dcur.color);
+            reset => { AppState.ov-reset(AppState.sel-ov, "color"); }
+            Swatches {
+                y: (Theme.row-h - 18px) / 2;
+                colors: AppState.speed-colors;
+                current: AppState.swatch-of(AppState.cur.color);
+                picked(i) => { AppState.ov-color(AppState.sel-ov, AppState.speed-colors[i], true); }
+            }
+            // any colour: opens the picker
+            Rectangle {
+                y: (Theme.row-h - 18px) / 2;
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: @linear-gradient(135deg, #ff5f5f 0%, #ffd75f 25%, #5fff8f 50%, #5fb4ff 75%, #d75fff 100%);
+                border-width: AppState.color-open || AppState.swatch-of(AppState.cur.color) == -1 ? 2px : 0px;
+                border-color: Theme.text;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: AppState.cur.color;
+                    visible: AppState.swatch-of(AppState.cur.color) == -1;
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { AppState.color-open = !AppState.color-open; } }
+            }
+        }
+        if AppState.color-open: HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 10px;
+            ColorPicker {
+                value: AppState.cur.color;
+                to-hex(c) => { return AppState.color-hex(c); }
+                from-hex(s) => { return AppState.parse-hex(s); }
+                moving(c) => { AppState.ov-color(AppState.sel-ov, c, false); }
+                changed(c) => { AppState.ov-color(AppState.sel-ov, c, true); }
+            }
+        }
+        if AppState.sel-ov == 0: SettingRow {
+            label: "Units label";
+            help: "UNITS / S under the number";
+            changed: AppState.cd(AppState.cur.units != AppState.dcur.units);
+            reset => { AppState.ov-reset(AppState.sel-ov, "units"); }
+            Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.cur.units; toggled => { AppState.ov-set(AppState.sel-ov, "units", AppState.cur.units ? 0 : 1, true); } }
+        }
+        SettingRow {
+            label: "Opacity";
+            changed: AppState.cd(AppState.cur.opacity != AppState.dcur.opacity);
+            reset => { AppState.ov-reset(AppState.sel-ov, "opacity"); }
+            Slider {
+                y: (Theme.row-h - self.height) / 2;
+                width: 110px;
+                minimum: 0.1; maximum: 1; step: 0.05;
+                value: AppState.cur.opacity;
+                moving(v) => { AppState.ov-set(AppState.sel-ov, "opacity", v, false); }
+                changed(v) => { AppState.ov-set(AppState.sel-ov, "opacity", v, true); }
+            }
+            Text { text: Math.round(AppState.cur.opacity * 100) + "%"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
+        }
+        SettingRow {
+            label: "Outline";
+            help: "A dark edge, so it reads on bright scenes";
+            changed: AppState.cd(AppState.cur.outline != AppState.dcur.outline);
+            reset => { AppState.ov-reset(AppState.sel-ov, "outline"); }
+            Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.cur.outline; toggled => { AppState.ov-set(AppState.sel-ov, "outline", AppState.cur.outline ? 0 : 1, true); } }
+        }
+        SettingRow {
+            label: "Background";
+            changed: AppState.cd(AppState.cur.backdrop != AppState.dcur.backdrop);
+            reset => { AppState.ov-reset(AppState.sel-ov, "backdrop"); }
+            Seg {
+                y: (Theme.row-h - self.height) / 2;
+                options: ["None", "Box", "Pill"];
+                current: AppState.cur.backdrop;
+                picked(i) => { AppState.ov-set(AppState.sel-ov, "backdrop", i, true); }
+            }
+        }
+        VerticalLayout {
+            opacity: AppState.cur.backdrop == 0 ? 0.35 : 1;
+            animate opacity { duration: 250ms; }
+            SettingRow {
+                label: "Darkness";
+                changed: AppState.cd(AppState.cur.backdrop-opacity != AppState.dcur.backdrop-opacity);
+                reset => { AppState.ov-reset(AppState.sel-ov, "backdrop-opacity"); }
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    width: 110px;
+                    minimum: 0.1; maximum: 1; step: 0.05;
+                    value: AppState.cur.backdrop-opacity;
+                    moving(v) => { AppState.ov-set(AppState.sel-ov, "backdrop-opacity", v, false); }
+                    changed(v) => { AppState.ov-set(AppState.sel-ov, "backdrop-opacity", v, true); }
+                }
+                Text { text: Math.round(AppState.cur.backdrop-opacity * 100) + "%"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+        SettingRow {
+            label: "Position";
+            help: "Its centre, in pixels of the " + AppState.settings.width + " × " + AppState.settings.height + " video";
+            changed: AppState.cd(AppState.cur.x != AppState.dcur.x || AppState.cur.y != AppState.dcur.y);
+            reset => { AppState.ov-reset(AppState.sel-ov, "position"); }
+            Text { text: "X"; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+            NumberField {
+                value: Math.round(AppState.cur.x * AppState.settings.width);
+                committed(v) => { AppState.ov-set(AppState.sel-ov, "x", Math.clamp(v / AppState.settings.width, 0, 1), true); }
+            }
+            Text { text: "Y"; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+            NumberField {
+                value: Math.round(AppState.cur.y * AppState.settings.height);
+                committed(v) => { AppState.ov-set(AppState.sel-ov, "y", Math.clamp(v / AppState.settings.height, 0, 1), true); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-top: 6px;
+            spacing: 8px;
+            alignment: start;
+            Button { small: true; text: "Centre across"; clicked => { AppState.ov-set(AppState.sel-ov, "x", 0.5, true); } }
+            Button { small: true; text: "Reset this overlay"; clicked => { AppState.ov-reset(AppState.sel-ov, "all"); } }
+        }
+    }
+}

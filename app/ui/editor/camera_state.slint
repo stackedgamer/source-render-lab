@@ -1,0 +1,107 @@
+// The Camera page's state (app/src/editor/camera/): a render's shots (on the timeline's time, each
+// freeze taking its length) and slow motion (on its run's own time), Rust reads and writes it as
+// ui.global::<CameraState>().
+
+// A shot: one camera from `from` to `to` (seconds of the timeline: lane.rs).
+export struct CamShot {
+    from: float,
+    to: float,
+    kind: int,          // 0 the player's view, 1 chase, 2 orbit, 3 side-on, 4 by hand
+    label: string,
+    selected: bool,
+    marks: [float],     // by hand: its keys' times
+    background: bool,   // the player's view filling the rest at either end: not a shot of the path's own
+}
+
+// Slow (or fast) motion: `speed` (1 normal) from `from` to `to`, easing in and out around it.
+export struct CamSection {
+    from: float,
+    to: float,
+    speed: float,
+    ease-in: float,
+    ease-out: float,
+    freeze: bool,       // a freeze (0 %): its own stretch of the timeline at `from`, `length` long
+    length: float,
+    label: string,
+    selected: bool,
+}
+
+export global CameraState {
+    in-out property <bool> open;         // the page shows, in place of the viewer's clip column and the timeline
+    in property <bool> can-path: true;     // its game takes camera paths (not Momentum yet)
+    in property <bool> available;        // the selected clip is a render made here (its row in the clip column)
+    in property <string> summary;        // its camera path: "Camera path #2 · 1:18 – 1:24"
+    in property <bool> changed;          // the clip is a camera path's video (else the item's own: a new path)
+    in property <bool> own-view: true;   // the player's view can be a shot (not in SourceTV yet)
+    in property <string> title;
+    in property <string> note;           // the recording and its part
+    in property <float> run: 10;         // the part's seconds
+    in-out property <float> playhead;    // seconds of the timeline (through a freeze too)
+    // The timeline lays freezes out at their length (camera_lanes.slint): the first 8, by time, their
+    // moments, lengths and where each starts on the timeline; the timeline's whole length.
+    in property <[float]> freeze-at;
+    in property <[float]> freeze-len;
+    in property <[float]> freeze-u;
+    in property <float> lane-len: 10;
+    in property <[CamShot]> shots;
+    in property <[CamSection]> sections;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    // What is selected: -1 nothing, 0 a shot, 1 slow motion, 2 a freeze; `sel` which one (freezes count among the sections).
+    in property <int> sel-what: -1;
+    in property <int> sel;
+    in property <string> sel-title;      // "Shot 2 of 3 · 0:04.00 – 0:06.00"
+    in property <int> sel-kind;
+    // distance, height, angle, turns, fov, smooth (a shot); speed %, ease in, ease out (slow motion); roll (by hand);
+    // length (a freeze)
+    in property <[float]> values: [160, 56, 0, 0, 90, 0.5, 50, 0.5, 0.5, 0, 2.5];
+    in property <string> video-note;     // how long the video becomes
+    // The part of the run that renders (timeline seconds): from the first shot or slow motion to the last.
+    in property <bool> has-part;
+    in property <float> part-from;
+    in property <float> part-to;
+    in property <string> render-button: "Render";
+    in property <bool> can-render;
+    in property <bool> rendering;
+    in property <string> render-note;
+    in property <bool> from-queue;       // opened from a queue row: a screen of its own, back to the queue
+    // The live viewfinder (the game open beside the app).
+    in property <bool> live;             // opening or open
+    in property <bool> live-ready;
+    in property <string> live-note;      // "Paused at 0:02.00 · 240 fps · zoom 90°"
+    in property <int> view-mode;         // what the game shows: 0 the shots, 1 a camera of its own, 2 the player's view
+    in property <bool> flying;           // flown from the game window now
+    in property <bool> previewing;
+    in property <int> new-hold;          // new keys: 0 ride with the player, 1 tripod, 2 still
+    in property <int> sel-hold;          // the selected key by hand's
+    in property <string> step-note: "10 ticks"; // the arrows' step: "10 ticks · 0.10 s"
+    callback open-game();
+    callback close-game();
+    callback set-view(int);
+    callback set-key();
+    callback preview();
+    callback stop-preview();
+    callback set-hold(int);
+    callback change-hold(int);           // the selected key by hand as another kind (the same view at its moment)
+    callback open-page();
+    callback close-page();
+    callback seek(float);                // seconds of the timeline
+    callback step(int, bool, bool);      // the arrows (-1 back, 1 on), Shift (ten steps), one tick (, and .)
+    callback step-size(int);             // a bigger (1) or smaller (-1) step
+    callback add-shot(int);              // a kind at the playhead
+    callback add-slow();                 // slow motion at the playhead
+    callback add-freeze();               // a freeze (bullet time) at the playhead
+    callback moment(int);                // 0 a slow-motion orbit at the playhead
+    callback select(int, int);           // what (3: a shot by hand, its ◆ picked: Delete takes that key), which
+    // what (0 a shot, 1 slow motion), which, edge (-1 start, 0 all of it, 1 end, 2 the speed), by (seconds; the speed: a share), done
+    callback drag(int, int, int, float, bool);
+    callback delete();
+    callback delete-key();               // the selected shot by hand's key nearest the playhead
+    callback clear-all();                // every shot and slow motion
+    callback set-kind(int);
+    callback set-value(int, float, bool); // which (as `values`), value, done (released: one undo step)
+    callback undo();
+    callback redo();
+    callback render();
+    callback stop-render();                   // Stop while its render runs: the game closes behind it
+}

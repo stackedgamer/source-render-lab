@@ -1,0 +1,261 @@
+// The preview picture: the test scene (live or still), the stand-ins the game draws, and the draggable overlays.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField } from "widgets.slint";
+import { AppState, Overlay } from "state.slint";
+
+component OverlayFrame inherits Rectangle {
+    in property <Overlay> ov;
+    in property <float> k;
+    in property <length> stage-w;
+    in property <length> stage-h;
+    callback moved-to(float, float);   // while dragging
+    callback dropped();                // released: one drag is one edit
+    callback picked();
+    property <length> pad-x: (root.ov.backdrop == 0 ? 6px : 14px) * root.k * root.ov.size;
+    property <length> pad-y: (root.ov.backdrop == 0 ? 4px : 8px) * root.k * root.ov.size;
+    visible: root.ov.on;
+    opacity: root.ov.opacity;
+    width: inner.preferred-width;
+    height: inner.preferred-height;
+    x: root.ov.x * root.stage-w - self.width / 2;
+    y: root.ov.y * root.stage-h - self.height / 2;
+    background: root.ov.backdrop == 0 ? transparent : black.transparentize(1 - root.ov.backdrop-opacity);
+    border-radius: root.ov.backdrop == 2 ? self.height / 2 : 6px * root.k;
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: parent.border-radius + 4px;
+        border-width: 1.5px;
+        border-color: touch.has-hover || touch.pressed ? #ffffff50 : transparent;
+        animate border-color { duration: Theme.quick; }
+    }
+    inner := VerticalLayout {
+        padding-left: root.pad-x;
+        padding-right: root.pad-x;
+        padding-top: root.pad-y;
+        padding-bottom: root.pad-y;
+        alignment: center;
+        @children
+    }
+    touch := TouchArea {
+        mouse-cursor: self.pressed ? grabbing : grab;
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down { root.picked(); }
+            if ev.kind == PointerEventKind.up { root.dropped(); }
+        }
+        moved => {
+            root.moved-to(Math.clamp(root.ov.x + (self.mouse-x - self.pressed-x) / root.stage-w, 0.02, 0.98),
+                          Math.clamp(root.ov.y + (self.mouse-y - self.pressed-y) / root.stage-h, 0.02, 0.98));
+        }
+    }
+}
+
+export component Stage inherits Rectangle {
+    vertical-stretch: 1;
+    min-height: 240px;
+    stage := Rectangle {
+        property <length> w: Math.min(parent.width, parent.height * 16 / 9);
+        width: self.w;
+        height: self.w * 9 / 16;
+        x: (parent.width - self.width) / 2;
+        border-radius: self.width * AppState.preview-round;
+        background: black;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000070;
+        property <float> k: self.width / 1280px;   // overlay scale against a 1280 px wide video
+        // the live picture comes with its corners rounded (gpu.rs)
+        if AppState.gpu-ok: Image {
+            width: 100%;
+            height: 100%;
+            source: AppState.gpu-image;
+        }
+        // the still (no OpenGL): clipped, it never changes while shown
+        if !AppState.gpu-ok: Rectangle {
+            clip: true;
+            border-radius: stage.border-radius;
+            Image {
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+                source: AppState.preview-image;
+            }
+        }
+        // everything drawn on top, in a square clip (no cached layer)
+        Rectangle {
+        clip: true;
+        // ---- stand-ins for what the game draws (drawn sharp, as the
+        // game draws them on top of the blurred world)
+        if AppState.settings.hud: Rectangle {
+            // crosshair
+            for seg in [{ x: -14, y: -1, w: 9, h: 2 }, { x: 5, y: -1, w: 9, h: 2 }, { x: -1, y: -14, w: 2, h: 9 }, { x: -1, y: 5, w: 2, h: 9 }]: Rectangle {
+                x: stage.width / 2 + seg.x * 1px * stage.k * 1.4;
+                y: stage.height / 2 + seg.y * 1px * stage.k * 1.4;
+                width: seg.w * 1px * stage.k * 1.4;
+                height: seg.h * 1px * stage.k * 1.4;
+                background: #50f050d0;
+            }
+        }
+        if AppState.settings.hud: HorizontalLayout {
+            x: 24px * stage.k;
+            y: stage.height - 70px * stage.k;
+            height: 52px * stage.k;
+            width: 330px * stage.k;
+            spacing: 34px * stage.k;
+            for v in [{ icon: "✚", n: "100" }, { icon: "◆", n: "100" }]: HorizontalLayout {
+                spacing: 8px * stage.k;
+                Text { text: v.icon; font-family: Theme.symbols; font-size: 30px * stage.k; color: #ffb000c8; vertical-alignment: center; }
+                Text { text: v.n; font-size: 40px * stage.k; font-weight: 700; color: #ffb000c8; vertical-alignment: center; }
+            }
+        }
+        if AppState.settings.chat: VerticalLayout {
+            x: 24px * stage.k;
+            y: stage.height * 0.68;
+            width: 520px * stage.k;
+            height: 52px * stage.k;
+            spacing: 4px * stage.k;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                spacing: 6px * stage.k;
+                Text { text: "player:"; font-size: 17px * stage.k; font-weight: 700; color: #9fc7ff; }
+                Text { text: "nice run"; font-size: 17px * stage.k; color: #f0f0f0; }
+            }
+            Text { text: "A message from the server"; font-size: 17px * stage.k; color: #c8e6a0; }
+        }
+        if AppState.settings.chat: Text {
+            y: stage.height * 0.3;
+            width: stage.width;
+            horizontal-alignment: center;
+            text: "Centre-screen message";
+            font-size: 22px * stage.k;
+            color: white;
+            stroke: #000000a0;
+            stroke-width: 1px * stage.k;
+        }
+        // The scene's label, bottom right: at the top left the timer (top centre) covered it.
+        Rectangle {
+            x: parent.width - self.width - 12px;
+            y: parent.height - self.height - 12px;
+            height: 24px;
+            width: chip.preferred-width + 20px;
+            border-radius: 12px;
+            background: #0f1114c0;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            chip := Text {
+                text: !AppState.gpu-ok ? "Test scene · moving at 1043 u/s and turning, with your settings"
+                    : AppState.rendering && AppState.motion-on ? "Test scene · holds still while a video renders"
+                    : "Test scene · " + Math.round(AppState.run-speed) + " u/s" + (AppState.motion-on ? "" : ", held") + ", with your settings";
+                font-size: 12px;
+                color: Theme.muted;
+            }
+        }
+        // ---- speed
+        OverlayFrame {
+            ov: AppState.settings.speed; k: stage.k; stage-w: stage.width; stage-h: stage.height;
+            picked => { AppState.page = 1; }
+            moved-to(x, y) => { AppState.ov-set(0, "x", x, false); AppState.ov-set(0, "y", y, false); }
+            dropped => { AppState.ov-set(0, "x", Math.abs(AppState.settings.speed.x - 0.5) < 0.012 ? 0.5 : AppState.settings.speed.x, true); }
+            Text {
+                text: "1043";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.speed.font);
+                font-weight: 700;
+                font-size: 44px * AppState.settings.speed.size * stage.k;
+                color: AppState.settings.speed.style == 2 ? Theme.ok : AppState.settings.speed.color;
+                stroke: AppState.settings.speed.outline ? #000000b8 : transparent;
+                stroke-width: 2px * stage.k * AppState.settings.speed.size;
+            }
+            if AppState.settings.speed.units: Text {
+                text: "UNITS / S";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.speed.font);
+                font-size: 14px * AppState.settings.speed.size * stage.k;
+                letter-spacing: 1.5px * stage.k;
+                color: AppState.settings.speed.color.transparentize(20%);
+                stroke: AppState.settings.speed.outline ? #000000a0 : transparent;
+                stroke-width: 1px * stage.k;
+            }
+            if AppState.settings.speed.style == 2: Text {
+                text: "+14";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.speed.font);
+                font-size: 18px * AppState.settings.speed.size * stage.k;
+                color: Theme.ok;
+            }
+            if AppState.settings.speed.style == 1: Rectangle {
+                height: 14px * AppState.settings.speed.size * stage.k;
+                Rectangle {
+                    y: parent.height - self.height;
+                    width: 210px * AppState.settings.speed.size * stage.k;
+                    height: 7px * AppState.settings.speed.size * stage.k;
+                    border-radius: self.height / 2;
+                    background: #00000070;
+                    Rectangle {
+                        x: 0;
+                        // 1043 u/s against the bar's full 2500 (overlay::data::BAR_FULL)
+                        width: parent.width * 1043 / 2500;
+                        border-radius: parent.border-radius;
+                        background: AppState.settings.speed.color;
+                    }
+                }
+            }
+        }
+        // ---- keys
+        OverlayFrame {
+            ov: AppState.settings.keys; k: stage.k; stage-w: stage.width; stage-h: stage.height;
+            visible: AppState.settings.keys.on && AppState.clip-info.kind != 2;
+            picked => { AppState.page = 2; }
+            moved-to(x, y) => { AppState.ov-set(1, "x", x, false); AppState.ov-set(1, "y", y, false); }
+            dropped => { AppState.ov-set(1, "x", Math.abs(AppState.settings.keys.x - 0.5) < 0.012 ? 0.5 : AppState.settings.keys.x, true); }
+            keys := Rectangle {
+                property <length> u: 38px * AppState.settings.keys.size * stage.k;
+                property <length> g: 5px * AppState.settings.keys.size * stage.k;
+                width: self.u * 3 + self.g * 2;
+                height: self.u * 4 + self.g * 3;
+                for key[i] in [
+                    { t: "W", c: 1, r: 0, w: 1, on: false }, { t: "A", c: 0, r: 1, w: 1, on: true },
+                    { t: "S", c: 1, r: 1, w: 1, on: false }, { t: "D", c: 2, r: 1, w: 1, on: false },
+                    { t: "DUCK", c: 0, r: 2, w: 3, on: false }, { t: "JUMP", c: 0, r: 3, w: 3, on: true }]: Rectangle {
+                    x: key.c * (keys.u + keys.g);
+                    y: key.r * (keys.u + keys.g);
+                    width: key.w * keys.u + (key.w - 1) * keys.g;
+                    height: keys.u;
+                    border-radius: 5px * stage.k;
+                    background: AppState.settings.keys.style == 1 ? transparent : key.on ? AppState.settings.keys.color.transparentize(10%) : #0000006b;
+                    border-width: AppState.settings.keys.style == 1 ? 0 : 1px;
+                    border-color: #ffffff1f;
+                    Text {
+                        text: key.t;
+                        font-family: AppState.font-of(AppState.settings.keys.font);
+                        font-weight: 700;
+                        font-size: 15px * AppState.settings.keys.size * stage.k;
+                        color: AppState.settings.keys.style == 1 ? (key.on ? AppState.settings.keys.color : AppState.settings.keys.color.transparentize(60%)) : (key.on ? #111111 : #ffffff80);
+                        stroke: AppState.settings.keys.outline ? #000000b0 : transparent;
+                        stroke-width: 1px * stage.k;
+                    }
+                }
+            }
+        }
+        // ---- timer
+        OverlayFrame {
+            ov: AppState.settings.timer; k: stage.k; stage-w: stage.width; stage-h: stage.height;
+            picked => { AppState.page = 3; }
+            moved-to(x, y) => { AppState.ov-set(2, "x", x, false); AppState.ov-set(2, "y", y, false); }
+            dropped => { AppState.ov-set(2, "x", Math.abs(AppState.settings.timer.x - 0.5) < 0.012 ? 0.5 : AppState.settings.timer.x, true); }
+            Text {
+                text: "1:34.82";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.timer.font);
+                font-weight: 700;
+                font-size: 30px * AppState.settings.timer.size * stage.k;
+                color: AppState.settings.timer.color;
+                stroke: AppState.settings.timer.outline ? #000000b0 : transparent;
+                stroke-width: 1.5px * stage.k * AppState.settings.timer.size;
+            }
+        }
+        }
+    }
+}

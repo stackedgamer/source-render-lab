@@ -1,0 +1,6 @@
+# 0028 Soft ends for motion blur: a shaped shutter, off by default
+**Status:** accepted   **Date:** 2026-11-22
+**Context:** SVR-style blending counts the K blended frames equally (a box shutter), so a streak is as strong at its ends as in its middle and stops on a hard line; fast turns show it most.
+**Decision:** `shutter_fade` (0-1, app: Motion blur → Soft ends, 1): each frame's weight follows a Tukey window, flat in the middle and falling to near zero over that share of the exposure at both ends (1: a raised-cosine bell), normalised to sum 1. Only the per-frame weight the blend already took changes (`capture/src/shutter.rs`); 0 gives exactly 1/K as before. The preview weighs its passes the same way. Hyperion 15 s: off 67.6 and 68.7 video fps, on 66.1 and 67.5 (no cost). A bell shows about half the blur of the same length (its weights' spread), so a soft blur as strong as the default needs about twice the length (0.5).
+**Rejected:** a Gaussian (never reaches zero, so the hard end stays, fainter); a different length by default with it (64 × 0.25 stays the reference); moving the jitter's points to follow the weights (with both on, a video frame's weighted shift is at most 0.04 px).
+**Revisit if:** it should be on by default, or a length paired with it.

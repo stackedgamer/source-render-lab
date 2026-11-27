@@ -1,0 +1,71 @@
+// A video clip's look effects. In the clip column one row (side_page.slint);
+// its page: the Looks (one click sets these and the colour), then glow,
+// vignette, grain, clarity and bars.
+import { Theme } from "../widgets.slint";
+import { SummaryRow, SidePage, Group } from "side_page.slint";
+import { EditorState } from "state.slint";
+import { ValueRow } from "title_look.slint";
+import { Picker } from "colour.slint";
+
+// The row in the clip column.
+export component LookRow inherits SummaryRow {
+    title: "Look";
+    changed: EditorState.look-changed;
+    summary: EditorState.look-summary;
+    unchanged: "No effects";
+    page: 4;
+    reset => { EditorState.look-reset(); }
+}
+
+// A slider for one setting (its index in look-values), from `minimum` to 100.
+component EffectRow inherits ValueRow {
+    in property <int> which;
+    value-text: Math.round(self.shown);
+    maximum: 100; step: 1;
+    typed: true;
+    value: EditorState.look-values[root.which];
+    moving(v) => { EditorState.look-set(root.which, v, false); }
+    changed(v) => { EditorState.look-set(root.which, v, true); }
+}
+
+component Note inherits Text {
+    wrap: word-wrap;
+    font-size: 11.5px;
+    color: Theme.faint;
+}
+
+// Its own page.
+export component LookPage inherits SidePage {
+    title: "Look";
+    can-reset: EditorState.look-changed;
+    reset => { EditorState.look-reset(); }
+    Group { text: "Looks"; }
+    Picker {
+        items: EditorState.looks;
+        current: EditorState.look-preset;
+        picked(i) => { EditorState.look-pick(i); }
+    }
+    Note { text: "A Look sets the effects below and the clip's Colour together; change any of it from there."; }
+    Group { text: "Glow"; }
+    EffectRow { label: "Strength"; which: 0; }
+    EffectRow { label: "Threshold"; which: 1; }
+    EffectRow { label: "Size"; which: 2; }
+    Group { text: "Vignette"; }
+    EffectRow { label: "Strength"; which: 3; }
+    EffectRow { label: "Size"; which: 4; }
+    EffectRow { label: "Softness"; which: 5; }
+    Group { text: "Film grain"; }
+    EffectRow { label: "Strength"; which: 6; }
+    EffectRow { label: "Size"; which: 7; }
+    Group { text: "Detail"; }
+    EffectRow { label: "Clarity"; which: 8; minimum: -100; value-text: (self.shown > 0 ? "+" : "") + Math.round(self.shown); }
+    Group { text: "Bars"; }
+    Picker {
+        items: EditorState.bar-ratios;
+        current: EditorState.bar-ratio;
+        other: "Thickness of its own";
+        picked(i) => { EditorState.look-ratio(i); }
+    }
+    EffectRow { label: "Thickness"; which: 9; maximum: 80; }
+    Note { text: "Glow: the parts brighter than Threshold glow. Clarity strengthens detail without bright rims on edges; below 0 it softens. Bars: a ratio, or a thickness in percent of the height. Type a number to go past a slider's end (strengths up to 200)."; }
+}

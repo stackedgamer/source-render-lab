@@ -1,0 +1,73 @@
+// Output's Video size page in the settings column (page 9): presets, or any width and height.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, SettingRow, NumberField, KeyFocus } from "widgets.slint";
+import { AppState } from "state.slint";
+
+export component SizePage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 6px;
+        padding-right: 22px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Output"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
+            }
+            Text { text: "Video size"; font-size: 15px; font-weight: 650; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 10px;
+            Text {
+                text: "The game draws every frame at this size, so bigger videos take longer to render.";
+                font-size: 12px;
+                color: Theme.faint;
+                wrap: word-wrap;
+            }
+        }
+        for name[i] in AppState.size-names: Rectangle {
+            property <bool> picked: AppState.settings.width == AppState.size-w[i] && AppState.settings.height == AppState.size-h[i];
+            height: 34px;
+            border-radius: 7px;
+            background: self.picked ? Theme.panel-2 : preset-touch.has-hover ? Theme.bg : transparent;
+            border-width: self.picked ? 1px : 0px;
+            border-color: Theme.line-2;
+            HorizontalLayout {
+                padding-left: 13px;
+                padding-right: 12px;
+                Text { text: name; font-size: 13.5px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: AppState.size-w[i] + " × " + AppState.size-h[i]; font-family: Theme.mono; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; }
+            }
+            preset-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.settings.width = AppState.size-w[i]; AppState.settings.height = AppState.size-h[i]; AppState.edited(); }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+            }
+        }
+        Rectangle { height: 10px; }
+        // Even sizes only: the video's colour is stored per two pixels.
+        SettingRow {
+            label: "Your own";
+            help: "Even numbers, up to 7680 × 4320";
+            changed: AppState.ch(6); reset => { AppState.reset-field(6); }
+            NumberField {
+                value: AppState.settings.width;
+                committed(v) => { if v >= 16 { AppState.settings.width = Math.clamp(Math.round(v / 2) * 2, 16, 7680); AppState.edited(); } }
+            }
+            Text { text: "×"; font-size: 13px; color: Theme.muted; vertical-alignment: center; }
+            NumberField {
+                value: AppState.settings.height;
+                committed(v) => { if v >= 16 { AppState.settings.height = Math.clamp(Math.round(v / 2) * 2, 16, 4320); AppState.edited(); } }
+            }
+        }
+    }
+}

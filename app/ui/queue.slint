@@ -1,0 +1,380 @@
+// The queue column: the files to render, adding files and runs (SourceJump, Momentum), Render all.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot } from "widgets.slint";
+import { InfoText } from "info_text.slint";
+import { AppState, Overlay, CamPathRow } from "state.slint";
+import { Link } from "editor/side_page.slint";
+import { MomentumBoard } from "momentum_board.slint";
+
+// A queue row's camera path: its name, Edit › and ✕ (asks first: a second click deletes); its state under them.
+component PathRow inherits VerticalLayout {
+    in property <CamPathRow> path;
+    in property <bool> busy;
+    callback edit();
+    callback delete();
+    property <bool> asking;
+    spacing: 0px;
+    HorizontalLayout {
+        height: 20px;
+        spacing: 8px;
+        Text {
+            text: root.path.name;
+            font-size: 12px;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        if !root.busy: Link { text: "Edit ›"; clicked => { root.edit(); } }
+        if !root.busy && !root.asking: Link { text: "✕"; symbol: true; clicked => { root.asking = true; } }
+        if !root.busy && root.asking: Link { text: "Delete?"; clicked => { root.asking = false; root.delete(); } }
+    }
+    Text {
+        text: root.path.note;
+        font-size: 11.5px;
+        color: root.path.state == 2 ? Theme.ok : root.path.state == 4 ? Theme.err : Theme.muted;
+    }
+}
+
+export component KindBadge inherits Rectangle {
+    in property <int> kind;
+    border-radius: 4px;
+    background: root.kind == 0 ? #6fa8ff21 : root.kind == 1 ? #b98cff21 : #4fd1c521;
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        padding-top: 1px;
+        padding-bottom: 1px;
+        Text {
+            text: root.kind == 0 ? "Replay" : root.kind == 1 ? "Demo" : "SourceTV";
+            font-size: 10.5px;
+            font-weight: 600;
+            color: root.kind == 0 ? Theme.replay : root.kind == 1 ? Theme.demo : Theme.stv;
+        }
+    }
+}
+
+// An overlay on the preview: its backdrop, dragging, and a faint outline on
+// hover that shows it can be grabbed (no outline once picked: an orange one
+// was confusing). The content goes inside.
+
+export component QueueColumn inherits Rectangle {
+    width: 280px;
+    background: Theme.panel;
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 14px;
+            padding-bottom: 8px;
+            SectionTitle { text: "QUEUE"; horizontal-stretch: 1; }
+            Text { text: AppState.queue.length + (AppState.queue.length == 1 ? " video" : " videos"); font-size: 12px; color: Theme.muted; }
+        }
+        // The queue, or a Momentum leaderboard over it while one is open.
+        Rectangle {
+        vertical-stretch: 1;
+        if AppState.mom-open: MomentumBoard { width: parent.width; height: parent.height; }
+        Flickable {
+            width: parent.width;
+            height: parent.height;
+            visible: !AppState.mom-open;
+            VerticalLayout {
+                alignment: start;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 4px;
+                for row[i] in AppState.queue: item := Rectangle {
+                    height: content.preferred-height;
+                    border-radius: 10px;
+                    background: i == AppState.selected || item-touch.has-hover ? Theme.panel-2 : transparent;
+                    border-width: 1px;
+                    border-color: i == AppState.selected ? Theme.line-2 : transparent;
+                    animate background { duration: Theme.quick; }
+                    item-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { AppState.select(i); }
+                    }
+                    Rectangle {
+                        x: -8px;
+                        y: 12px;
+                        width: 3px;
+                        height: parent.height - 24px;
+                        border-radius: 2px;
+                        background: Theme.accent;
+                        visible: i == AppState.selected;
+                    }
+                    content := VerticalLayout {
+                        padding: 8px;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            // Ticked: rendered with the queue (on top of the row's own click, so it doesn't select).
+                            VerticalLayout {
+                                alignment: start;
+                                padding-top: 2px;
+                                tick := Rectangle {
+                                    width: 16px;
+                                    height: 16px;
+                                    border-radius: 4px;
+                                    border-width: 1px;
+                                    border-color: row.ticked ? Theme.accent : tick-touch.has-hover ? Theme.muted : Theme.line-2;
+                                    background: row.ticked ? Theme.accent : transparent;
+                                    Text { text: "✓"; font-family: Theme.symbols; font-size: 12px; font-weight: 700; color: Theme.accent-ink; visible: row.ticked; horizontal-alignment: center; vertical-alignment: center; }
+                                    tick-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { AppState.tick(i); }
+                                    }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: row.name; font-weight: 600; overflow: elide; color: row.ticked ? Theme.text : Theme.muted; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text { text: row.meta; font-size: 12px; color: Theme.muted; overflow: elide; }
+                                    if row.changed: Rectangle {
+                                        width: 6px;
+                                        height: 6px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 3px;
+                                        background: Theme.accent;
+                                    }
+                                }
+                                if row.status != "": Text {
+                                    text: row.status;
+                                    font-size: 11.5px;
+                                    color: row.state == 3 ? Theme.ok : row.state == 4 ? Theme.err : Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                if row.state == 3: HorizontalLayout {
+                                    alignment: start;
+                                    padding-top: 2px;
+                                    Button {
+                                        small: true;
+                                        text: "Edit";
+                                        clicked => { AppState.open-in-editor(i); }
+                                    }
+                                }
+                                // Its camera paths: a line about them, and selected, each one (Edit ›, ✕) and a new one.
+                                if row.paths-line != "" && i != AppState.selected: Text {
+                                    text: row.paths-line;
+                                    font-size: 11.5px;
+                                    color: Theme.muted;
+                                }
+                                if i == AppState.selected && row.map-button == "": VerticalLayout {
+                                    spacing: 2px;
+                                    padding-top: 4px;
+                                    for p in row.paths: PathRow {
+                                        path: p;
+                                        busy: AppState.rendering;
+                                        edit => { AppState.open-camera(i, p.no); }
+                                        delete => { AppState.delete-camera-path(i, p.no); }
+                                    }
+                                    if !AppState.rendering: HorizontalLayout {
+                                        alignment: start;
+                                        padding-top: 2px;
+                                        spacing: 6px;
+                                        // A camera of its own over a part of the run, placed in the game itself.
+                                        if row.camera-ok: Button {
+                                            small: true;
+                                            text: "New camera path ›";
+                                            clicked => { AppState.open-camera(i, -1); }
+                                        }
+                                        if !row.camera-ok: Text {
+                                            text: "No camera paths in Momentum Mod yet";
+                                            font-size: 11.5px;
+                                            color: Theme.muted;
+                                            vertical-alignment: center;
+                                        }
+                                        if row.camera-ok: Rectangle {
+                                            width: 18px;
+                                            InfoDot { title: InfoText.camera-title; body: InfoText.camera; }
+                                        }
+                                    }
+                                }
+                                if row.replay-button != "": HorizontalLayout {
+                                    alignment: start;
+                                    padding-top: 2px;
+                                    spacing: 6px;
+                                    Button {
+                                        small: true;
+                                        text: row.replay-button;
+                                        enabled: row.replay-ready;
+                                        clicked => { AppState.make-replay(i); }
+                                    }
+                                    Rectangle {
+                                        width: 18px;
+                                        InfoDot { title: InfoText.replay-title; body: InfoText.replay; }
+                                    }
+                                }
+                                if row.map-note != "": Text {
+                                    text: row.map-note;
+                                    font-size: 11.5px;
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                                if row.map-button != "": HorizontalLayout {
+                                    alignment: start;
+                                    padding-top: 2px;
+                                    Button {
+                                        small: true;
+                                        text: row.map-button;
+                                        clicked => { AppState.map-action(i); }
+                                    }
+                                }
+                            }
+                            // Always there (not only on hover): hovering it took the
+                            // hover off the row, which hid it again.
+                            Rectangle {
+                                width: 22px;
+                                if !AppState.rendering: Rectangle {
+                                    y: 0;
+                                    height: 22px;
+                                    border-radius: 6px;
+                                    background: rm-touch.has-hover ? Theme.line : transparent;
+                                    Text { text: "✕"; font-family: Theme.symbols; color: rm-touch.has-hover ? Theme.text : Theme.faint; font-size: 12px; }
+                                    rm-touch := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { AppState.remove(i); }
+                                    }
+                                }
+                            }
+                        }
+                        if row.map-progress >= 0: Rectangle {
+                            height: 3px;
+                            border-radius: 2px;
+                            background: Theme.line;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * row.map-progress;
+                                border-radius: 2px;
+                                background: Theme.accent;
+                                animate width { duration: 150ms; }
+                            }
+                        }
+                        if row.state == 2 || row.state == 3: Rectangle {
+                            height: 3px;
+                            border-radius: 2px;
+                            background: Theme.line;
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * row.progress;
+                                border-radius: 2px;
+                                background: row.state == 3 ? Theme.ok : Theme.accent;
+                                animate width { duration: 300ms; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+        // add files, and a run from the web (lined up with the rows)
+        VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Rectangle {
+            height: 64px;
+            border-radius: 10px;
+            border-width: 1.5px;
+            border-color: add-touch.has-hover ? Theme.accent : Theme.line-2;
+            background: add-touch.has-hover ? Theme.accent-soft : transparent;
+            animate background, border-color { duration: Theme.quick; }
+            VerticalLayout {
+                alignment: center;
+                Text { text: "Add replays or demos"; horizontal-alignment: center; color: add-touch.has-hover ? Theme.text : Theme.muted; font-size: 13px; }
+                Text { text: ".replay, .mtv and .dem files"; horizontal-alignment: center; color: Theme.faint; font-size: 11.5px; }
+            }
+            add-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { AppState.add-files(); }
+            }
+        }
+        // a SourceJump run by ID or link, or a Momentum map's leaderboard
+        VerticalLayout {
+            padding-top: 12px;
+            spacing: 6px;
+            SectionTitle { text: "RUN FROM THE WEB"; x: 6px; }
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: Theme.bg;
+                    border-width: 1px;
+                    border-color: run-field.has-focus ? Theme.accent : (run-hover.has-hover ? Theme.faint : Theme.line-2);
+                    animate border-color { duration: Theme.quick; }
+                    run-hover := TouchArea { mouse-cursor: text; clicked => { run-field.focus(); } }
+                    if AppState.run-input == "" && !run-field.has-focus: Text {
+                        x: 9px;
+                        text: "SourceJump run or Momentum map";
+                        font-size: 12.5px;
+                        color: Theme.faint;
+                    }
+                    run-field := TextInput {
+                        x: 9px;
+                        width: parent.width - 18px;
+                        text <=> AppState.run-input;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        enabled: !AppState.run-busy;
+                        accepted => { AppState.add-run(self.text); }
+                    }
+                }
+                Button {
+                    small: true;
+                    text: AppState.run-busy ? "Getting…" : "Go";
+                    enabled: !AppState.run-busy && AppState.run-input != "";
+                    clicked => { AppState.add-run(AppState.run-input); }
+                }
+            }
+            Text {
+                text: AppState.run-status != "" ? AppState.run-status : "A SourceJump run ID or link, or a Momentum map name or link";
+                font-size: 11.5px;
+                color: AppState.run-error ? Theme.err : Theme.faint;
+                wrap: word-wrap;
+            }
+            if AppState.mom-installed: HorizontalLayout {
+                spacing: 4px;
+                Text { text: "Momentum's replays:"; font-size: 11.5px; color: Theme.faint; vertical-alignment: center; }
+                Text {
+                    text: "yours";
+                    font-size: 11.5px;
+                    color: local-touch.has-hover ? Theme.text : Theme.accent;
+                    vertical-alignment: center;
+                    local-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.mom-open-folder(0); } }
+                }
+                Text { text: "·"; font-size: 11.5px; color: Theme.faint; vertical-alignment: center; }
+                Text {
+                    text: "watched";
+                    font-size: 11.5px;
+                    color: online-touch.has-hover ? Theme.text : Theme.accent;
+                    vertical-alignment: center;
+                    online-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.mom-open-folder(1); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+        }
+        Rectangle { height: 8px; }
+        Rectangle { height: 1px; background: Theme.line; }
+        VerticalLayout {
+            padding: 14px;
+            padding-top: 12px;
+            spacing: 8px;
+            HorizontalLayout {
+                Text { text: AppState.queue-total; font-size: 12px; color: Theme.muted; horizontal-stretch: 1; }
+                Text { text: AppState.queue-eta; font-size: 12px; color: Theme.muted; }
+            }
+            Button {
+                primary: true;
+                text: AppState.rendering ? "Stop" : "Render all";
+                enabled: AppState.queue.length > 0;
+                clicked => { AppState.render-all(); }
+            }
+        }
+    }
+    Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+}

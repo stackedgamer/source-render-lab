@@ -1,0 +1,91 @@
+// The preview's own switches (on, play, the test run's speed and strafe), in a
+// panel opened from above the picture: they never change the video.
+import { Theme, Toggle, Slider, SettingRow, KeyFocus } from "widgets.slint";
+import { AppState } from "state.slint";
+
+export component PreviewMenu inherits Rectangle {
+    border-radius: 8px;
+    height: 28px;
+    width: label.preferred-width + 18px;
+    background: touch.has-hover ? Theme.panel-2 : transparent;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.faint : Theme.line-2;
+    animate background, border-color { duration: Theme.quick; }
+    label := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 6px;
+        Text { text: AppState.preview-on ? "Preview" : "Preview off"; font-size: 12.5px; color: Theme.text; vertical-alignment: center; }
+        Text { text: "▾"; font-family: Theme.symbols; font-size: 12px; color: Theme.muted; vertical-alignment: center; }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { panel.show(); }
+        pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+    }
+    panel := PopupWindow {
+        // sliders and toggles inside: only a click outside closes it
+        close-policy: PopupClosePolicy.close-on-click-outside;
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: 320px;
+        Rectangle {
+            background: Theme.panel;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.line-2;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000080;
+            // (help lines stay one line: a wrapped one gets one line's height
+            // and overlaps what follows)
+            VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 10px;
+                padding-left: 6px;
+                padding-right: 14px;
+                SettingRow {
+                    label: "Preview";
+                    help: "A test scene with your blur. Not in the video";
+                    Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.preview-on; toggled => { AppState.preview-on = !AppState.preview-on; } }
+                }
+                if AppState.gpu-ok: VerticalLayout {
+                    opacity: AppState.preview-on ? 1 : 0.35;
+                    animate opacity { duration: 250ms; }
+                    SettingRow {
+                        label: "Play";
+                        help: "Off, it holds on the strip's moment";
+                        Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.motion-on; enabled: AppState.preview-on; toggled => { AppState.motion-on = !AppState.motion-on; } }
+                    }
+                    SettingRow {
+                        label: "Run speed";
+                        changed: Math.abs(AppState.run-speed - 1043) >= 0.5;
+                        reset => { AppState.run-speed = 1043; }
+                        Slider {
+                            y: (Theme.row-h - self.height) / 2;
+                            minimum: 0; maximum: 3500; step: 1;
+                            value: AppState.run-speed;
+                            moving(v) => { AppState.run-speed = v; }
+                            changed(v) => { AppState.run-speed = v; }
+                        }
+                        Text { text: Math.round(AppState.run-speed); font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 38px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    SettingRow {
+                        label: "Strafe";
+                        // peak turn rate: swing (110 degrees at 1) times pi over a 0.755 s jump
+                        help: AppState.strafe < 0.02 ? "Straight ahead, no turning" : "One swing per jump, up to " + Math.round(AppState.strafe * 110 * 3.14159 / 0.755) + "°/s";
+                        changed: Math.abs(AppState.strafe - 0.1) >= 0.005;
+                        reset => { AppState.strafe = 0.1; }
+                        Slider {
+                            y: (Theme.row-h - self.height) / 2;
+                            minimum: 0; maximum: 1; step: 0.05;
+                            value: AppState.strafe;
+                            moving(v) => { AppState.strafe = v; }
+                            changed(v) => { AppState.strafe = v; }
+                        }
+                        Text { text: Math.round(AppState.strafe * 100) + "%"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 38px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}

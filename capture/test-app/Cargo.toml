@@ -1,0 +1,10 @@
+[package]
+name = "test-app"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ash = "0.38"
+ash-window = "0.13"
+raw-window-handle = "0.6"
+winit = "0.30"

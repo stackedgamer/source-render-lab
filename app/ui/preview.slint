@@ -1,0 +1,256 @@
+// The preview column: the test scene with the overlays on it (its switches in preview_menu.slint), the blur-length strip, the clip timeline.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField } from "widgets.slint";
+import { AppState, Overlay } from "state.slint";
+import { Stage } from "stage.slint";
+import { KindBadge } from "queue.slint";
+import { Lanes, SpeedStrip } from "lanes.slint";
+import { PreviewMenu } from "preview_menu.slint";
+
+export component PreviewColumn inherits VerticalLayout {
+    horizontal-stretch: 1;
+    padding: 18px;
+    padding-left: 22px;
+    padding-right: 22px;
+    spacing: 14px;
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px;
+            Text { text: AppState.selected >= 0 ? AppState.clip-info.title : "Nothing in the queue yet"; font-size: 18px; font-weight: 650; overflow: elide; }
+            HorizontalLayout {
+                spacing: 8px;
+                if AppState.selected >= 0: KindBadge { kind: AppState.clip-info.kind; horizontal-stretch: 0; }
+                Text { text: AppState.selected >= 0 ? AppState.clip-info.subtitle : "Add a replay or demo to start"; font-size: 13px; color: Theme.muted; overflow: elide; horizontal-stretch: 1; }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            PreviewMenu { }
+        }
+    }
+
+    // the stage: sample scene + overlays
+    if AppState.preview-on: Stage {
+    }
+
+    // the preview switched off: none of it is drawn
+    if !AppState.preview-on: Rectangle {
+        vertical-stretch: 1;
+        border-radius: 12px;
+        border-width: 1px;
+        border-color: Theme.line;
+        Text { text: "Preview off. Turn it on under Preview, top right."; font-size: 13px; color: Theme.faint; }
+    }
+
+    // blur lengths
+    if AppState.preview-on: VerticalLayout {
+        vertical-stretch: 0;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            for name[i] in AppState.level-names: lvl := Rectangle {
+                // inside the 2 px border; the live pictures come with their
+                // top corners rounded (gpu.rs), so nothing here clips
+                property <length> img-w: self.width - 4px;
+                height: self.img-w * 9 / 16 + 2px + 24px;
+                border-radius: 2px + self.img-w * AppState.level-round;
+                background: Theme.panel-2;
+                border-width: 2px;
+                border-color: i == AppState.level() ? Theme.accent : (lvl-touch.has-hover ? Theme.line-2 : transparent);
+                animate border-color { duration: Theme.quick; }
+                VerticalLayout {
+                    padding-top: 2px;
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    Image {
+                        source: AppState.gpu-ok ? AppState.gpu-levels[i] : AppState.level-images[i];
+                        image-fit: cover;
+                        height: lvl.img-w * 9 / 16;
+                    }
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        height: 24px;
+                        Text { text: name; font-size: 11.5px; color: i == AppState.level() ? Theme.text : Theme.muted; vertical-alignment: center; }
+                    }
+                }
+                lvl-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        if i == 0 {
+                            AppState.settings.blur-on = false;
+                        } else {
+                            AppState.settings.blur-on = true;
+                            AppState.settings.exposure = AppState.level-exposure[i];
+                        }
+                        AppState.edited();
+                    }
+                }
+            }
+        }
+        Text {
+            text: "How long the blur is, from none to very long, at one moment of the test scene. Pick one, or fine-tune it on the right. Drag the overlays on the picture to move them.";
+            font-size: 12px;
+            color: Theme.faint;
+            wrap: word-wrap;
+        }
+    }
+
+    // clip timeline
+    if AppState.selected >= 0: Rectangle {
+        vertical-stretch: 0;
+        background: Theme.panel;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.line;
+        height: tl.preferred-height;
+        // the file's timeline puts names on the left: the track, lanes and speed share one zoom
+        property <length> gutter: AppState.lanes.length > 0 ? 124px : 0px;
+        tl := VerticalLayout {
+            padding: 12px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Clip"; font-weight: 600; vertical-alignment: center; }
+                Text {
+                    text: AppState.clip-label(AppState.clip-info.start) + "  →  " + AppState.clip-label(AppState.clip-info.end);
+                    font-family: Theme.mono;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Text { text: AppState.clip-info.summary; font-size: 12px; color: Theme.muted; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { small: true; text: "Whole file"; clicked => { AppState.whole-file(); } }
+            }
+            // Reading a file: a big SourceTV demo takes up to half a minute, so it's shown plainly.
+            if AppState.lanes-state == 1: Rectangle {
+                height: 84px;
+                border-radius: 7px;
+                background: Theme.panel-2;
+                border-width: 1px;
+                border-color: Theme.line;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Text { text: AppState.lanes-note; font-size: 15px; color: Theme.text; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 220px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.line-2;
+                            clip: true;
+                            Rectangle {
+                                width: 70px;
+                                border-radius: 2px;
+                                background: Theme.accent;
+                                x: (parent.width + self.width) * Math.mod(animation-tick() / 1ms, 1300) / 1300 - self.width;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Big demos with many players can take up to half a minute. You can change settings meanwhile.";
+                        font-size: 12px;
+                        color: Theme.muted;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+            if AppState.lanes-note != "" && AppState.lanes-state != 1: Text {
+                text: AppState.lanes-note;
+                font-size: 12px;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            if AppState.lanes-warning != "": Text {
+                text: AppState.lanes-warning;
+                font-size: 12px;
+                color: Theme.err;
+                wrap: word-wrap;
+            }
+            // overview of the whole file when zoomed in
+            if AppState.clip-info.view-end - AppState.clip-info.view-start < AppState.clip-info.length * 0.999: HorizontalLayout {
+                Rectangle { width: gutter; }
+                Rectangle {
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.line;
+                    Rectangle {
+                        x: parent.width * AppState.clip-info.view-start / AppState.clip-info.length;
+                        width: Math.max(4px, parent.width * (AppState.clip-info.view-end - AppState.clip-info.view-start) / AppState.clip-info.length);
+                        border-radius: 3px;
+                        background: Theme.accent-soft;
+                        border-width: 1px;
+                        border-color: Theme.accent;
+                    }
+                }
+            }
+            HorizontalLayout {
+                if gutter > 0: Text { width: gutter; text: "Clip"; font-size: 12px; color: Theme.faint; vertical-alignment: center; }
+                track := Rectangle {
+                    height: 34px;
+                    border-radius: 7px;
+                    background: Theme.panel-2;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    property <float> span: AppState.clip-info.view-end - AppState.clip-info.view-start;
+                    function px(v: float) -> length { return self.width * (v - AppState.clip-info.view-start) / self.span; }
+                    Rectangle {
+                        x: track.px(AppState.clip-info.start);
+                        width: track.px(AppState.clip-info.end) - track.px(AppState.clip-info.start);
+                        background: Theme.accent-soft;
+                    }
+                    for v[i] in [AppState.clip-info.start, AppState.clip-info.end]: Rectangle {
+                        x: track.px(v) - 3px;
+                        y: -4px;
+                        width: 6px;
+                        height: parent.height + 8px;
+                        border-radius: 3px;
+                        background: Theme.accent;
+                        drop-shadow-blur: 6px;
+                        drop-shadow-color: #f0a63a60;
+                    }
+                    property <int> dragging: -1;
+                    TouchArea {
+                        mouse-cursor: ew-resize;
+                        function value-at(x: length) -> float {
+                            return Math.clamp(AppState.clip-info.view-start + x / track.width * track.span, 0, AppState.clip-info.length);
+                        }
+                        pointer-event(ev) => {
+                            if ev.kind == PointerEventKind.down {
+                                let v = self.value-at(self.mouse-x);
+                                track.dragging = Math.abs(v - AppState.clip-info.start) <= Math.abs(v - AppState.clip-info.end) ? 0 : 1;
+                            }
+                            if ev.kind == PointerEventKind.up && track.dragging >= 0 {
+                                track.dragging = -1;
+                                AppState.range-changed();
+                            }
+                        }
+                        moved => {
+                            let v = self.value-at(self.mouse-x);
+                            let gap = track.span * 0.005;
+                            if track.dragging == 0 { AppState.clip-info.start = Math.min(v, AppState.clip-info.end - gap); }
+                            if track.dragging == 1 { AppState.clip-info.end = Math.max(v, AppState.clip-info.start + gap); }
+                        }
+                    }
+                }
+            }
+            if AppState.lanes.length > 0: Lanes { gutter: gutter; }
+            if AppState.speed.length > 0: SpeedStrip { gutter: gutter; }
+            HorizontalLayout {
+                padding-left: gutter;
+                for i in 5: Text {
+                    text: AppState.clip-label(AppState.clip-info.view-start + (AppState.clip-info.view-end - AppState.clip-info.view-start) * i / 4);
+                    font-family: Theme.mono;
+                    font-size: 11px;
+                    color: Theme.faint;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: i == 0 ? left : i == 4 ? right : center;
+                }
+            }
+        }
+    }
+}

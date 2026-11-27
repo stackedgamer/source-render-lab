@@ -1,0 +1,148 @@
+// The selected title's text and look in the right column (the overlays' fonts,
+// colours and boxes), and the label-slider-value row the column uses.
+import { Theme, Seg, Slider, Toggle, Swatches, KeyFocus, NumberField } from "../widgets.slint";
+import { ColorPicker, FontList } from "../pickers.slint";
+import { AppState } from "../state.slint";
+import { EditorState } from "state.slint";
+
+// A label, a slider and its value, on one line.
+export component ValueRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value-text;
+    in property <float> minimum;
+    in property <float> maximum;
+    in property <float> step;
+    in property <float> value;
+    // The number can be typed (past the slider's ends, if what takes it allows).
+    in property <bool> typed;
+    out property <float> shown: slider.shown;
+    callback moving(float);
+    callback changed(float);
+    height: 32px;
+    spacing: 10px;
+    Text { text: root.label; font-size: 13px; color: Theme.muted; vertical-alignment: center; width: 70px; }
+    slider := Slider {
+        y: (parent.height - self.height) / 2;
+        horizontal-stretch: 1;
+        width: 130px;
+        minimum: root.minimum;
+        maximum: root.maximum;
+        step: root.step;
+        value: root.value;
+        moving(v) => { root.moving(v); }
+        changed(v) => { root.changed(v); }
+    }
+    if !root.typed: Text { text: root.value-text; font-size: 12.5px; font-family: Theme.mono; vertical-alignment: center; width: 52px; horizontal-alignment: right; }
+    if root.typed: NumberField { y: 3px; width: 52px; value: Math.round(root.shown); committed(v) => { root.changed(v); } }
+}
+
+// A label and any control, on one line.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    height: 32px;
+    spacing: 10px;
+    Text { text: root.label; font-size: 13px; color: Theme.muted; vertical-alignment: center; width: 64px; }
+    @children
+}
+
+// The selected title's text and look: the overlays' fonts, colours and boxes.
+export component TitleLook inherits VerticalLayout {
+    property <bool> font-choosing;
+    property <bool> color-open;
+    spacing: 2px;
+    Rectangle {
+        height: 64px;
+        border-radius: 6px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: text.has-focus ? Theme.muted : Theme.line;
+        text := TextInput {
+            x: 9px;
+            y: 6px;
+            width: parent.width - 18px;
+            height: parent.height - 12px;
+            text <=> EditorState.sel-text;
+            single-line: false;
+            wrap: word-wrap;
+            font-size: 13px;
+            color: Theme.text;
+            edited => { EditorState.title-text(self.text, false); }
+            changed has-focus => { if !self.has-focus { EditorState.title-text(self.text, true); } }
+        }
+    }
+    Row {
+        label: "Font";
+        Seg {
+            y: (parent.height - self.height) / 2;
+            options: AppState.font-names;
+            current: root.font-choosing ? 3 : AppState.font-index(EditorState.sel-font);
+            picked(i) => {
+                if i == 3 {
+                    root.font-choosing = !root.font-choosing;
+                    if root.font-choosing { AppState.font-search(""); }
+                } else {
+                    root.font-choosing = false;
+                    EditorState.title-font(AppState.font-names[i]);
+                }
+            }
+        }
+    }
+    if root.font-choosing: FontList {
+        fonts: AppState.font-list;
+        current: EditorState.sel-font;
+        search(q) => { AppState.font-search(q); }
+        picked(f) => { EditorState.title-font(f); }
+    }
+    ValueRow {
+        label: "Size";
+        value-text: Math.round(self.shown * 100) + " %";
+        minimum: 0.5; maximum: 2.5; step: 0.05;
+        value: EditorState.sel-size;
+        moving(v) => { EditorState.title-set("size", v, false); }
+        changed(v) => { EditorState.title-set("size", v, true); }
+    }
+    Row {
+        label: "Colour";
+        Swatches {
+            y: (parent.height - 18px) / 2;
+            colors: AppState.speed-colors;
+            current: AppState.swatch-of(EditorState.sel-color);
+            picked(i) => { EditorState.title-color(AppState.speed-colors[i], true); }
+        }
+        // any colour: opens the picker
+        Rectangle {
+            y: (parent.height - 18px) / 2;
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            background: @linear-gradient(135deg, #ff5f5f 0%, #ffd75f 25%, #5fff8f 50%, #5fb4ff 75%, #d75fff 100%);
+            border-width: root.color-open || AppState.swatch-of(EditorState.sel-color) == -1 ? 2px : 0px;
+            border-color: Theme.text;
+            TouchArea { mouse-cursor: pointer; clicked => { root.color-open = !root.color-open; } pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } } }
+        }
+    }
+    if root.color-open: ColorPicker {
+        value: EditorState.sel-color;
+        to-hex(c) => { return AppState.color-hex(c); }
+        from-hex(s) => { return AppState.parse-hex(s); }
+        moving(c) => { EditorState.title-color(c, false); }
+        changed(c) => { EditorState.title-color(c, true); }
+    }
+    Row {
+        label: "Box";
+        Seg {
+            y: (parent.height - self.height) / 2;
+            options: ["None", "Box", "Pill"];
+            current: EditorState.sel-backdrop;
+            picked(i) => { EditorState.title-set("backdrop", i, true); }
+        }
+    }
+    Row {
+        label: "Outline";
+        Toggle {
+            y: (parent.height - self.height) / 2;
+            on: EditorState.sel-outline;
+            toggled => { EditorState.title-set("outline", EditorState.sel-outline ? 0 : 1, true); }
+        }
+    }
+}

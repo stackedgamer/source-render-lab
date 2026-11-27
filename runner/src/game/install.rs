@@ -1,0 +1,259 @@
+// Finding things: a game's real install (read only), ffmpeg, a running game, files in any case; keeping the install clean.
+
+use crate::error::{Kind, RenderError, Result};
+use crate::game::profile::{Profile, ALL};
+use crate::session::{Lab, Session};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, SystemTime};
+
+/// A game's real install, read only: the game runs from it. Its variable
+/// (CSS_DIR, TF2_DIR), else the Steam library folders that have it.
+pub fn find_install(game: &Profile) -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os(game.install_env).filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(d));
+    }
+    steam_libraries()
+        .iter()
+        .map(|l| l.join("steamapps").join("common").join(game.install))
+        .find(|p| p.join(game.exe_path()).is_file())
+        .ok_or_else(|| {
+            RenderError::new(Kind::Install, format!("can't find {}; set {} to its folder", game.name, game.install_env))
+        })
+}
+
+/// Steam's own records (read only): its folders, then the library folders
+/// each one's libraryfolders.vdf lists.
+fn steam_libraries() -> Vec<PathBuf> {
+    let mut libs = steam_roots();
+    for root in steam_roots() {
+        if let Ok(vdf) = std::fs::read_to_string(root.join("steamapps").join("libraryfolders.vdf")) {
+            for line in vdf.lines() {
+                let parts: Vec<&str> = line.split('"').collect();
+                if parts.len() >= 4 && parts[1] == "path" {
+                    libs.push(PathBuf::from(parts[3].replace("\\\\", "\\")));
+                }
+            }
+        }
+    }
+    libs
+}
+
+/// Where Steam itself lives: the registry's SteamPath on Windows; the native
+/// and Flatpak folders on Linux.
+fn steam_roots() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        let steam = crate::child::command("reg")
+            .args(["query", r"HKCU\Software\Valve\Steam", "/v", "SteamPath"])
+            .output()
+            .ok()
+            .and_then(|o| {
+                let text = String::from_utf8_lossy(&o.stdout).into_owned();
+                text.lines().find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().to_string()))
+            })
+            .unwrap_or_else(|| r"C:\Program Files (x86)\Steam".to_string());
+        return vec![PathBuf::from(steam)];
+    }
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
+    [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+        .iter()
+        .map(|d| home.join(d))
+        .filter(|d| d.is_dir())
+        .collect()
+}
+
+/// Linux: <lab folder>/libs/libtier0_srv.so and libvstdlib_srv.so, the names
+/// Metamod's loader asks for, as symlinks to the install's client libraries
+/// (copies would give Metamod its own tier0: docs/game-folder.md). Made when
+/// missing, so a newly installed game needs no hand setup.
+#[cfg(unix)]
+pub fn link_server_libs(libs: &Path, install: &Path) {
+    let _ = std::fs::create_dir_all(libs);
+    for name in ["tier0", "vstdlib"] {
+        let link = libs.join(format!("lib{name}_srv.so"));
+        if link.symlink_metadata().is_err() {
+            let _ = std::os::unix::fs::symlink(install.join("bin/linux64").join(format!("lib{name}.so")), link);
+        }
+    }
+}
+
+/// The games found installed on this machine, in the order of ALL.
+pub fn installed() -> Vec<&'static Profile> {
+    ALL.into_iter().filter(|g| find_install(g).is_ok()).collect()
+}
+
+/// ffmpeg/ffprobe: win-tools' copy on Windows if there is one, else PATH.
+pub fn tool(lab: &Lab, name: &str) -> PathBuf {
+    if cfg!(windows) {
+        let p = lab.root.join("win-tools").join("ffmpeg").join("bin").join(format!("{name}.exe"));
+        if p.exists() {
+            return p;
+        }
+    }
+    let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(&exe)).find(|p| p.is_file()))
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+/// Every running copy of any game (one game at a time, whichever it is).
+pub fn game_pids() -> Vec<u32> {
+    ALL.iter().flat_map(|g| pids_of(g.exe())).collect()
+}
+
+fn pids_of(exe: &str) -> Vec<u32> {
+    if cfg!(windows) {
+        let out = crate::child::command("tasklist")
+            .args(["/FI", &format!("IMAGENAME eq {exe}"), "/FO", "CSV", "/NH"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        out.lines().filter_map(|l| l.split("\",\"").nth(1).and_then(|p| p.trim_matches('"').parse().ok())).collect()
+    } else {
+        let out = Command::new("pgrep")
+            .args(["-x", exe])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        out.split_whitespace().filter_map(|p| p.parse().ok()).collect()
+    }
+}
+
+/// Whether the Steam client runs: the game needs it (without it the bot
+/// never joins and the render fails half a minute later with no clue why).
+/// Linux: the pid Steam writes to ~/.steam/steam.pid is alive. Windows isn't
+/// checked.
+pub fn steam_running() -> bool {
+    if cfg!(windows) {
+        return true;
+    }
+    let Some(home) = std::env::var_os("HOME") else { return true };
+    let pid = std::fs::read_to_string(Path::new(&home).join(".steam").join("steam.pid")).unwrap_or_default();
+    let pid = pid.trim();
+    !pid.is_empty() && Path::new("/proc").join(pid).exists()
+}
+
+/// A previous game may still be closing.
+pub fn wait_for_no_game(s: &Session) -> Result<()> {
+    for _ in 0..75 {
+        if game_pids().is_empty() {
+            return Ok(());
+        }
+        s.sleep(Session::POLL)?;
+    }
+    Ok(())
+}
+
+/// The engine writes srlmovie.WAV in some folders and srlmovie.wav in others.
+pub fn find_any_case(folder: &Path, name: &str) -> Option<PathBuf> {
+    std::fs::read_dir(folder)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(name))
+        .map(|e| e.path())
+}
+
+pub fn remove_any_case(folder: &Path, name: &str) {
+    while let Some(p) = find_any_case(folder, name) {
+        if std::fs::remove_file(&p).is_err() {
+            break;
+        }
+    }
+}
+
+/// Puts cfg/config.base.cfg over cfg/config.cfg. The game saves every
+/// archived setting into config.cfg when it quits, including ones a demo set
+/// on the client while it played (sv_noclipspeed 14 from one demo changed how
+/// replays draw, 2026-11-12). Resetting before every launch and after every
+/// quit means no render depends on what the one before it played.
+pub fn reset_config(game_dir: &Path) {
+    let base = game_dir.join("cfg").join("config.base.cfg");
+    if base.exists() {
+        let _ = std::fs::copy(base, game_dir.join("cfg").join("config.cfg"));
+    }
+}
+
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        match e.file_type() {
+            Ok(t) if t.is_dir() => walk(&p, out),
+            Ok(_) => out.push(p),
+            Err(_) => {}
+        }
+    }
+}
+
+pub fn snapshot(install: &Path) -> HashSet<PathBuf> {
+    let mut files = vec![];
+    walk(install, &mut files);
+    files.into_iter().collect()
+}
+
+/// Deletes the files the game created in the real install: only files that
+/// weren't there at launch and were made after it.
+pub fn clean_install(s: &mut Session, install: &Path, before: &HashSet<PathBuf>, launched: SystemTime) {
+    let mut files = vec![];
+    walk(install, &mut files);
+    let since = launched - Duration::from_secs(2);
+    let mut removed: Vec<String> = files
+        .into_iter()
+        .filter(|p| !before.contains(p))
+        .filter(|p| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t >= since))
+        .filter(|p| std::fs::remove_file(p).is_ok())
+        .map(|p| p.strip_prefix(install).unwrap_or(&p).to_string_lossy().into_owned())
+        .collect();
+    removed.sort();
+    if !removed.is_empty() {
+        s.say(format!("removed what the game wrote in the real install: {}", removed.join(", ")));
+    }
+}
+
+/// The map in our game folder's maps (css/cstrike/maps); copied there from
+/// the real install's custom/<folder>/maps, maps or download/maps (read only)
+/// if it's only there.
+/// A map in the game's install, where the game would load it from: the file
+/// and its folder under the game's.
+fn install_map(install: &Path, game: &Profile, map: &str) -> Option<(PathBuf, PathBuf)> {
+    let content = install.join(game.folder);
+    // The real game's order: custom/<folder> (alphabetical), the game folder, download.
+    let mut custom: Vec<PathBuf> = std::fs::read_dir(content.join("custom"))
+        .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).map(|e| Path::new("custom").join(e.file_name())).collect())
+        .unwrap_or_default();
+    custom.sort();
+    let subs =
+        custom.into_iter().map(|c| c.join("maps")).chain([PathBuf::from("maps"), Path::new("download").join("maps")]);
+    subs.map(|sub| (content.join(&sub).join(format!("{map}.bsp")), sub)).find(|(src, _)| src.exists())
+}
+
+/// The file the game loads `map` from, ours or the install's (read only).
+pub fn map_file(lab: &crate::session::Lab, game: &'static Profile, map: &str) -> Option<PathBuf> {
+    let ours = lab.game_dir(game).join("maps").join(format!("{map}.bsp"));
+    if ours.exists() {
+        return Some(ours);
+    }
+    install_map(&find_install(game).ok()?, game, map).map(|(src, _)| src)
+}
+
+pub fn find_map(s: &mut Session, game: &'static Profile, map: &str, copy: bool) -> Result<PathBuf> {
+    let dst = s.lab.game_dir(game).join("maps").join(format!("{map}.bsp"));
+    if dst.exists() {
+        return Ok(dst);
+    }
+    let install = find_install(game)?;
+    if let Some((src, sub)) = install_map(&install, game, map) {
+        if copy {
+            s.say(format!("copying {map}.bsp from the {} install ({})", game.name, sub.display()));
+            let _ = std::fs::create_dir_all(dst.parent().unwrap());
+            std::fs::copy(&src, &dst).map_err(|e| RenderError::io(Kind::Game, "copying the map", e))?;
+        }
+        return Ok(dst);
+    }
+    Err(RenderError::missing_map(
+        game,
+        map,
+        format!("missing map {map}: put {map}.bsp in {}", dst.parent().unwrap().display()),
+    ))
+}
