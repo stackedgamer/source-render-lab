@@ -3,8 +3,7 @@
   <img src="branding/lockup-light.png" alt="Source Render Lab" width="360">
 </picture>
 
-# Source Render Lab
-Turn Source engine recordings into high-quality videos, with real motion blur, in a desktop app for Windows and Linux. Built first for **Counter-Strike: Source** and **Momentum Mod**.
+Turn Source engine recordings into high-quality videos, with real motion blur, in a desktop app for Windows and Linux. Built mainly for **Counter-Strike: Source** and **Momentum Mod**, and it renders other Source games too: TF2 demos today, more to come.
 
 Pick a replay or a demo, press Render, and get a smooth video. The game plays your recording, and every video frame is blended from many real game frames, the way SourceDemoRender (SVR) does, but faster and with more control. The app also has its own video editor, so you can cut your renders together without another program.
 
@@ -37,8 +36,8 @@ Pick a replay or a demo, press Render, and get a smooth video. The game plays yo
 
 ## Getting started
 1. Have Steam running, with the game you're rendering (CS:S, Momentum Mod or TF2) installed.
-2. **Windows:** download the latest release, unzip it anywhere with some free space, and run `target\release\srl-render-app.exe`.
-   **Linux:** build from source ([docs/building.md](docs/building.md)).
+2. **Windows:** download the zip from the [latest release](../../releases/latest), unzip it anywhere with some free space, and run `target\release\srl-render-app.exe`. Nothing to install: everything it needs is in the folder.
+   **Linux:** no download yet; build from source ([docs/building.md](docs/building.md)).
 3. Drop a replay or demo on the window, or click **Add replays or demos**. Pick a part of it if you like, then press **Render**.
 4. Videos land in `out/app` unless you choose another folder under Output.
 
