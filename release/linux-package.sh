@@ -35,8 +35,10 @@ mkdir -p "$stage/$g/srl_tickrate" "$stage/css/cstrike/maps"
 cp "$l/game/srl_tickrate.so" "$stage/$g/srl_tickrate/"
 strip --strip-debug "$stage/$g/srl_tickrate/srl_tickrate.so"
 rsync -a --exclude='*.dll' --exclude=win64 "$g/metamod/" "$stage/$g/metamod/"
-# GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does.
-rsync -a --exclude='*.dll' --exclude=win64 --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' "$g/sourcemod/" "$stage/$g/sourcemod/"
+# GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does. data/: what SourceMod
+# writes while running (its preferences database, the admin cache), made again when missing.
+rsync -a --exclude='*.dll' --exclude=win64 --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' \
+    --exclude='/data/sqlite/*' --exclude=/data/admin_cache_dump.txt "$g/sourcemod/" "$stage/$g/sourcemod/"
 [ -f "$stage/$g/sourcemod/plugins/srl_replay.smx" ] || { echo "linux-package: srl_replay.smx missing (replay-plugin/build.sh)"; exit 1; }
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
