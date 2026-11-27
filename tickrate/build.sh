@@ -23,8 +23,9 @@ case "${1:-css}" in
         fi ;;
     *) echo "usage: $0 [css|tf2|dods|hl2dm]" >&2; exit 1 ;;
 esac
+out=${SRL_BUILD_OUT:-$out}
 mkdir -p "$out"
-g++ -shared -fPIC -O2 -m64 -std=c++14 -fno-strict-aliasing -fvisibility=hidden -fvisibility-inlines-hidden \
+"${CXX:-g++}" -shared -fPIC -O2 -m64 -std=c++14 -fno-strict-aliasing -fvisibility=hidden -fvisibility-inlines-hidden \
     -fno-exceptions -fno-rtti -w \
     $engine -DSE_DOTA=99 \
     -DLINUX -D_LINUX -DPOSIX -DGNUC -DCOMPILER_GCC -DPLATFORM_64BITS -DX64BITS -DNDEBUG \

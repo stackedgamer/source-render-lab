@@ -34,17 +34,23 @@ Pick a replay or a demo, press Render, and get a smooth video. The game plays yo
 
 **Also:** TF2 demos. DoD:S and HL2DM are prepared but untested.
 
+## Download
+Get the latest version from **[Releases](../../releases/latest)**. There's nothing to install: unpack it anywhere with some free space and run the app from the folder.
+- **Windows:** download `source-render-lab-windows.zip`, unzip it, and run `srl-render-app.exe`. The app isn't signed, so the first time Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
+- **Linux:** download `source-render-lab-linux.tar.gz`, unpack it (`tar -xzf source-render-lab-linux.tar.gz`), and run `./srl-render-app` in the folder. It runs on desktop Linux from about 2020 on.
+- **Updating:** the app says **Update available** when there's a new version. Unpack the new one, and move your `out` folder over if your videos are in it. Your settings and queue are kept.
+- **Building it yourself:** [docs/building.md](docs/building.md).
+
 ## Getting started
 1. Have Steam running, with the game you're rendering (CS:S, Momentum Mod or TF2) installed.
-2. **Windows:** download the zip from the [latest release](../../releases/latest), unzip it anywhere with some free space, and run `target\release\srl-render-app.exe`. Nothing to install: everything it needs is in the folder.
-   **Linux:** no download yet; build from source ([docs/building.md](docs/building.md)).
+2. Start `srl-render-app`.
 3. Drop a replay or demo on the window, or click **Add replays or demos**. Pick a part of it if you like, then press **Render**.
-4. Videos land in `out/app` unless you choose another folder under Output.
+4. Videos land in `out/app` in the app's folder unless you choose another folder under Output.
 
 The full guide, from settings to camera paths and the editor: **[docs/guide.md](docs/guide.md)**.
 
 ## Requirements
-- Windows 10 or 11 (tested on 11) or a desktop Linux, 64-bit.
+- Windows 10 or 11, or a 64-bit desktop Linux from about 2020 on (glibc 2.31 or newer).
 - A graphics card with Vulkan. Games run through their Vulkan renderer (`-vulkan` on Windows).
 - The game installed through Steam. VAC-secured servers are never involved: renders run offline in a local game started with `-insecure`.
 
@@ -56,6 +62,9 @@ Everything the app does also works without it:
 
 ## Updates
 At start, a release build asks GitHub once for the latest release and shows **Update available** in the header when there's a newer one. Nothing about you or your machine is sent. To turn it off, set `"check": false` in `updates.json` in the app's settings folder (`%APPDATA%\srl-render\` or `~/.config/srl-render/`), or set the environment variable `SRL_NO_UPDATE_CHECK=1`.
+
+## Community
+Questions, ideas, problems and videos: the **#source-render-lab** forum on the [SourceJump Discord](https://discord.gg/YPFn26gMqY). Bugs can also go in [Issues](../../issues).
 
 ## Contributing
 Building, the project's layout and how changes are checked: [CONTRIBUTING.md](CONTRIBUTING.md). How each part works: [docs/](docs/) (start with [docs/capture.md](docs/capture.md) and [docs/app.md](docs/app.md)). Why things are the way they are: [docs/decisions/](docs/decisions/).

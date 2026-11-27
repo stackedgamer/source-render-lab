@@ -78,20 +78,31 @@ pub fn link_server_libs(libs: &Path, install: &Path) {
     }
 }
 
+/// The game's start script (cstrike.sh) picks the 64-bit game when `<-game folder>/bin/linux64/server.so` exists:
+/// our folder's `bin` links the install's (made when missing, as `link_server_libs`).
+#[cfg(unix)]
+pub fn link_game_bin(ours: &Path, install_game: &Path) {
+    let link = ours.join("bin");
+    if link.symlink_metadata().is_err() {
+        let _ = std::os::unix::fs::symlink(install_game.join("bin"), link);
+    }
+}
+
 /// The games found installed on this machine, in the order of ALL.
 pub fn installed() -> Vec<&'static Profile> {
     ALL.into_iter().filter(|g| find_install(g).is_ok()).collect()
 }
 
-/// ffmpeg/ffprobe: win-tools' copy on Windows if there is one, else PATH.
+/// ffmpeg/ffprobe: the copy a download bundles (`ffmpeg/bin`), else win-tools' on Windows, else PATH.
 pub fn tool(lab: &Lab, name: &str) -> PathBuf {
-    if cfg!(windows) {
-        let p = lab.root.join("win-tools").join("ffmpeg").join("bin").join(format!("{name}.exe"));
-        if p.exists() {
-            return p;
-        }
-    }
     let exe = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let mut bundled = vec![lab.root.join("ffmpeg").join("bin").join(&exe)];
+    if cfg!(windows) {
+        bundled.push(lab.root.join("win-tools").join("ffmpeg").join("bin").join(&exe));
+    }
+    if let Some(p) = bundled.into_iter().find(|p| p.is_file()) {
+        return p;
+    }
     std::env::var_os("PATH")
         .and_then(|paths| std::env::split_paths(&paths).map(|d| d.join(&exe)).find(|p| p.is_file()))
         .unwrap_or_else(|| PathBuf::from(name))
