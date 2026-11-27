@@ -247,8 +247,13 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
         }
         if game.linux_script.is_none() {
             libs.push(install.join("bin").join("linux64"));
+        } else {
+            #[cfg(unix)]
+            crate::game::install::link_game_bin(
+                &lab.join(game.lab_folder).join(game.folder),
+                &install.join(game.folder),
+            );
         }
-        cmd.env("LD_LIBRARY_PATH", prepend("LD_LIBRARY_PATH", &libs));
         // Preload the game-time clock, which the layer starts with the recording,
         // and the cheaper reads from the install (fastfiles/srl_fastfiles.c).
         // Strata's launcher preloads its allocator (from bin/linux64, found
@@ -266,6 +271,19 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
                 eprintln!("note: {} isn't built (fastfiles/build.sh); the game starts slower", fast_files.display());
             }
         }
+        // LD_PRELOAD splits on spaces: a library in a folder whose path has one (the download unpacked into
+        // "My Games") goes by its name alone, its folder searched through LD_LIBRARY_PATH (colons only).
+        let preload: Vec<PathBuf> = preload
+            .into_iter()
+            .map(|p| match (p.to_string_lossy().contains(char::is_whitespace), p.parent(), p.file_name()) {
+                (true, Some(dir), Some(name)) => {
+                    libs.push(dir.to_path_buf());
+                    PathBuf::from(name)
+                }
+                _ => p,
+            })
+            .collect();
+        cmd.env("LD_LIBRARY_PATH", prepend("LD_LIBRARY_PATH", &libs));
         if !preload.is_empty() {
             cmd.env("LD_PRELOAD", prepend("LD_PRELOAD", &preload));
         }

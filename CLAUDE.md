@@ -7,7 +7,7 @@ A desktop app that renders Source game recordings (shavit replays, player demos,
 - export an editor project: `./target/release/srl-edit export project.json out.mkv [youtube|original|size:10]`
 - render: `./target/release/srl-render jobs jobs/example.json` (`--check`, `--json`); one file: `srl-render render <file> <out.mkv> [range]`; `srl-render --help` for the rest
 - drive the app without touching the screen: `SRL_APP_TEST="...; snap out/a.png; quit"` (`docs/app.md`)
-- Windows programs from Linux, zipped: `release/windows-build.sh`, `release/windows-package.sh` (`docs/release.md`)
+- the downloads, built on Linux: `release/windows-build.sh` + `windows-package.sh`, `release/linux-build.sh` + `linux-package.sh` (`docs/release.md`)
 - game-side builds: `clock/build.sh`, `fastfiles/build.sh`, `replay-plugin/build.sh`, `tickrate/build.sh` (needs `downloads/sdk`)
 
 ## Layout

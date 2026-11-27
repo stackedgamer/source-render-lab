@@ -1,6 +1,6 @@
 #!/bin/bash
 # Puts together a Windows folder that runs as it is (docs/release.md): the
-# programs from windows-build.sh in the places the runner looks for them, the
+# programs from windows-build.sh, the app at its top where people look, the
 # CS:S game folder (our config, Metamod, SourceMod, srl_tickrate, srl_replay),
 # ffmpeg, the readme, guide and licences. Zips it.
 # --test adds what a test round on a Windows PC needs: the private test steps
@@ -18,14 +18,16 @@ bin="$w/target/x86_64-pc-windows-msvc/release"
 ffmpeg=$(ls -d "$w"/dl/ffmpeg/*/bin | head -1)
 stage="$w/package/source-render-lab"
 rm -rf "$w/package"
-mkdir -p "$stage/target/release" "$stage/clock" "$stage/capture/manifest" "$stage/win-tools/ffmpeg/bin" "$stage/out"
+mkdir -p "$stage/clock" "$stage/capture/manifest/windows" "$stage/ffmpeg/bin" "$stage/out"
 cd "$here"
 
-cp "$bin"/srl-render-app.exe "$bin"/srl-render.exe "$bin"/srl-edit.exe "$bin"/srl_capture_layer.dll "$stage/target/release/"
+# The runner finds the folder from beside the programs (capture/manifest); the layer's manifest points at the top.
+cp "$bin"/srl-render-app.exe "$bin"/srl-render.exe "$bin"/srl-edit.exe "$bin"/srl_capture_layer.dll "$stage/"
 cp "$bin/srl_clock.dll" "$stage/clock/"
-cp -r capture/manifest/windows "$stage/capture/manifest/"
-cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$stage/win-tools/ffmpeg/bin/"
-cp "$ffmpeg"/../LICENSE.txt "$stage/win-tools/ffmpeg/"
+sed 's#"library_path": *"[^"]*"#"library_path": "..\\\\..\\\\..\\\\srl_capture_layer.dll"#' \
+    capture/manifest/windows/VkLayer_SRL_capture.json > "$stage/capture/manifest/windows/VkLayer_SRL_capture.json"
+cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$stage/ffmpeg/bin/"
+cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
 
 # The game folder: what git tracks, then the add-ons' Windows files (Linux's
 # .so and SourceMod's compiler and logs left out).
