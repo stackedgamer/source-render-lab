@@ -14,6 +14,8 @@ slint = { version = "=1.18.1", features = ["unstable-winit-030"] }
 i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }
 
 serde_json = "1"
+# The window, compiled from ui/*.slint in its own crate (ui/Cargo.toml says why).
+app-ui = { path = "ui" }
 # The job runner, in-process: checks and renders (runner/).
 runner = { path = "../runner" }
 # The video editor (editor/): projects, edits, the picture and sound, export.
@@ -42,7 +44,3 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # system's PipeWire/PulseAudio plugins, which a bundled copy may not match).
 # Windows needs nothing.
 cpal = "0.18.2"
-
-[build-dependencies]
-slint-build = "=1.18.1"
-i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }

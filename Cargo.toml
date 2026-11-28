@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["capture", "capture/test-app", "app", "runner", "editor"]
+members = ["capture", "capture/test-app", "app", "app/ui", "runner", "editor"]
 
 [workspace.dependencies]
 ash = "0.38"
@@ -15,4 +15,8 @@ debug = "line-tables-only"
 inherits = "release"
 lto = "fat"
 codegen-units = 1
+debug = false
+
+# The window's generated code (app/ui): no line tables, nobody reads them and they slow its build.
+[profile.release.package.app-ui]
 debug = false

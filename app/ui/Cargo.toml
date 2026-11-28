@@ -1,0 +1,14 @@
+[package]
+name = "app-ui"
+version = "0.1.0"
+edition = "2021"
+description = "Source Render Lab: the app's window, compiled from its Slint files in a crate of its own."
+
+# Slint makes about 20 MB of Rust from these files. In the app crate it was recompiled on every change to the
+# app's code (nearly 4 minutes a build); here only a change to the .slint files rebuilds it.
+[dependencies]
+slint = "=1.18.1"
+
+[build-dependencies]
+slint-build = "=1.18.1"
+i-slint-common = { version = "=1.18.1", features = ["fontconfig-dlopen"] }

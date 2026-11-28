@@ -32,7 +32,7 @@ mod update;
 use slint::ComponentHandle;
 use std::path::PathBuf;
 
-slint::include_modules!();
+pub use app_ui::*;
 
 /// Shorthand for the app's shared state: `ui.state().set_mode(1)`.
 pub(crate) trait StateOf {
