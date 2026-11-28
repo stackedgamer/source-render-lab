@@ -2,10 +2,10 @@
 // ui.global::<AppState>().
 import { Theme } from "widgets.slint";
 
-// One overlay drawn on the video (speed, keys, timer).
+// One overlay drawn on the video (speed, keys, timer, a race's gap).
 export struct Overlay {
     on: bool,
-    style: int,              // speed: number, bar, gain; keys: boxes, minimal
+    style: int,              // speed: number, bar, gain; keys: boxes, minimal; gap: coloured, plain
     font: string,            // "Play", "Sans", "Mono", or any installed font's family name
     size: float,
     color: color,
@@ -16,6 +16,7 @@ export struct Overlay {
     units: bool,             // speed: the "UNITS / S" line
     x: float,                // centre, as a share of the video's width and height
     y: float,
+    against: int,            // gap: 0 the leader, else a runner's place in the race's list, from 1
 }
 
 export struct Settings {
@@ -62,6 +63,7 @@ export struct Settings {
     speed: Overlay,
     keys: Overlay,
     timer: Overlay,
+    gap: Overlay,
 }
 
 // kind: 0 replay, 1 demo, 2 SourceTV. state: 0 ready, 1 checking, 2 rendering, 3 done, 4 failed.
@@ -170,6 +172,7 @@ export global AppState {
     in property <string> speed-note;
     in-out property <Clip> clip-info;
     in property <bool> race-row;              // the selected row is a race, or the defaults: the ghost settings apply
+    in property <[string]> race-names;        // the selected race's runners, in its list's order (the gap's choice)
     in property <bool> css-replay: true;      // a CS:S replay, or the defaults: Weapon and the replay sounds apply
     in property <bool> model-ok: true;        // Player model applies: a CS:S file, or the defaults
     in property <string> model-label: "As recorded"; // the shown settings' Player model, in words (player_models.rs)
@@ -220,7 +223,7 @@ export global AppState {
     callback tick(int);                    // a row's checkbox: in or out of the queue's render
     callback render-all();
     callback edited();
-    // Overlay fields go through Rust (which = 0 speed, 1 keys, 2 timer);
+    // Overlay fields go through Rust (which = 0 speed, 1 keys, 2 timer, 3 gap);
     // commit = false while dragging.
     callback ov-set(int, string, float, bool);
     callback ov-color(int, color, bool);     // commit = false while dragging
@@ -313,10 +316,10 @@ export global AppState {
     out property <[string]> font-names: ["Play", "Sans", "Mono", "Other…"];
     public pure function font-of(f: string) -> string { return f == "Sans" ? "" : f == "Mono" ? Theme.mono : f; }
     public pure function font-index(f: string) -> int { return f == "Play" ? 0 : f == "Sans" ? 1 : f == "Mono" ? 2 : 3; }
-    // The overlay whose page is open, and its default.
-    out property <int> sel-ov: root.page - 1;
-    out property <Overlay> cur: root.sel-ov == 0 ? root.settings.speed : root.sel-ov == 1 ? root.settings.keys : root.settings.timer;
-    out property <Overlay> dcur: root.sel-ov == 0 ? root.defaults.speed : root.sel-ov == 1 ? root.defaults.keys : root.defaults.timer;
+    // The overlay whose page is open (pages 1-3, the gap's 11), and its default.
+    out property <int> sel-ov: root.page == 11 ? 3 : root.page - 1;
+    out property <Overlay> cur: root.sel-ov == 0 ? root.settings.speed : root.sel-ov == 1 ? root.settings.keys : root.sel-ov == 3 ? root.settings.gap : root.settings.timer;
+    out property <Overlay> dcur: root.sel-ov == 0 ? root.defaults.speed : root.sel-ov == 1 ? root.defaults.keys : root.sel-ov == 3 ? root.defaults.gap : root.defaults.timer;
     public pure function cd(a: bool) -> bool { return a && !root.scope-defaults; }
     public pure function swatch-of(c: color) -> int {
         return c == root.speed-colors[0] ? 0 : c == root.speed-colors[1] ? 1 : c == root.speed-colors[2] ? 2 : c == root.speed-colors[3] ? 3

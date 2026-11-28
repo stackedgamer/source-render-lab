@@ -14,18 +14,35 @@ pub(super) struct Clip {
     pub(super) plan: Plan,
     pub(super) settings: crate::settings::Settings,
     pub(super) length: f64,
-    track: Track,
+    /// The followed player's ticks (a race: each runner's, the job's order) and the tick each is on at the clip's start.
+    tracks: Vec<(Track, f64)>,
     pub(super) entity: usize,
 }
 
 impl Clip {
-    pub(super) fn follow(&self) -> Result<Follow<'_>> {
-        let pos = self.track.pos.as_ref().ok_or_else(|| RenderError::new(Kind::Internal, "no positions to follow"))?;
-        Ok(Follow { pos, first: self.track.first, clip_start: self.track.clip_start, tickrate: self.track.tickrate })
+    /// Runner k's ticks (one player: k 0).
+    pub(super) fn follow(&self, k: usize) -> Result<Follow<'_>> {
+        let (track, clip_start) =
+            self.tracks.get(k).ok_or_else(|| RenderError::new(Kind::BadJob, format!("no runner {}", k + 1)))?;
+        let pos = track.pos.as_ref().ok_or_else(|| RenderError::new(Kind::Internal, "no positions to follow"))?;
+        Ok(Follow { pos, first: track.first, clip_start: *clip_start, tickrate: track.tickrate })
+    }
+
+    fn follows(&self) -> Result<Vec<Follow<'_>>> {
+        (0..self.tracks.len()).map(|k| self.follow(k)).collect()
+    }
+
+    /// Where runner k's feet are at the clip's time `t`, from its recorded ticks.
+    pub(super) fn feet(&self, k: usize, t: f64) -> Result<[f64; 3]> {
+        let f = self.follow(k)?;
+        let x = (f.clip_start - f.first as f64 + t * f.tickrate).clamp(0.0, (f.pos.len().max(1) - 1) as f64);
+        let (i, u) = (x.floor() as usize, x.fract());
+        let j = (i + 1).min(f.pos.len() - 1);
+        Ok([0, 1, 2].map(|c| f.pos[i][c] + (f.pos[j][c] - f.pos[i][c]) * u))
     }
 
     pub(super) fn rate(&self) -> f64 {
-        self.track.tickrate
+        self.tracks[0].0.tickrate
     }
 
     /// The tick (replay frame or demo tick) of the clip's time `t`.
@@ -55,23 +72,23 @@ pub(super) fn prepare(s: &mut Session, job_file: &Path) -> Result<Clip> {
     settings.camera = Camera { keys: vec![CameraKey::new(0.0, Preset::Chase)] };
     settings.speed = Speed::default();
     let plan = crate::jobs::run::check_job(s, &job, &settings)?;
-    let (track, entity) = match &plan {
+    let (tracks, entity) = match &plan {
         Plan::Replay(p) => {
-            let bytes = std::fs::read(&p.input).map_err(|e| RenderError::io(Kind::NotAReplay, "the replay", e))?;
-            let t =
-                Track::from_replay(&bytes, p.start_frame as i64).map_err(|e| RenderError::new(Kind::NotAReplay, e))?;
+            let t = crate::replay::race::tracks(p).map_err(|e| RenderError::new(Kind::NotAReplay, e))?;
             (t, crate::replay::render::BOT_ENTITY)
         }
         Plan::Demo(p) => {
             let demo = Demo::open(&p.input).map_err(|e| RenderError::new(Kind::NotADemo, e))?;
             let t = Track::from_demo(&demo, p.start, p.end, p.follow_entity)
                 .map_err(|e| RenderError::new(Kind::NotADemo, e))?;
-            (t, p.camera_entity.ok_or_else(|| RenderError::new(Kind::NoPlayer, "no player to follow in this demo"))?)
+            let entity =
+                p.camera_entity.ok_or_else(|| RenderError::new(Kind::NoPlayer, "no player to follow in this demo"))?;
+            (vec![crate::overlay::data::one_follow(t)], entity)
         }
         Plan::Momentum(_) => return Err(bad("the live camera doesn't work in Momentum Mod yet".into())),
     };
     let length = plan.seconds();
-    Ok(Clip { plan, settings, length, track, entity })
+    Ok(Clip { plan, settings, length, tracks, entity })
 }
 
 impl Clip {
@@ -97,7 +114,7 @@ pub(super) fn write_files(
     let own = Camera { keys: vec![CameraKey::new(0.0, Preset::FirstPerson)] };
     let camera = &camera.with_freezes(speed);
     let camera = if camera.is_on() { camera } else { &own };
-    let text = crate::camera::path::path_file(camera, &timeline, &clip.follow()?, clip.entity, video_len);
+    let text = crate::camera::path::path_file(camera, &timeline, &clip.follows()?, clip.entity, video_len);
     let io = |e| RenderError::io(Kind::Output, "the live camera file", e);
     let (cam, spd) = (dir.join("camera.txt"), dir.join("speed.txt"));
     std::fs::write(&cam, text).map_err(io)?;

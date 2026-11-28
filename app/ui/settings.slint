@@ -279,17 +279,20 @@ export component SettingsColumn inherits Rectangle {
                     for o[i] in [
                         { name: "Speed", help: "" },
                         { name: "Keys", help: AppState.clip-info.kind == 2 ? "SourceTV demos don’t record keys" : "" },
-                        { name: "Timer", help: AppState.clip-info.kind == 0 ? "Run time from the replay" : "Time since the clip started" }]: SettingRow {
+                        { name: "Timer", help: AppState.clip-info.kind == 0 ? "Run time from the replay" : "Time since the clip started" },
+                        { name: "Gap", help: "Behind the leader at the same place" }]: SettingRow {
+                        visible: i != 3 || AppState.race-row;
+                        height: i != 3 || AppState.race-row ? self.preferred-height : 0px;
                         label: o.name;
                         help: o.help;
-                        changed: AppState.ch(10 + i);
-                        reset => { AppState.reset-field(10 + i); }
-                        EditLink { clicked => { AppState.page = i + 1; } }
+                        changed: AppState.ch(i == 3 ? 37 : 10 + i);
+                        reset => { AppState.reset-field(i == 3 ? 37 : 10 + i); }
+                        EditLink { clicked => { AppState.page = i == 3 ? 11 : i + 1; } }
                         Toggle {
                             y: (Theme.row-h - self.height) / 2;
                             enabled: i != 1 || AppState.clip-info.kind != 2;
-                            on: i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on;
-                            toggled => { AppState.ov-set(i, "on", (i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on) ? 0 : 1, true); }
+                            on: i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : i == 3 ? AppState.settings.gap.on : AppState.settings.timer.on;
+                            toggled => { AppState.ov-set(i, "on", (i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : i == 3 ? AppState.settings.gap.on : AppState.settings.timer.on) ? 0 : 1, true); }
                         }
                     }
                     HorizontalLayout {
@@ -398,10 +401,10 @@ export component SettingsColumn inherits Rectangle {
         }
         // ---- an overlay's own page
         OverlayPage {
-            x: AppState.page >= 1 && AppState.page <= 3 ? 0 : parent.width;
+            x: (AppState.page >= 1 && AppState.page <= 3) || AppState.page == 11 ? 0 : parent.width;
             width: parent.width;
             height: parent.height;
-            opacity: AppState.page >= 1 && AppState.page <= 3 ? 1 : 0;
+            opacity: (AppState.page >= 1 && AppState.page <= 3) || AppState.page == 11 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- a Look effect's own page

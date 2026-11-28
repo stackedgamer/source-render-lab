@@ -50,6 +50,17 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
             return Err(bad("camera and speed keys don't work in Momentum Mod yet"));
         }
     }
+    let runners = job.race.len().max(1);
+    if let Some(k) = settings.camera.keys.iter().map(|k| k.runner()).find(|&k| k >= runners) {
+        return Err(bad(&format!(
+            "a camera key follows runner {}, but there {} {runners}",
+            k + 1,
+            if runners == 1 { "is" } else { "are" }
+        )));
+    }
+    if let Some(g) = settings.overlays.gap.as_ref().filter(|g| g.against > runners) {
+        return Err(bad(&format!("the gap overlay is against runner {}, but there are {runners}", g.against)));
+    }
     let shavit = matches!(input_kind(input)?, InputKind::Replay) && !crate::replay::file::is_momentum(input);
     if !job.race.is_empty() && !shavit {
         return Err(bad("\"replays\" are shavit replays (.replay) for now"));

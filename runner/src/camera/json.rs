@@ -3,9 +3,9 @@
 use super::{round, Camera, CameraKey, Hold, Preset};
 use serde_json::{Map, Value};
 
-const FIELDS: [&str; 16] = [
+const FIELDS: [&str; 17] = [
     "t", "freeze", "preset", "distance", "height", "angle", "turns", "fov", "smooth", "hold", "yaw", "pitch", "roll",
-    "x", "y", "z",
+    "x", "y", "z", "follow",
 ];
 
 impl Camera {
@@ -49,6 +49,19 @@ impl Camera {
                 return Err(format!("{at} needs \"t\" (seconds into the clip)"));
             }
             let place = 65536.0;
+            // "follow": the runner's place in "replays", from 1.
+            let follow = match o.get("follow") {
+                None => None,
+                Some(v) => match v.as_u64() {
+                    Some(n) if (1..=crate::replay::race::MAX_RUNNERS as u64).contains(&n) => Some(n as usize - 1),
+                    _ => {
+                        return Err(format!(
+                            "{at}: \"follow\" is a runner's place in \"replays\", 1-{} (got {v})",
+                            crate::replay::race::MAX_RUNNERS
+                        ))
+                    }
+                },
+            };
             let key = CameraKey {
                 t,
                 freeze: num("freeze", 0.0, 0.0, super::speed::LONGEST_FREEZE)?,
@@ -64,6 +77,7 @@ impl Camera {
                 pitch: num("pitch", 0.0, -180.0, 180.0)?,
                 roll: num("roll", 0.0, -180.0, 180.0)?,
                 pos: [num("x", 0.0, -place, place)?, num("y", 0.0, -place, place)?, num("z", 0.0, -place, place)?],
+                follow,
             };
             for name in o.keys() {
                 if !FIELDS.contains(&name.as_str()) && !name.starts_with('_') {
@@ -88,6 +102,9 @@ impl Camera {
                 o.insert("freeze".into(), round(k.freeze, 1000.0).into());
             }
             o.insert("preset".into(), k.preset.name().into());
+            if let Some(f) = k.follow {
+                o.insert("follow".into(), (f + 1).into());
+            }
             let d = CameraKey::new(0.0, k.preset);
             let put = |o: &mut Map<String, Value>, name: &str, v: f64, default: f64| {
                 // Rounded first, so a hair off the default (and -0) isn't written.
@@ -154,6 +171,11 @@ mod tests {
         assert_eq!(Speed::from_json(&speed).unwrap().to_json(), speed);
         assert!(Camera::from_json(&json!([{"t": 0, "preset": "chase", "fov": 200}])).is_err());
         assert!(Camera::from_json(&json!([{"t": 0, "preset": "chase", "zoom": 2}])).unwrap_err().contains("zoom"));
+        let follows = json!([{"t": 0.0, "preset": "chase", "follow": 2}, {"t": 1.0, "preset": "chase"}]);
+        let c = Camera::from_json(&follows).unwrap();
+        assert_eq!((c.keys[0].follow, c.keys[1].runner(), c.follows_others()), (Some(1), 0, true));
+        assert_eq!(c.to_json(), follows);
+        assert!(Camera::from_json(&json!([{"t": 0, "preset": "chase", "follow": 0}])).unwrap_err().contains("1-8"));
     }
 
     #[test]

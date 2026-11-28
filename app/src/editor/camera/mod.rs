@@ -395,7 +395,24 @@ pub(crate) fn wire(ui: &AppWindow) {
                 }
                 if let Some(Sel::Shot(i)) = p.sel {
                     if let Some(s) = p.shots.get_mut(i) {
+                        let follow = s.a.follow;
                         (s.a, s.b, s.mid) = (kind.key(s.from), kind.key(s.to), vec![]);
+                        (s.a.follow, s.b.follow) = (follow, follow);
+                    }
+                }
+            });
+        }
+    });
+    let w = weak.clone();
+    ui.camera().on_set_follow(move |k| {
+        if let Some(ui) = w.upgrade() {
+            change(&ui, |p| {
+                if let Some(Sel::Shot(i)) = p.sel {
+                    if let Some(s) = p.shots.get_mut(i) {
+                        let follow = Some(k.max(0) as usize);
+                        for key in std::iter::once(&mut s.a).chain(std::iter::once(&mut s.b)).chain(s.mid.iter_mut()) {
+                            key.follow = follow;
+                        }
                     }
                 }
             });

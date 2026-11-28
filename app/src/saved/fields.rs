@@ -79,7 +79,8 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
         put("overlay_output", pick(&Output::NAMES.map(Value::from), s.overlay_output));
     }
     let mut ov = Map::new();
-    for (bit, w, o) in [(10, Which::Speed, &s.speed), (11, Which::Keys, &s.keys), (12, Which::Timer, &s.timer)] {
+    for (w, o) in [(Which::Speed, &s.speed), (Which::Keys, &s.keys), (Which::Timer, &s.timer), (Which::Gap, &s.gap)] {
+        let bit = crate::overlays::overlay_bit(w);
         if has(bit) {
             let mut v = style_of(o).to_json(w);
             v["on"] = o.on.into();
@@ -221,7 +222,7 @@ pub(super) fn read_settings(m: &Map<String, Value>, base: &Settings, problems: &
                         match read_overlay(w, x) {
                             Ok(ov) => {
                                 *crate::overlays::overlay_mut(&mut s, w as i32) = ov;
-                                bits |= 1 << (10 + w as u32);
+                                bits |= 1u64 << crate::overlays::overlay_bit(w);
                             }
                             Err(e) => problems.push(e),
                         }

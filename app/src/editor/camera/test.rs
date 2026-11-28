@@ -24,6 +24,7 @@ pub(crate) fn step(ui: &AppWindow, arg: &str) {
         }
         "value" => s.invoke_set_value(at(0) as i32, at(1), true),
         "kind" => s.invoke_set_kind(at(0) as i32),
+        "follow" => s.invoke_set_follow(at(0) as i32),
         "delete" => s.invoke_delete(),
         "delete-key" => s.invoke_delete_key(),
         "clear" => s.invoke_clear_all(),

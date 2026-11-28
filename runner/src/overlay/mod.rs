@@ -1,11 +1,13 @@
-// Overlays drawn over the video (speed, keys, timer): their settings, as job files and the app give them.
+// Overlays drawn over the video (speed, keys, timer, a race's gap): their settings, as job files and the app give them.
 
 pub mod data;
 pub mod draw;
 pub mod feed;
 mod fonts;
+pub mod gap;
 pub mod paint;
 mod prims;
+pub mod race;
 pub mod text;
 
 use serde_json::{json, Map, Value};
@@ -50,13 +52,15 @@ pub enum Which {
     Speed,
     Keys,
     Timer,
+    /// A race: the followed runner's time behind the leader (or a chosen runner) at the same place.
+    Gap,
 }
 
 impl Which {
-    pub const ALL: [Which; 3] = [Which::Speed, Which::Keys, Which::Timer];
+    pub const ALL: [Which; 4] = [Which::Speed, Which::Keys, Which::Timer, Which::Gap];
 
     pub fn name(self) -> &'static str {
-        ["speed", "keys", "timer"][self as usize]
+        ["speed", "keys", "timer", "gap"][self as usize]
     }
 
     /// The looks each can take; the first is the default.
@@ -65,6 +69,7 @@ impl Which {
             Which::Speed => &["number", "bar", "gain"],
             Which::Keys => &["boxes", "minimal"],
             Which::Timer => &["number"],
+            Which::Gap => &["coloured", "plain"],
         }
     }
 }
@@ -104,6 +109,8 @@ pub struct Style {
     /// The centre, as a share of the video's width and height.
     pub x: f32,
     pub y: f32,
+    /// Gap: against whom, by place in the job's `replays` from 1; 0 the leader (the followed runner leading: the next).
+    pub against: usize,
 }
 
 impl Style {
@@ -121,11 +128,13 @@ impl Style {
             units: true,
             x: 0.5,
             y: 0.62,
+            against: 0,
         };
         match w {
             Which::Speed => base,
             Which::Keys => Style { outline: false, x: 0.12, y: 0.8, ..base },
             Which::Timer => Style { backdrop: Backdrop::Box, outline: false, y: 0.1, ..base },
+            Which::Gap => Style { backdrop: Backdrop::Box, outline: false, y: 0.17, ..base },
         }
     }
 
@@ -157,6 +166,20 @@ impl Style {
             "outline" => self.outline = v.as_bool().ok_or_else(|| bad("true or false"))?,
             "opacity" => self.opacity = number(0.1, 1.0)?,
             "units" if w == Which::Speed => self.units = v.as_bool().ok_or_else(|| bad("true or false"))?,
+            "against" if w == Which::Gap => {
+                self.against = match v.as_str() {
+                    Some("leader") => 0,
+                    _ => match v.as_u64() {
+                        Some(n) if (1..=crate::replay::race::MAX_RUNNERS as u64).contains(&n) => n as usize,
+                        _ => {
+                            return Err(bad(&format!(
+                                "\"leader\" or a runner's place, 1-{}",
+                                crate::replay::race::MAX_RUNNERS
+                            )))
+                        }
+                    },
+                }
+            }
             "x" => self.x = number(0.0, 1.0)?,
             "y" => self.y = number(0.0, 1.0)?,
             _ => return Err(format!("\"overlays\": {name} has no \"{key}\" (it has {})", STYLE_KEYS.join(", "))),
@@ -182,12 +205,15 @@ impl Style {
         if w == Which::Speed {
             j["units"] = json!(self.units);
         }
+        if w == Which::Gap {
+            j["against"] = if self.against == 0 { json!("leader") } else { json!(self.against) };
+        }
         j
     }
 }
 
-const STYLE_KEYS: [&str; 11] =
-    ["style", "font", "size", "color", "background", "darkness", "outline", "opacity", "units", "x", "y"];
+const STYLE_KEYS: [&str; 12] =
+    ["style", "font", "size", "color", "background", "darkness", "outline", "opacity", "units", "x", "y", "against"];
 
 /// "#RRGGBB", "RRGGBB" or "#RGB".
 pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
@@ -206,6 +232,7 @@ pub struct Overlays {
     pub speed: Option<Style>,
     pub keys: Option<Style>,
     pub timer: Option<Style>,
+    pub gap: Option<Style>,
 }
 
 impl Overlays {
@@ -214,6 +241,7 @@ impl Overlays {
             Which::Speed => self.speed.as_ref(),
             Which::Keys => self.keys.as_ref(),
             Which::Timer => self.timer.as_ref(),
+            Which::Gap => self.gap.as_ref(),
         }
     }
 
@@ -222,6 +250,7 @@ impl Overlays {
             Which::Speed => &mut self.speed,
             Which::Keys => &mut self.keys,
             Which::Timer => &mut self.timer,
+            Which::Gap => &mut self.gap,
         }
     }
 
@@ -232,7 +261,7 @@ impl Overlays {
     /// Whether they can be drawn here (their fonts are installed).
     pub fn check(&self) -> Result<(), String> {
         if self.any() {
-            draw::Painter::new(self, 1280, 720, true, true)?;
+            draw::Painter::new(self, 1280, 720, draw::Has::ALL)?;
         }
         Ok(())
     }
@@ -249,7 +278,7 @@ impl Overlays {
             let w = Which::ALL
                 .into_iter()
                 .find(|w| w.name() == k)
-                .ok_or_else(|| format!("\"overlays\": no overlay \"{k}\" (speed, keys, timer)"))?;
+                .ok_or_else(|| format!("\"overlays\": no overlay \"{k}\" (speed, keys, timer, gap)"))?;
             let fields: Map<String, Value> = match x {
                 Value::Bool(false) => continue,
                 Value::Bool(true) => Map::new(),
@@ -299,5 +328,11 @@ mod tests {
         assert_eq!(Overlays::from_json(&faded.to_json()).unwrap(), faded);
         assert!(Overlays::from_json(&json!({"timer": {"units": false}})).is_err());
         assert!(Overlays::from_json(&json!({"keys": {"opacity": 0}})).unwrap_err().contains("0.1-1"));
+        let gap = Overlays::from_json(&json!({"gap": {"against": 2, "style": "plain"}})).unwrap();
+        assert_eq!(gap.gap.as_ref().map(|g| (g.against, g.style)), Some((2, 1)));
+        assert_eq!(Overlays::from_json(&gap.to_json()).unwrap(), gap);
+        assert_eq!(Overlays::from_json(&json!({"gap": true})).unwrap().gap.unwrap().against, 0);
+        assert!(Overlays::from_json(&json!({"gap": {"against": 9}})).unwrap_err().contains("leader"));
+        assert!(Overlays::from_json(&json!({"timer": {"against": 2}})).is_err());
     }
 }

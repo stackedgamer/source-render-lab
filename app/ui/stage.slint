@@ -256,6 +256,23 @@ export component Stage inherits Rectangle {
                 stroke-width: 1.5px * stage.k * AppState.settings.timer.size;
             }
         }
+        // ---- a race's gap (behind the leader: red, as in the video)
+        if AppState.race-row: OverlayFrame {
+            ov: AppState.settings.gap; k: stage.k; stage-w: stage.width; stage-h: stage.height;
+            picked => { AppState.page = 11; }
+            moved-to(x, y) => { AppState.ov-set(3, "x", x, false); AppState.ov-set(3, "y", y, false); }
+            dropped => { AppState.ov-set(3, "x", Math.abs(AppState.settings.gap.x - 0.5) < 0.012 ? 0.5 : AppState.settings.gap.x, true); }
+            Text {
+                text: "+0.12";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.gap.font);
+                font-weight: 700;
+                font-size: 26px * AppState.settings.gap.size * stage.k;
+                color: AppState.settings.gap.style == 0 ? Theme.err : AppState.settings.gap.color;
+                stroke: AppState.settings.gap.outline ? #000000b0 : transparent;
+                stroke-width: 1.5px * stage.k * AppState.settings.gap.size;
+            }
+        }
         }
     }
 }

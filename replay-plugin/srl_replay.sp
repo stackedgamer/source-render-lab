@@ -164,7 +164,8 @@ public void OnPluginStart()
 	RegServerCmd("srl_replay_status", Cmd_Status, "srl_replay_status: playback progress against game time");
 	RegServerCmd("srl_replay_bot_team", Cmd_BotTeam, "srl_replay_bot_team: make the bots join a team this map has spawn points for (run before they're added)");
 	RegServerCmd("srl_replay_line_up", Cmd_LineUp, "srl_replay_line_up <tick> [tick ...]: each runner's recorded tick at the race's start (after srl_replay_load)");
-	RegServerCmd("srl_replay_ghost_look", Cmd_GhostLook, "srl_replay_ghost_look <runner 2-8> <r> <g> <b> <alpha>: how another runner is drawn");
+	RegServerCmd("srl_replay_ghost_look", Cmd_GhostLook, "srl_replay_ghost_look <runner 1-8> <r> <g> <b> <alpha>: how a runner is drawn see-through (1: the followed one)");
+	RegServerCmd("srl_replay_observe", Cmd_Observe, "srl_replay_observe [<tick> <runner> ...]: from these recorded ticks of the followed run, the player watches that runner");
 	g_MovieDelay = CreateConVar("srl_replay_movie_delay", "0", "Server ticks after an armed playback starts that its command (the movie) runs", _, true, 0.0);
 	g_Weapon = CreateConVar("srl_replay_weapon", "", "Empty: the bot never attacks or reloads (no weapon sounds). A weapon (usp, deagle, knife, ...): the bot holds it");
 	g_WeaponFire = CreateConVar("srl_replay_weapon_fire", "0", "1: with srl_replay_weapon, the bot gets the recorded attack and reload buttons and its clip is kept full (booster maps)", _, true, 0.0, true, 1.0);
@@ -517,9 +518,17 @@ bool Begin(int first)
 	SetEntityMoveType(g_Bot, MOVETYPE_NOCLIP);
 	TeleportEntity(g_Bot, pos, ang, view_as<float>({0.0, 0.0, 0.0}));
 	EquipWeapon();
+	if (g_FirstPainted)
+	{
+		PaintWith(g_Bot, g_FirstColour);
+	}
 	SpectateBot();
 	HideMenus();
 	PlaceGhosts(first);
+	if (g_Observes > 0)
+	{
+		SpectateBot();  // a ghost's bot, now placed
+	}
 	return true;
 }
 
@@ -655,9 +664,10 @@ void HideMenus()
 	}
 }
 
-// Every human watches the bot in first person.
+// Every human watches a bot in first person: the followed one, or another (srl_replay_observe).
 void SpectateBot()
 {
+	int bot = ObservedBot();
 	for (int i = 1; i <= MaxClients; i++)
 	{
 		if (!IsClientInGame(i) || IsFakeClient(i))
@@ -668,10 +678,10 @@ void SpectateBot()
 		{
 			ChangeClientTeam(i, 1);
 		}
-		if (GetEntPropEnt(i, Prop_Send, "m_hObserverTarget") != g_Bot || GetEntProp(i, Prop_Send, "m_iObserverMode") != 4)
+		if (GetEntPropEnt(i, Prop_Send, "m_hObserverTarget") != bot || GetEntProp(i, Prop_Send, "m_iObserverMode") != 4)
 		{
 			SetEntProp(i, Prop_Send, "m_iObserverMode", 4); // in-eye
-			SetEntPropEnt(i, Prop_Send, "m_hObserverTarget", g_Bot);
+			SetEntPropEnt(i, Prop_Send, "m_hObserverTarget", bot);
 		}
 	}
 }

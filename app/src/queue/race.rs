@@ -94,6 +94,44 @@ impl Item {
         list.into()
     }
 
+    /// A runner's place in the race's list as the job's (`replays`, from 0); None: the followed one.
+    pub(crate) fn job_place(&self, list: Option<usize>) -> Option<usize> {
+        let k = list?;
+        self.job_order().iter().position(|&j| j == k)
+    }
+
+    /// The job's place back as the list's.
+    pub(crate) fn list_place(&self, job: Option<usize>) -> Option<usize> {
+        job.and_then(|k| self.job_order().get(k).copied())
+    }
+
+    /// Camera keys as the job has them: whom each follows by the job's place (the app keeps the list's).
+    pub(crate) fn job_camera(&self, c: &srl_runner::camera::Camera) -> srl_runner::camera::Camera {
+        let mut c = c.clone();
+        for k in &mut c.keys {
+            k.follow = if self.is_race() { self.job_place(k.follow) } else { None };
+        }
+        c
+    }
+
+    /// The gap overlay's runner (the list's place from 1; 0 the leader) as the job's.
+    pub(crate) fn job_against(&self, list: usize) -> usize {
+        list.checked_sub(1).and_then(|k| self.job_place(Some(k))).map_or(0, |j| j + 1)
+    }
+
+    /// Runner `k` left the list: keys following it follow the followed one, the later ones move up.
+    fn forget_runner(&mut self, k: usize) {
+        for path in &mut self.paths {
+            for key in &mut path.keys.camera.keys {
+                key.follow = match key.follow {
+                    Some(f) if f == k => None,
+                    Some(f) if f > k => Some(f - 1),
+                    f => f,
+                };
+            }
+        }
+    }
+
     /// Its offsets in the job's order (for the open game).
     pub(crate) fn offsets(&self) -> Vec<f64> {
         self.job_order().into_iter().map(|k| self.race[k].offset_ms).collect()
@@ -288,6 +326,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                     return false;
                 }
                 it.race.remove(k);
+                it.forget_runner(k);
                 if it.followed > k {
                     it.followed -= 1;
                 }
@@ -391,6 +430,14 @@ mod tests {
         assert_eq!(j[0]["file"], "/data/b.replay");
         assert_eq!(j[2]["offset"], 120.0);
         assert_eq!(j[1]["colour"], "#ff4646");
+        // Whom shots follow and the gap's runner: the list's places in the app, the job's in the job.
+        let keys = srl_runner::camera::Camera::from_json(&serde_json::json!([
+            {"t": 0, "preset": "chase"}, {"t": 1, "preset": "chase", "follow": 1}, {"t": 2, "preset": "chase", "follow": 3}
+        ]))
+        .unwrap();
+        let follows: Vec<Option<usize>> = it.job_camera(&keys).keys.iter().map(|k| k.follow).collect();
+        assert_eq!(follows, vec![None, Some(1), Some(2)]);
+        assert_eq!((it.job_against(0), it.job_against(2), it.list_place(Some(1))), (0, 1, Some(0)));
     }
 
     #[test]

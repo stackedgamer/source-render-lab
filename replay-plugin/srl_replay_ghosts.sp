@@ -13,6 +13,12 @@
 // (srl_replay_ghost_vanish); a run made from a demo has no frames after, so
 // that is its last. They play on when the followed run has finished, which
 // then stands on its last frame.
+//
+// With camera keys following other runners (docs/race.md), the followed run
+// is painted too (srl_replay_ghost_look 1: the clock draws whom the camera
+// follows solid), and the player watches whichever runner's own view the
+// camera shows (srl_replay_observe: from which of the followed run's recorded
+// ticks each runner).
 int g_Ghosts;
 ArrayList g_GhostFrames[MAX_RUNNERS - 1];
 ArrayList g_GhostSteps[MAX_RUNNERS - 1];  // their footsteps (BuildSteps), only with srl_replay_ghost_sound
@@ -26,6 +32,12 @@ int g_GhostBot[MAX_RUNNERS - 1];        // its bot (client), 0 until placed
 int g_GhostColour[MAX_RUNNERS - 1][4];  // r, g, b, alpha (srl_replay_ghost_look)
 ConVar g_GhostSound;
 ConVar g_GhostVanish;
+int g_FirstColour[4];  // the followed run's look, with g_FirstPainted
+bool g_FirstPainted;
+#define MAX_OBSERVES 64
+float g_ObserveAt[MAX_OBSERVES];  // the followed run's recorded tick from which...
+int g_ObserveRunner[MAX_OBSERVES]; // ...the player watches this runner (1 the followed one)
+int g_Observes;
 
 #define EF_NODRAW 32
 #define GHOST_SEED 100003  // sets each runner's random footstep picks apart
@@ -40,6 +52,8 @@ void LoadGhosts(int args)
 		g_GhostBot[g] = 0;
 	}
 	g_Ghosts = 0;
+	g_FirstPainted = false;
+	g_Observes = 0;
 	for (int arg = 2; arg <= args; arg++)
 	{
 		char path[PLATFORM_MAX_PATH], map[PLATFORM_MAX_PATH];
@@ -98,22 +112,69 @@ Action Cmd_LineUp(int args)
 
 Action Cmd_GhostLook(int args)
 {
-	int g = args == 5 ? GetCmdArgInt(1) - 2 : -1;
-	if (g < 0 || g >= g_Ghosts)
+	int g = args == 5 ? GetCmdArgInt(1) - 2 : -2;
+	if (g < -1 || g >= g_Ghosts)
 	{
-		PrintToServer("[srl_replay] usage: srl_replay_ghost_look <runner 2-%d> <r> <g> <b> <alpha>", g_Ghosts + 1);
+		PrintToServer("[srl_replay] usage: srl_replay_ghost_look <runner 1-%d> <r> <g> <b> <alpha>", g_Ghosts + 1);
+		return Plugin_Handled;
+	}
+	int colour[4];
+	for (int k = 0; k < 4; k++)
+	{
+		int v = GetCmdArgInt(k + 2);
+		colour[k] = v < 0 ? 0 : (v > 255 ? 255 : v);
+	}
+	if (g == -1)
+	{
+		for (int k = 0; k < 4; k++)
+		{
+			g_FirstColour[k] = colour[k];
+		}
+		g_FirstPainted = true;
+		if (g_Bot > 0 && IsClientInGame(g_Bot))
+		{
+			PaintWith(g_Bot, g_FirstColour);
+		}
 		return Plugin_Handled;
 	}
 	for (int k = 0; k < 4; k++)
 	{
-		int v = GetCmdArgInt(k + 2);
-		g_GhostColour[g][k] = v < 0 ? 0 : (v > 255 ? 255 : v);
+		g_GhostColour[g][k] = colour[k];
 	}
 	if (g_GhostBot[g] > 0 && IsClientInGame(g_GhostBot[g]))
 	{
 		Paint(g_GhostBot[g], g);
 	}
 	return Plugin_Handled;
+}
+
+// srl_replay_observe [<tick> <runner> ...]: from each of the followed run's
+// recorded ticks (rising), the player watches that runner (1 the followed
+// one); none: the followed one throughout.
+Action Cmd_Observe(int args)
+{
+	g_Observes = 0;
+	for (int a = 1; a + 1 <= args && g_Observes < MAX_OBSERVES; a += 2)
+	{
+		g_ObserveAt[g_Observes] = GetCmdArgFloat(a);
+		g_ObserveRunner[g_Observes] = GetCmdArgInt(a + 1);
+		g_Observes++;
+	}
+	PrintToServer("[srl_replay] the player watches %d runner change%s", g_Observes, g_Observes == 1 ? "" : "s");
+	SpectateBot();
+	return Plugin_Handled;
+}
+
+// The bot the player watches now (srl_replay_observe), on the followed run's playhead.
+int ObservedBot()
+{
+	int runner = 1;
+	for (int i = 0; i < g_Observes && g_ObserveAt[i] <= g_Playhead + 0.001; i++)
+	{
+		runner = g_ObserveRunner[i];
+	}
+	int bot = runner >= 2 && runner - 2 < g_Ghosts ? g_GhostBot[runner - 2] : g_Bot;
+	return bot > 0 && IsClientInGame(bot) ? bot : g_Bot;
 }
 
 // The followed run's playhead is `first`: each ghost on the same moment of
@@ -175,6 +236,11 @@ void GhostWeapon(int bot)
 // See-through in its colour (render mode 1, kRenderTransColor), body and weapon.
 void Paint(int bot, int g)
 {
+	PaintWith(bot, g_GhostColour[g]);
+}
+
+void PaintWith(int bot, const int colour[4])
+{
 	int active = GetEntPropEnt(bot, Prop_Send, "m_hActiveWeapon");
 	for (int k = 0; k < 2; k++)
 	{
@@ -184,7 +250,7 @@ void Paint(int bot, int g)
 			continue;
 		}
 		SetEntityRenderMode(entity, RENDER_TRANSCOLOR);
-		SetEntityRenderColor(entity, g_GhostColour[g][0], g_GhostColour[g][1], g_GhostColour[g][2], g_GhostColour[g][3]);
+		SetEntityRenderColor(entity, colour[0], colour[1], colour[2], colour[3]);
 	}
 }
 
@@ -287,6 +353,12 @@ void GhostGround(int client)
 // The followed runner, finished while others play on: stands on its last frame.
 Action StandAtEnd(int client, int &buttons, float vel[3])
 {
+	// The playhead runs on, for whom the player watches.
+	if (!g_Hold)
+	{
+		g_Playhead += PlayheadStep();
+	}
+	SpectateBot();
 	float pos[3], ang[3];
 	PoseAt(g_Frames, float(g_Frames.Length - 1), pos, ang);
 	MoveTo(client, pos, ang);

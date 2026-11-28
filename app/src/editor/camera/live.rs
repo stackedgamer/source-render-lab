@@ -92,14 +92,39 @@ pub(super) fn wire(ui: &AppWindow) {
 
 type Cmd = srl_runner::live::Command;
 
-/// The page's keys now, the playhead, the run's length, and how far into a freeze at the playhead.
+/// The page's keys now (whom they follow as the job's places), the playhead, the run's length, and how far
+/// into a freeze at the playhead.
 fn keys() -> Option<(Camera, Speed, f64, f64, f64)> {
     PAGE.with(|p| {
         let p = p.borrow();
         let p = p.as_ref()?;
         let (at, into) = p.at();
-        Some((p.camera(), super::slow::speed(&p.sections), at, p.run, into))
+        let camera = with_item(p.item, |it| it.job_camera(&p.camera()))?;
+        Some((camera, super::slow::speed(&p.sections), at, p.run, into))
     })
+}
+
+/// The page's queue item, if it is still there.
+fn with_item<T>(id: u64, f: impl FnOnce(&crate::queue::Item) -> T) -> Option<T> {
+    APP.with(|a| a.borrow().items.iter().find(|it| it.id == id).map(f))
+}
+
+/// A race: whom a key made at the playhead follows, as the job's place: the shot under it, or the one before.
+fn runner_here() -> usize {
+    PAGE.with(|p| {
+        let p = p.borrow();
+        let p = p.as_ref()?;
+        let shot = p.shots.iter().rev().find(|s| s.from <= p.head + 1e-6)?;
+        with_item(p.item, |it| it.job_place(shot.a.follow)).flatten()
+    })
+    .unwrap_or(0)
+}
+
+/// A key from the game, whom it follows back as the race list's place.
+fn listed(key: CameraKey) -> CameraKey {
+    let item = PAGE.with(|p| p.borrow().as_ref().map(|p| p.item));
+    let follow = item.and_then(|id| with_item(id, |it| it.list_place(key.follow)).flatten());
+    CameraKey { follow, ..key }
 }
 
 /// Where the game window goes, in screen pixels: right of the app if it fits on its screen, else left of it,
@@ -396,7 +421,7 @@ fn set_key(ui: &AppWindow) {
         }
         let Some((_, _, at, _, _)) = keys() else { return };
         let hold = [Hold::Player, Hold::Tripod, Hold::Still][HOLD.get().clamp(0, 2) as usize];
-        send(ui, Cmd::MakeKey { hold, at });
+        send(ui, Cmd::MakeKey { hold, at, runner: runner_here() });
     }
 }
 
@@ -411,7 +436,8 @@ fn change_hold(ui: &AppWindow, h: i32) {
         let s = p.shots.get(i).filter(|s| s.kind() == Kind::Free)?;
         let key = free::key(s, free::nearest(s, p.head)).clone();
         // The game works on the run's time: a key in a freeze as its moment and seconds into it.
-        super::lane::job(Camera { keys: vec![key] }, &p.sections).keys.pop()
+        let key = super::lane::job(Camera { keys: vec![key] }, &p.sections).keys.pop()?;
+        with_item(p.item, |it| it.job_camera(&Camera { keys: vec![key] }).keys.pop()).flatten()
     });
     let Some(key) = key.filter(|k| k.hold != hold) else { return };
     if !ready() {
@@ -519,6 +545,7 @@ fn event(weak: &Weak<AppWindow>, e: srl_runner::live::Event) {
         Event::KeyPressed => set_key(&ui),
         Event::Pressed(k, shift) => pressed(&ui, k, shift),
         Event::Key(key) => {
+            let key = listed(key);
             change(&ui, |p| {
                 // At the playhead, in lane time (in a freeze: a key in it like any other).
                 let key = CameraKey { t: p.head, freeze: 0.0, ..key };
@@ -531,6 +558,7 @@ fn event(weak: &Weak<AppWindow>, e: srl_runner::live::Event) {
             crate::toast::toast_for(&ui, "Key set · step on and fly again for the next", 2500);
         }
         Event::KeyChanged(key) => {
+            let key = listed(key);
             change(&ui, |p| {
                 let key = super::lane::of_job(&Camera { keys: vec![key] }, &p.sections).keys.remove(0);
                 let len = p.lane_len();

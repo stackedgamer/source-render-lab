@@ -135,7 +135,7 @@ fn feet_at(f: &Follow, game: f64) -> [f64; 3] {
     if f.pos.is_empty() {
         return [0.0; 3];
     }
-    let x = ((f.clip_start - f.first) as f64 + game * f.tickrate).clamp(0.0, (f.pos.len() - 1) as f64);
+    let x = (f.clip_start - f.first as f64 + game * f.tickrate).clamp(0.0, (f.pos.len() - 1) as f64);
     let (i, u) = (x.floor() as usize, x.fract());
     let j = (i + 1).min(f.pos.len() - 1);
     [0, 1, 2].map(|c| f.pos[i][c] + (f.pos[j][c] - f.pos[i][c]) * u)
@@ -173,7 +173,13 @@ mod tests {
 
     /// Where the camera file puts the camera at 1.5 s for key `k` (the feet drawn at `feet`): place, angles, roll, fov.
     fn shown_at(follow: &Follow, k: &CameraKey, feet: [f64; 3]) -> ([f64; 3], [f64; 2], f64, f64) {
-        let f = path_file(&Camera { keys: vec![k.clone()] }, &Speed::default().timeline(3.0), follow, 2, 3.0);
+        let f = path_file(
+            &Camera { keys: vec![k.clone()] },
+            &Speed::default().timeline(3.0),
+            std::slice::from_ref(follow),
+            2,
+            3.0,
+        );
         let l = line(&f, "1.5000 ");
         // The offset plus the feet by the world share; a tripod aims at the player and turns by the look.
         let w = if k.hold == Hold::Player { 0.0 } else { l[8] };
@@ -198,7 +204,7 @@ mod tests {
     fn a_key_from_the_viewfinder_shows_that_view() {
         // Moving along +y at 1000 u/s; at 1.5 s the feet are at y 1500.
         let pos: Vec<[f64; 3]> = (0..400).map(|t| [0.0, t as f64 * 10.0, 0.0]).collect();
-        let follow = Follow { pos: &pos, first: 0, clip_start: 0, tickrate: 100.0 };
+        let follow = Follow { pos: &pos, first: 0, clip_start: 0.0, tickrate: 100.0 };
         let feet = [0.0, 1500.0, 0.0];
         let (cam, angles) = ([120.0, 1420.0, 70.0], [12.0, 160.0]);
         for hold in [Hold::Player, Hold::Tripod, Hold::Still] {
@@ -210,7 +216,7 @@ mod tests {
     #[test]
     fn a_key_changed_to_another_kind_shows_the_same_view() {
         let pos: Vec<[f64; 3]> = (0..400).map(|t| [t as f64 * 3.0, t as f64 * 10.0, 0.0]).collect();
-        let follow = Follow { pos: &pos, first: 0, clip_start: 20, tickrate: 100.0 };
+        let follow = Follow { pos: &pos, first: 0, clip_start: 20.0, tickrate: 100.0 };
         // The clip's 1.5 s is tick 170.
         let feet = [510.0, 1700.0, 0.0];
         let (cam, angles) = ([620.0, 1610.0, 70.0], [12.0, 160.0]);
@@ -240,7 +246,7 @@ mod tests {
     #[test]
     fn into_a_tripod_and_back_round_the_player() {
         let pos: Vec<[f64; 3]> = (0..400).map(|t| [0.0, t as f64 * 10.0, 0.0]).collect();
-        let follow = Follow { pos: &pos, first: 0, clip_start: 0, tickrate: 100.0 };
+        let follow = Follow { pos: &pos, first: 0, clip_start: 0.0, tickrate: 100.0 };
         let mut tripod = CameraKey::new(1.0, Preset::Free);
         (tripod.hold, tripod.pos) = (Hold::Tripod, [500.0, 2000.0, 100.0]);
         let cam = Camera {
@@ -251,7 +257,7 @@ mod tests {
                 CameraKey::new(3.0, Preset::Chase),
             ],
         };
-        let f = path_file(&cam, &Speed::default().timeline(3.5), &follow, 2, 3.5);
+        let f = path_file(&cam, &Speed::default().timeline(3.5), std::slice::from_ref(&follow), 2, 3.5);
         let (chase, mid, held) = (line(&f, "0.0000 "), line(&f, "0.5000 "), line(&f, "1.5000 "));
         assert_eq!((chase[8], chase[9]), (0.0, 0.0), "round the player: {chase:?}");
         assert!((mid[8] - 0.5).abs() < 1e-3 && (mid[9] - 0.5).abs() < 1e-3, "halfway: {mid:?}");

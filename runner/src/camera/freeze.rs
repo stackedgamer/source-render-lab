@@ -32,6 +32,7 @@ impl Camera {
                 angle: if round { prev.angle } else { 0.0 },
                 fov: prev.fov,
                 turns: sweep / 360.0 / f.length,
+                follow: prev.follow,
                 ..CameraKey::new(f.t, Preset::Orbit)
             };
             // An orbit before keeps turning into the freeze; anything else holds until just before.

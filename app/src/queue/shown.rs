@@ -109,6 +109,11 @@ pub(crate) fn refresh(ui: &AppWindow) {
         ui.state().set_mask(mask as u32 as i32);
         ui.state().set_mask_hi((mask >> 32) as i32);
         ui.state().set_race_row(a.scope_defaults || a.sel.is_some_and(|i| a.items[i].is_race()));
+        // The gap's choice: the leader, then the selected race's runners.
+        let names: Vec<slint::SharedString> = std::iter::once("The leader".into())
+            .chain(a.sel.iter().flat_map(|&i| a.items[i].race.iter().map(|r| r.name.as_str().into())))
+            .collect();
+        ui.state().set_race_names(slint::ModelRc::new(slint::VecModel::from(names)));
         ui.state().set_css_replay(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].holds_weapon()));
         ui.state().set_model_label(crate::player_models::label_of(&shown.player_model).into());
         ui.state().set_model_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].wears_css_model()));

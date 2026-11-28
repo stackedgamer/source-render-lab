@@ -1,4 +1,4 @@
-// The overlays' settings (speed, keys, timer): fields, fonts and colours.
+// The overlays' settings (speed, keys, timer, a race's gap): fields, fonts and colours.
 
 use crate::AppWindow;
 use crate::Overlay;
@@ -29,6 +29,7 @@ pub(crate) fn overlay_of(st: &Style, on: bool) -> Overlay {
         units: st.units,
         x: st.x,
         y: st.y,
+        against: st.against as i32,
     }
 }
 
@@ -46,19 +47,31 @@ pub(crate) fn style_of(o: &Overlay) -> Style {
         units: o.units,
         x: o.x,
         y: o.y,
+        against: o.against.clamp(0, srl_runner::replay::race::MAX_RUNNERS as i32) as usize,
     }
 }
 
 /// The overlays switched on, for the job file. SourceTV demos record no keys.
 pub(crate) fn job_overlays(s: &Settings, sourcetv: bool) -> Overlays {
     let style = |o: &Overlay| o.on.then(|| style_of(o));
-    Overlays { speed: style(&s.speed), keys: style(&s.keys).filter(|_| !sourcetv), timer: style(&s.timer) }
+    Overlays {
+        speed: style(&s.speed),
+        keys: style(&s.keys).filter(|_| !sourcetv),
+        timer: style(&s.timer),
+        gap: style(&s.gap),
+    }
+}
+
+/// Its bit among the fields a video changed (settings.rs).
+pub(crate) fn overlay_bit(w: Which) -> u32 {
+    [10, 11, 12, 37][w as usize]
 }
 
 pub(crate) fn overlay_mut(s: &mut Settings, which: i32) -> &mut Overlay {
     match which {
         0 => &mut s.speed,
         1 => &mut s.keys,
+        3 => &mut s.gap,
         _ => &mut s.timer,
     }
 }
@@ -76,6 +89,7 @@ pub(crate) fn set_overlay_field(o: &mut Overlay, field: &str, v: f32) {
         "units" => o.units = v != 0.0,
         "x" => o.x = v,
         "y" => o.y = v,
+        "against" => o.against = v as i32,
         _ => eprintln!("unknown overlay field {field}"),
     }
 }
@@ -91,6 +105,7 @@ pub(crate) fn reset_overlay_field(o: &mut Overlay, d: &Overlay, field: &str) {
         "outline" => o.outline = d.outline,
         "opacity" => o.opacity = d.opacity,
         "units" => o.units = d.units,
+        "against" => o.against = d.against,
         "position" => {
             o.x = d.x;
             o.y = d.y;

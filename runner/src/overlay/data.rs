@@ -58,6 +58,40 @@ pub struct Values {
     pub buttons: u32,
     /// Seconds on the timer.
     pub time: f64,
+    /// A race: seconds behind the runner compared against at the same place (negative: ahead); None before the start.
+    pub gap: Option<f64>,
+}
+
+/// What a render's overlays show: each video frame's values, and what the recording has.
+pub struct Shown {
+    pub values: Vec<Values>,
+    pub has: crate::overlay::draw::Has,
+}
+
+impl Shown {
+    /// One player's: frame i shows the clip's game time at its video time.
+    pub fn of(track: &Track, settings: &crate::settings::Settings, frames: u64) -> Shown {
+        let values = if settings.speed.is_on() {
+            track.frames_slowed(settings.fps, frames, &settings.speed)
+        } else {
+            track.frames(settings.fps, frames)
+        };
+        let has = crate::overlay::draw::Has { keys: track.buttons.is_some(), speed: track.pos.is_some(), gap: false };
+        Shown { values, has }
+    }
+}
+
+/// One player's ticks for the camera, and the tick the clip starts on.
+pub fn one_follow(track: Track) -> (Track, f64) {
+    let start = track.clip_start as f64;
+    (track, start)
+}
+
+/// The overlays of one player's ticks, read when the overlays are drawn.
+pub fn one_track(
+    track: impl FnOnce() -> Result<Track, String>,
+) -> impl FnOnce(&crate::settings::Settings, u64) -> Result<Shown, String> {
+    move |settings, frames| Ok(Shown::of(&track()?, settings, frames))
 }
 
 impl Track {
@@ -201,7 +235,7 @@ impl Track {
 
     /// Speed, gain and buttons per tick of the track, then the values at each
     /// of `ticks` (ticks after clip_start).
-    fn values_at(&self, ticks: impl Iterator<Item = f64>) -> Vec<Values> {
+    pub(crate) fn values_at(&self, ticks: impl Iterator<Item = f64>) -> Vec<Values> {
         let n = self.pos.as_ref().map_or(0, Vec::len).max(self.buttons.as_ref().map_or(0, Vec::len));
         let mut speed = self.speeds();
         speed.resize(n, 0.0);
@@ -248,6 +282,7 @@ impl Track {
                     gain: gain.get(k).copied().unwrap_or(0.0),
                     buttons: self.buttons.as_ref().and_then(|b| b.get(k).copied()).unwrap_or(0),
                     time,
+                    gap: None,
                 }
             })
             .collect()

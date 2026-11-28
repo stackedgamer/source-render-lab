@@ -1,6 +1,7 @@
 // A race: several replays of one map in one game, lined up where each run's timer started, and how the others (the ghosts) look.
 
 use crate::error::{Kind, RenderError, Result};
+use crate::overlay::data::Track;
 use crate::replay::file::{read_replay, ReplayHeader};
 use crate::replay::render::ReplayPlan;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,8 @@ pub struct Lined {
     pub finish: f64,
     pub colour: [u8; 3],
     pub alpha: u8,
+    /// Made from a demo: its timer is where it was lined up by place.
+    pub converted: bool,
 }
 
 impl Lined {
@@ -77,6 +80,27 @@ impl Lined {
 pub fn on_followed(race: &[Lined], k: usize, tick: f64) -> f64 {
     let (f, r) = (&race[0], &race[k]);
     f.start / f.tickrate as f64 + (tick - r.start) / r.tickrate as f64
+}
+
+/// Each runner's ticks (one replay: its own), and the tick each is on when the clip starts.
+pub(crate) fn tracks(plan: &ReplayPlan) -> std::result::Result<Vec<(Track, f64)>, String> {
+    let read = |p: &Path, clip: f64| -> std::result::Result<(Track, f64), String> {
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        Ok((Track::from_replay(&bytes, clip.floor() as i64)?, clip))
+    };
+    let start = plan.start_frame as f64;
+    if plan.race.is_empty() {
+        return Ok(vec![read(&plan.input, start)?]);
+    }
+    let f = &plan.race[0];
+    plan.race
+        .iter()
+        .enumerate()
+        .map(|(k, r)| {
+            let clip = if k == 0 { start } else { r.start + (start - f.start) * r.tickrate as f64 / f.tickrate as f64 };
+            read(if k == 0 { &plan.input } else { &r.file }, clip)
+        })
+        .collect()
 }
 
 /// A replay's positions, one per recorded tick.
@@ -218,7 +242,8 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8) -> Result<(Vec<Lined>, Ve
             timer: if h.converted { start } else { *timer },
             finish: ((h.pre + h.run) as f64 - 1.0).min(last),
             colour: r.colour.unwrap_or(ghost),
-            alpha: r.alpha.unwrap_or(if k == 0 { 255 } else { alpha }),
+            alpha: r.alpha.unwrap_or(alpha),
+            converted: h.converted,
         });
     }
     let on = match line {
@@ -255,13 +280,15 @@ pub fn line_up_command(race: &[Lined], offsets_ms: &[f64]) -> String {
 }
 
 /// The plugin's commands for the race, after `srl_replay_load`: where each
-/// runner is at the start, and how the others are drawn.
-pub(crate) fn commands(plan: &ReplayPlan) -> Vec<String> {
+/// runner is at the start, and how the others are drawn (with keys following
+/// others, the first too: the clock then draws whom the camera follows solid).
+pub(crate) fn commands(plan: &ReplayPlan, camera: &crate::camera::Camera) -> Vec<String> {
     if plan.race.is_empty() {
         return Vec::new();
     }
     let mut c = vec![line_up_command(&plan.race, &[])];
-    for (k, r) in plan.race.iter().enumerate().skip(1) {
+    let first = if camera.follows_others() { 0 } else { 1 };
+    for (k, r) in plan.race.iter().enumerate().skip(first) {
         let [red, green, blue] = r.colour;
         c.push(format!("srl_replay_ghost_look {} {red} {green} {blue} {}", k + 1, r.alpha));
     }
@@ -283,6 +310,7 @@ mod tests {
             finish: start + 1000.0,
             colour: [0; 3],
             alpha: 255,
+            converted: false,
         };
         // The followed run's timer at its tick 150 (1.5 s); a 66-tick run's at its tick 40, nudged 0.5 s later.
         let mut race = vec![lined(150.0, 100.0), lined(40.0, 66.0)];

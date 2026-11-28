@@ -67,11 +67,11 @@ pub(super) fn draw_prims(fonts: &mut [Font], prims: Vec<Prim>, area: Area, canva
 
 /// The preview's sample moment (app/ui/stage.slint): 1043 u/s gaining 14, A
 /// and jump held, 1:34.82 on the timer.
-pub const SAMPLE: Values = Values { speed: 1043.0, gain: 14.0, buttons: LEFT | JUMP, time: 94.82 };
+pub const SAMPLE: Values = Values { speed: 1043.0, gain: 14.0, buttons: LEFT | JUMP, time: 94.82, gap: Some(0.12) };
 
 /// One whole frame of overlays, transparent around them, as a PNG (comparing with the app's preview).
 pub fn still(o: &Overlays, width: u32, height: u32, v: &Values, png: &std::path::Path) -> Result<(), String> {
-    let mut p = Painter::new(o, width, height, true, true)?;
+    let mut p = Painter::new(o, width, height, super::draw::Has::ALL)?;
     let all = Area { x: 0, y: 0, w: width, h: height };
     let mut canvas = Pixmap::new(width, height).ok_or("bad size")?;
     p.draw(v, all, &mut canvas);

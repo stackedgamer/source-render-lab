@@ -8,7 +8,7 @@ use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch, St
 use crate::game::profile::CSS;
 use crate::game::rcon;
 use crate::game::video::display_commands;
-use crate::overlay::data::Track;
+use crate::overlay::data::Shown;
 use crate::overlay::feed::Feeds;
 use crate::replay::file::{read_replay, stub_nav};
 use crate::replay::output::put_together;
@@ -180,12 +180,17 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
     stub_nav(s, &plan.map)?;
     s.say(plan.summary.clone());
     let (args, encoder) = capture_args(s, settings, &stem)?;
-    let track = || {
-        let bytes = std::fs::read(&plan.input).map_err(|e| e.to_string())?;
-        Track::from_replay(&bytes, plan.start_frame as i64)
+    let tracks = || crate::replay::race::tracks(plan);
+    let shown = |st: &Settings, frames: u64| -> std::result::Result<Shown, String> {
+        let tracks = tracks()?;
+        Ok(if plan.race.is_empty() {
+            Shown::of(&tracks[0].0, st, frames)
+        } else {
+            crate::overlay::race::shown(&tracks, &plan.race, st, frames)
+        })
     };
-    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
-    let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, track, Some(BOT_ENTITY))
+    let (feeds, args) = Feeds::start(s, settings, shown, plan.frames, &stem, args)?;
+    let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, tracks, Some(BOT_ENTITY))
         .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
@@ -406,7 +411,17 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
         c.push(format!("srl_replay_ghost_vanish {}", settings.ghost_vanish as u8));
     }
     c.push(format!("srl_replay_load {}", replay_files(plan).join(" ")));
-    c.extend(crate::replay::race::commands(plan));
+    c.extend(crate::replay::race::commands(plan, &settings.camera));
+    let observed = crate::camera::whom::observed(
+        &settings.camera.with_freezes(&settings.speed),
+        &settings.speed.timeline(plan.seconds),
+        plan.frames as f64 / settings.fps as f64,
+    );
+    if !observed.is_empty() {
+        let at = |g: f64| plan.start_frame as f64 + g * plan.tickrate as f64;
+        let list: Vec<String> = observed.iter().map(|&(g, k)| format!("{:.3} {}", at(g), k + 1)).collect();
+        c.push(format!("srl_replay_observe {}", list.join(" ")));
+    }
     c.push(format!("srl_replay_prepare {}", plan.start_frame));
     let prepared = rcon(s, &c.iter().map(String::as_str).collect::<Vec<_>>())?;
     // What the plugin did (the weapon given, or why not): the game's console

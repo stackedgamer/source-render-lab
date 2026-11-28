@@ -54,6 +54,8 @@ pub enum Command {
     MakeKey {
         hold: Hold,
         at: f64,
+        /// The runner it follows (a race; by place in the job's `replays`, 0 the first).
+        runner: usize,
     },
     /// A free key as another kind, showing the same at its moment.
     ChangeHold {
@@ -332,6 +334,22 @@ fn wear(s: &mut Session, clip: &Clip, clock: &mut Clock, st: &mut State, model: 
     Ok(())
 }
 
+/// A race: whose own view the game shows when, for these shots (the plugin's observer target,
+/// `camera::path::observed`); taken in on the next seek or as it plays.
+fn observe(s: &mut Session, clip: &Clip, camera: &Camera, speed: &Speed) -> Result<()> {
+    let Plan::Replay(p) = &clip.plan else { return Ok(()) };
+    if p.race.is_empty() {
+        return Ok(());
+    }
+    let timeline = speed.timeline(clip.length);
+    let camera = camera.with_freezes(speed);
+    let list = crate::camera::whom::observed(&camera, &timeline, timeline.video_at(clip.length));
+    let ticks: Vec<String> =
+        list.iter().map(|&(g, k)| format!("{:.3} {}", p.start_frame as f64 + g * p.tickrate as f64, k + 1)).collect();
+    rcon(s, &[&format!("srl_replay_observe {}", ticks.join(" "))])?;
+    Ok(())
+}
+
 /// The shots held at the paused moment, if they are what is shown.
 fn show_shots(clock: &mut Clock, st: &State) {
     if let Some((file, timeline)) = &st.shots {
@@ -405,6 +423,7 @@ fn command(
             clock.send_seq("pose", &p.join(" "));
         }
         Command::Shots { camera, speed, at, into } => {
+            observe(s, clip, &camera, &speed)?;
             let (cam, _, timeline) = write_files(clip, files, &camera, &speed)?;
             st.shots = Some((cam, timeline));
             st.into = into;
@@ -415,6 +434,7 @@ fn command(
             }
         }
         Command::Preview { camera, speed, from, to, back } => {
+            observe(s, clip, &camera, &speed)?;
             seek(s, clip, clock, st, from)?;
             let end = Instant::now() + Duration::from_secs(30);
             while st.seeking.is_some() && Instant::now() < end {
@@ -441,14 +461,19 @@ fn command(
         | Command::Wear { .. }
         | Command::Look(_)
         | Command::LineUp(_) => {}
-        Command::MakeKey { hold, at } => {
+        Command::MakeKey { hold, at, runner } => {
             if let Some(f) = st.last {
                 let [x, y, z, pitch, yaw, roll, fov] = f.cam;
-                let key = key_from_view(&clip.follow()?, at, hold, [x, y, z], [pitch, yaw], roll, fov, f.feet);
-                emit(Event::Key(key));
+                // The clock reports the first runner's drawn feet; the others' (held there) from their ticks.
+                let feet = if runner == 0 { f.feet } else { clip.feet(runner, at)? };
+                let key = key_from_view(&clip.follow(runner)?, at, hold, [x, y, z], [pitch, yaw], roll, fov, feet);
+                emit(Event::Key(CameraKey { follow: (runner > 0).then_some(runner), ..key }));
             }
         }
-        Command::ChangeHold { key, hold } => emit(Event::KeyChanged(change_hold(&clip.follow()?, &key, hold))),
+        Command::ChangeHold { key, hold } => {
+            let changed = change_hold(&clip.follow(key.runner())?, &key, hold);
+            emit(Event::KeyChanged(CameraKey { follow: key.follow, ..changed }))
+        }
     }
     Ok(())
 }

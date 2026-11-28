@@ -17,7 +17,7 @@ macro_rules! for_fields {
             dof 19, dof_strength 19, dof_focus 20, haze 21, haze_density 21, haze_start 22, haze_colour 23,
             shafts 24, shafts_strength 24, shafts_length 25, shafts_colour 26, ten_bit 27, blur_aa 28, soft_shutter 29,
             bounce 30, bounce_strength 30, weapon 31, player_model 31, map_sound 32,
-            fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36)
+            fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36, gap 37)
     };
 }
 
@@ -103,6 +103,7 @@ pub(crate) fn default_settings() -> Settings {
         speed: default_overlay(Which::Speed),
         keys: default_overlay(Which::Keys),
         timer: default_overlay(Which::Timer),
+        gap: default_overlay(Which::Gap),
         custom: Default::default(),
         out_folder: Default::default(),
     }

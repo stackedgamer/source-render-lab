@@ -93,7 +93,12 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 if !commands.is_empty() {
                     j["commands"] = commands.into();
                 }
-                let overlays = job_overlays(s, it.kind == Kind::SourceTv);
+                let mut overlays = job_overlays(s, it.kind == Kind::SourceTv);
+                // The gap: a race's only, against a runner by the job's place.
+                overlays.gap = overlays
+                    .gap
+                    .filter(|_| it.is_race())
+                    .map(|g| srl_runner::overlay::Style { against: it.job_against(g.against), ..g });
                 if overlays.any() {
                     j["overlays"] = overlays.to_json();
                     j["overlay_output"] = Output::NAMES[s.overlay_output.clamp(0, 2) as usize].into();
@@ -145,7 +150,7 @@ pub(crate) fn path_job(n: usize, it: &Item, s: &Settings, path: &CameraPath) -> 
     let mut j = job_json(&[(n, on_part, s.clone())], false)["jobs"][0].take();
     let keys = path.job_keys(part);
     if keys.camera.is_on() {
-        j["camera"] = keys.camera.to_json();
+        j["camera"] = it.job_camera(&keys.camera).to_json();
     }
     if keys.speed.is_on() {
         j["speed"] = keys.speed.to_json();

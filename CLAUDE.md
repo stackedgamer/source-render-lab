@@ -20,7 +20,7 @@ A desktop app that renders Source game recordings (shavit replays, player demos,
 ## Where to look
 - Capture, blur, encoding: `docs/capture.md`. The clock, srl_tickrate, fast files: `docs/game-hooks.md`.
 - The game folder, configs, maps, MSAA: `docs/game-folder.md`.
-- Replays (plugin, start, footsteps, sync): `docs/replays.md`; several in one video (races): `docs/race.md`. Demos and SourceTV: `docs/demos.md`; demos made into replays: `docs/demo-to-replay.md`.
+- Replays (plugin, start, footsteps, sync): `docs/replays.md`; several in one video (races): `docs/race.md` (shots following runners, the gap: `docs/race-follow.md`). Demos and SourceTV: `docs/demos.md`; demos made into replays: `docs/demo-to-replay.md`.
 - The runner, job files, JSON events: `docs/runner.md`. Camera paths and slow motion: `docs/camera.md`. The app: `docs/app.md` (maps and runs from the web: `docs/app-web.md`). The editor: `docs/editor.md` (its edits: `docs/editor-edits.md`; its screen: `docs/editor-screen.md`; its Camera page: `docs/editor-camera.md`; its viewer: `docs/editor-viewer.md`; files, sound, export: `docs/editor-media.md`).
 - Proving a change changes nothing, measuring speed: `docs/testing.md`. Windows: `docs/windows.md`; release builds: `docs/release.md`.
 - Why things are the way they are: `docs/decisions/` (file names say it). Work in progress: `docs/plans/` (local). For users: `README.md`, `docs/guide.md`, `docs/building.md`, `CONTRIBUTING.md`.

@@ -3,22 +3,24 @@
 use super::glide;
 use super::place::{blend, world_place, Place, Pose};
 use super::speed::{ease, Timeline};
-use super::{Camera, CameraKey, Preset, LOOK_HEIGHT};
+use super::whom::whom;
+use super::{round, Camera, CameraKey, Preset, LOOK_HEIGHT};
 use crate::overlay::data::TELEPORT_SPEED;
 
-/// The followed player's position each tick (feet or eye: only its movement
-/// across the floor is used) and where the clip starts among them.
+/// A followed player's position each tick (feet or eye: only its movement
+/// across the floor is used) and where the clip starts among them. A race
+/// has one per runner, in the job's order.
 pub struct Follow<'a> {
     pub pos: &'a [[f64; 3]],
     /// The tick of pos[0].
     pub first: i64,
-    /// The tick the video starts on.
-    pub clip_start: i64,
+    /// The tick the video starts on (a race's others: with its fraction, on the first runner's clock).
+    pub clip_start: f64,
     pub tickrate: f64,
 }
 
 /// The path's lines are this far apart in video time (the clock goes straight between them).
-const EVERY: f64 = 0.01;
+pub(super) const EVERY: f64 = 0.01;
 
 /// The heading of the player's movement each tick (degrees), its velocity
 /// smoothed over `tau` seconds both ways in time (so it neither lags nor
@@ -72,23 +74,23 @@ pub(super) fn turn(a: f64, b: f64) -> f64 {
 }
 
 struct Paths<'a> {
-    follow: &'a Follow<'a>,
+    follows: &'a [Follow<'a>],
     timeline: &'a Timeline,
-    /// Headings per smoothing time, worked out once each.
-    headings: Vec<(f64, Vec<f64>)>,
+    /// Headings per runner and smoothing time, worked out once each.
+    headings: Vec<(usize, f64, Vec<f64>)>,
 }
 
 impl Paths<'_> {
-    fn heading(&mut self, game: f64, tau: f64) -> f64 {
-        let f = self.follow;
-        if !self.headings.iter().any(|(t, _)| *t == tau) {
-            self.headings.push((tau, headings(f.pos, f.tickrate, tau)));
+    fn heading(&mut self, k: usize, game: f64, tau: f64) -> f64 {
+        let Some(f) = self.follows.get(k).or(self.follows.first()) else { return 0.0 };
+        if !self.headings.iter().any(|(r, t, _)| *r == k && *t == tau) {
+            self.headings.push((k, tau, headings(f.pos, f.tickrate, tau)));
         }
-        let h = &self.headings.iter().find(|(t, _)| *t == tau).unwrap().1;
+        let h = &self.headings.iter().find(|(r, t, _)| *r == k && *t == tau).unwrap().2;
         if h.is_empty() {
             return 0.0;
         }
-        let x = ((f.clip_start - f.first) as f64 + game * f.tickrate).clamp(0.0, (h.len() - 1) as f64);
+        let x = (f.clip_start - f.first as f64 + game * f.tickrate).clamp(0.0, (h.len() - 1) as f64);
         let i = x.floor() as usize;
         let j = (i + 1).min(h.len() - 1);
         h[i] + turn(h[i], h[j]) * (x - i as f64)
@@ -99,11 +101,11 @@ impl Paths<'_> {
         let key = keys[k].key;
         let around = match key.preset {
             Preset::Chase | Preset::FirstPerson | Preset::Free => {
-                self.heading(self.timeline.game_at(video), key.smooth) + 180.0 - key.angle
+                self.heading(key.runner(), self.timeline.game_at(video), key.smooth) + 180.0 - key.angle
             }
             Preset::Orbit => {
                 let from = keys[keys[k].run].key;
-                self.heading(from.t, from.smooth) + 180.0 - key.angle
+                self.heading(from.runner(), from.t, from.smooth) + 180.0 - key.angle
                     + keys[k].spin
                     + 360.0 * key.turns * (video - keys[k].video)
             }
@@ -116,7 +118,7 @@ impl Paths<'_> {
 
     /// A free key riding with the player, at `video`.
     fn free_pose(&mut self, key: &CameraKey, video: f64) -> Pose {
-        let around = self.heading(self.timeline.game_at(video), key.smooth) + 180.0 - key.angle;
+        let around = self.heading(key.runner(), self.timeline.game_at(video), key.smooth) + 180.0 - key.angle;
         Pose {
             around,
             distance: key.distance,
@@ -176,7 +178,7 @@ impl Paths<'_> {
             let eased_turns = ka.turns * s + (kb.turns - ka.turns) * (s.powi(3) - s.powi(4) / 2.0);
             let spin = a.spin + 360.0 * (b.video - a.video) * eased_turns;
             return Pose {
-                around: self.heading(from.t, from.smooth) + 180.0 - lerp(ka.angle, kb.angle) + spin,
+                around: self.heading(from.runner(), from.t, from.smooth) + 180.0 - lerp(ka.angle, kb.angle) + spin,
                 distance: lerp(ka.distance, kb.distance),
                 height: lerp(ka.height, kb.height),
                 fov: lerp(ka.fov, kb.fov),
@@ -215,12 +217,14 @@ pub(super) struct Key<'a> {
     pub(super) spin: f64,
 }
 
-fn place<'a>(keys: &'a [CameraKey], timeline: &Timeline) -> Vec<Key<'a>> {
+pub(super) fn place<'a>(keys: &'a [CameraKey], timeline: &Timeline) -> Vec<Key<'a>> {
     let mut out: Vec<Key> = vec![];
     for (i, key) in keys.iter().enumerate() {
         let video = timeline.video_at(key.t) + key.freeze;
         let (run, spin) = match out.last() {
-            Some(a) if key.preset == Preset::Orbit && a.key.preset == Preset::Orbit => {
+            Some(a)
+                if key.preset == Preset::Orbit && a.key.preset == Preset::Orbit && a.key.runner() == key.runner() =>
+            {
                 // The eased rate between the two keys turns through their average.
                 (a.run, a.spin + 360.0 * (video - a.video) * (a.key.turns + key.turns) / 2.0)
             }
@@ -236,15 +240,37 @@ fn place<'a>(keys: &'a [CameraKey], timeline: &Timeline) -> Vec<Key<'a>> {
 /// shows the player's view: the share of the game's own view; with keys placed
 /// in the map also `world aim look-pitch look-yaw`, `clock/srl_clock_camera.h`),
 /// aiming at the player; the depth of field focuses on the point aimed at (`focus`).
-pub fn path_file(camera: &Camera, timeline: &Timeline, follow: &Follow, entity: usize, video_len: f64) -> String {
-    let mut out = format!("# Source Render Lab camera path (job file keys)\nentity {entity} focus {LOOK_HEIGHT}\n");
-    let mut paths = Paths { follow, timeline, headings: vec![] };
+/// A race whose keys follow other runners (`follows`: one per runner, the job's
+/// order; runner k drawn as entity + k) names them all on the anchor line
+/// (`runners e0 e1 ...`) and gives every line all 13 numbers and then whom it
+/// follows: `a b m`, runner a's place mixed toward runner b's by m, with lines
+/// at the keys where that changes, so a cut is one.
+pub fn path_file(camera: &Camera, timeline: &Timeline, follows: &[Follow], entity: usize, video_len: f64) -> String {
+    let mut out = format!("# Source Render Lab camera path (job file keys)\nentity {entity} focus {LOOK_HEIGHT}");
+    let race = camera.follows_others();
+    if race {
+        out += " runners";
+        for k in 0..follows.len() {
+            out += &format!(" {}", entity + k);
+        }
+    }
+    out += "\n";
+    let mut paths = Paths { follows, timeline, headings: vec![] };
     let keys = place(&camera.keys, timeline);
     let n = ((video_len + 0.1) / EVERY).ceil() as usize;
-    let world = camera.keys.iter().any(CameraKey::in_world);
-    let own = camera.uses_own_view() || world;
-    for i in 0..=n {
-        let v = i as f64 * EVERY;
+    let world = race || camera.keys.iter().any(CameraKey::in_world);
+    let own = race || camera.uses_own_view() || world;
+    let mut times: Vec<f64> = (0..=n).map(|i| i as f64 * EVERY).collect();
+    if race {
+        // The keys either side of a change of runner, all on the file's 0.1 ms.
+        times.iter_mut().for_each(|v| *v = round(*v, 10000.0));
+        for w in keys.windows(2).filter(|w| w[0].key.runner() != w[1].key.runner()) {
+            times.extend([w[0].video, w[1].video].map(|v| round(v, 10000.0)));
+        }
+        times.sort_by(f64::total_cmp);
+        times.dedup_by(|a, b| (*a - *b).abs() < 5e-5);
+    }
+    for v in times {
         let p = paths.at(&keys, v);
         let [x, y, z] = p.off;
         out += &format!("{v:.4} {x:.3} {y:.3} {z:.3} {:.4} {:.4} {:.3} {:.3}", p.angles[0], p.angles[1], p.roll, p.fov);
@@ -253,6 +279,10 @@ pub fn path_file(camera: &Camera, timeline: &Timeline, follow: &Follow, entity: 
         }
         if world {
             out += &format!(" {:.4} {:.4} {:.4} {:.4}", p.world, p.aim, p.look[0], p.look[1]);
+        }
+        if race {
+            let w = whom(&keys, v);
+            out += &format!(" {} {} {:.4}", w.a, w.b, w.m);
         }
         out += "\n";
     }
@@ -263,8 +293,8 @@ pub fn path_file(camera: &Camera, timeline: &Timeline, follow: &Follow, entity: 
 pub(super) fn heading_at(follow: &Follow, game: f64, tau: f64) -> f64 {
     let speed = super::Speed::default();
     let timeline = speed.timeline(game.max(0.0) + 1.0);
-    let mut paths = Paths { follow, timeline: &timeline, headings: vec![] };
-    paths.heading(game, tau)
+    let mut paths = Paths { follows: std::slice::from_ref(follow), timeline: &timeline, headings: vec![] };
+    paths.heading(0, game, tau)
 }
 
 #[cfg(test)]
@@ -283,7 +313,7 @@ pub(super) mod tests {
         // Moving along +y at 1000 u/s, 100 tick, with a teleport halfway.
         let pos: Vec<[f64; 3]> =
             (0..400).map(|t| [if t >= 200 { 9000.0 } else { 0.0 }, t as f64 * 10.0, 0.0]).collect();
-        let follow = Follow { pos: &pos, first: 0, clip_start: 100, tickrate: 100.0 };
+        let follow = Follow { pos: &pos, first: 0, clip_start: 100.0, tickrate: 100.0 };
         let cam = Camera::from_json(&json!([
             {"t": 0, "preset": "chase", "distance": 100, "height": 40},
             {"t": 1, "preset": "chase", "distance": 100, "height": 40},
@@ -292,7 +322,7 @@ pub(super) mod tests {
         ]))
         .unwrap();
         let tl = Speed::default().timeline(3.0);
-        let f = path_file(&cam, &tl, &follow, 2, 2.5);
+        let f = path_file(&cam, &tl, std::slice::from_ref(&follow), 2, 2.5);
         assert!(f.starts_with("# Source Render Lab camera path (job file keys)\nentity 2 focus 40\n"));
         // Behind: -y, looking +y (yaw 90), level.
         let c = line(&f, "0.5000 ");
@@ -308,13 +338,13 @@ pub(super) mod tests {
     #[test]
     fn the_players_view_eases_in_and_out() {
         let pos: Vec<[f64; 3]> = (0..400).map(|t| [0.0, t as f64 * 10.0, 0.0]).collect();
-        let follow = Follow { pos: &pos, first: 0, clip_start: 0, tickrate: 100.0 };
+        let follow = Follow { pos: &pos, first: 0, clip_start: 0.0, tickrate: 100.0 };
         let cam = Camera::from_json(&json!([
             {"t": 0, "preset": "first_person"}, {"t": 1, "preset": "first_person"},
             {"t": 2, "preset": "chase", "distance": 100, "height": 40}, {"t": 3, "preset": "first_person"}
         ]))
         .unwrap();
-        let f = path_file(&cam, &Speed::default().timeline(3.5), &follow, 2, 3.5);
+        let f = path_file(&cam, &Speed::default().timeline(3.5), std::slice::from_ref(&follow), 2, 3.5);
         assert_eq!(line(&f, "0.5000 ")[7], 1.0);
         let mid = line(&f, "1.5000 ");
         assert!(
@@ -325,8 +355,39 @@ pub(super) mod tests {
         assert_eq!(line(&f, "3.2000 ")[7], 1.0);
         // Without a player's view key, the lines stay as before (8 numbers).
         let plain = Camera::from_json(&json!([{"t": 0, "preset": "chase"}])).unwrap();
-        let f = path_file(&plain, &Speed::default().timeline(1.0), &follow, 2, 1.0);
+        let f = path_file(&plain, &Speed::default().timeline(1.0), std::slice::from_ref(&follow), 2, 1.0);
         assert_eq!(line(&f, "0.5000 ").len(), 7);
+    }
+
+    #[test]
+    fn a_race_says_whom_each_line_follows_and_cuts_at_once() {
+        let a: Vec<[f64; 3]> = (0..400).map(|t| [0.0, t as f64 * 10.0, 0.0]).collect();
+        let b: Vec<[f64; 3]> = (0..400).map(|t| [500.0, t as f64 * 10.0, 0.0]).collect();
+        let follows = [
+            Follow { pos: &a, first: 0, clip_start: 0.0, tickrate: 100.0 },
+            Follow { pos: &b, first: 0, clip_start: 0.0, tickrate: 100.0 },
+        ];
+        let cam = Camera::from_json(&json!([
+            {"t": 0, "preset": "chase"}, {"t": 1, "preset": "chase"},
+            {"t": 2, "preset": "chase", "follow": 2}, {"t": 2.5, "preset": "chase", "follow": 2},
+            {"t": 2.5005, "preset": "chase"}
+        ]))
+        .unwrap();
+        let f = path_file(&cam, &Speed::default().timeline(3.5), &follows, 2, 3.5);
+        assert!(f.contains("\nentity 2 focus 40 runners 2 3\n"), "{}", &f[..120]);
+        let (start, mid, end) = (line(&f, "0.5000 "), line(&f, "1.5000 "), line(&f, "2.2000 "));
+        assert_eq!(start.len(), 15);
+        assert_eq!((start[12], start[13], start[14]), (0.0, 0.0, 0.0));
+        assert_eq!((mid[12], mid[13], mid[14]), (0.0, 1.0, 0.5), "halfway from one to the other");
+        assert_eq!((end[12], end[13], end[14]), (1.0, 1.0, 0.0));
+        // The cut back: a line on each key, the first all on the second runner, the next all on the first.
+        let (before, after) = (line(&f, "2.5000 "), line(&f, "2.5005 "));
+        assert_eq!((before[12], before[14]), (1.0, 0.0), "{before:?}");
+        assert_eq!((after[12], after[13], after[14]), (1.0, 0.0, 1.0));
+        // Without keys on other runners, as before.
+        let plain = Camera::from_json(&json!([{"t": 0, "preset": "chase", "follow": 1}])).unwrap();
+        let f = path_file(&plain, &Speed::default().timeline(1.0), &follows, 2, 1.0);
+        assert!(f.contains("\nentity 2 focus 40\n") && line(&f, "0.5000 ").len() == 7);
     }
 
     #[test]
