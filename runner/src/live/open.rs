@@ -98,7 +98,7 @@ pub(super) fn replay(
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
     std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;
-    std::fs::copy(&plan.input, game_dir.join("data").join("render.replay")).map_err(io("copying the replay"))?;
+    crate::replay::render::copy_replays(plan, &game_dir)?;
     let rate = plan.tickrate.to_string();
     let args = ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
         .iter()

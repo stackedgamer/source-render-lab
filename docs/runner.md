@@ -16,7 +16,7 @@ How renders are started: the job file, the settings, what comes out, and the eve
             { "input": "../data/demos/match.dem", "output": "../out/player.mkv",
               "start": 99500, "end": 101000, "player": "<a name or SteamID>" } ] }
 ```
-- A job: `input` (`.replay`/`.mtv`/`.dem`, by content), `output` (`.mkv`/`.mp4`/`.mov`), optional `start`/`end` (replay seconds, demo ticks; a replay's end may run a video frame past its last tick), `player` (SourceTV: name, user id or Steam ID), `name`, and any setting. Paths relative to the job file (a leading BOM is skipped); `_` keys are notes; an unknown setting is an error, with a suggestion.
+- A job: `input` (`.replay`/`.mtv`/`.dem`, by content) or `replays` (a list, `replays.md`), `output` (`.mkv`/`.mp4`/`.mov`), optional `start`/`end` (replay seconds, demo ticks; a replay's end may run a video frame past its last tick), `player` (SourceTV: name, user id or Steam ID), `name`, and any setting. Paths relative to the job file (a BOM is skipped); `_` keys are notes; an unknown setting is an error (with a suggestion).
 - Settings and defaults: `width` 1920, `height` 1080, `fps` 60, `blur_samples` 64 (1: none), `exposure` 0.25, `hud`/`viewmodel` false, `detail` "maximum" ("fast": blob shadows), `antialias` 4, `hdr` true (`+mat_hdr_level` at launch), `bit_depth` 8 (or 10, HEVC), `blur_antialias` 0 (0-1 px), `shutter_fade` 0 (0-1; both `capture.md`), depth effects, 0 off (`capture.md`): `ambient_occlusion` (to 4; `_radius` 48), `depth_of_field` (to 4; `_focus` auto), `haze` (to 16; `_start`, `_colour` auto), `light_shafts` (to 4; `_length` 0.5, `_colour` auto), `bounce_light` (to 4; `_radius` 128), `commands` [], `encoder` "auto", `audio_delay_ms` 0, `hash`/`lossless` false, `weapon` "", `weapon_fire` false, `player_model` "", `map_sound` true, `fall_damage_sound` true (`replays.md`), `demo_commands` [], `overlays` {}, `overlay_output` "video" (below), `camera`, `speed` [] (`camera.md`), machinery (`clock`, `skip_readback`, `threaded_drawing` true: off first if a render is wrong, `decisions/0020`, `smooth_demo_camera` true, `fast_files` true, `game-hooks.md`, `steps_in_game`, `start_tick`, `movie_delay_ticks`, `capture_args`, `env`).
 - `overlays`: `{"speed": {...}, "keys": {...}, "timer": {...}}`; each one named is drawn (`{}` or `true`: defaults). Fields: `style` (speed `number`/`bar`/`gain`, keys `boxes`/`minimal`), `font` (`Play`, `Sans`, `Mono` or an installed family), `size` 0.5-2.5, `color` `"#rrggbb"`, `background` `none`/`box`/`pill`, `darkness` 0-1, `outline`, `opacity`, speed's `units`, `x`/`y` (centre, 0-1). `overlay_output`: `video`, `file` or `both`. A missing font fails the check (`bad_job`).
 
@@ -40,7 +40,7 @@ How renders are started: the job file, the settings, what comes out, and the eve
 
 ## Gotchas
 - `out/` may be a link to another drive; if the drive isn't there a render stops at once.
-- Steam must be running; a render checks first (Linux: `~/.steam/steam.pid`) and fails at once if not. Waits poll every 0.2 s. The encoder test (1.4 s) runs once per program and bit depth.
+- Steam must be running; a render checks first (Linux: `~/.steam/steam.pid`) and fails at once if not. The encoder test (1.4 s) runs once per program and bit depth.
 - Windows: type-checked from Linux (`./check.sh`) but never built or run there (`windows.md`).
 
 **Decisions:** `0009-job-file-json`, `0013-one-launch-per-job`, `0014-runner-to-rust`, `0016-overlays`.

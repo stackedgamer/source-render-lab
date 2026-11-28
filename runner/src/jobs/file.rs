@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use std::path::{Component, Path, PathBuf};
 
 /// A job's own keys; everything else in a job is a setting.
-pub const JOB_KEYS: &[&str] = &["input", "output", "start", "end", "player", "name"];
+pub const JOB_KEYS: &[&str] = &["input", "replays", "output", "start", "end", "player", "name"];
 
 const VIDEO_EXTS: &[&str] = &["mkv", "mp4", "mov"];
 
@@ -15,6 +15,8 @@ pub struct Job {
     pub n: usize,
     pub name: String,
     pub input: Option<PathBuf>,
+    /// Replays played beside the input (`replays` after its first, which is the input).
+    pub others: Vec<PathBuf>,
     pub output: Option<PathBuf>,
     /// Seconds into a replay, or demo ticks.
     pub start: Option<f64>,
@@ -111,6 +113,7 @@ fn read_job(n: usize, j: &Value, defaults: &Settings, base: &Path) -> Job {
         n,
         name: String::new(),
         input: None,
+        others: Vec::new(),
         output: None,
         start: None,
         end: None,
@@ -130,11 +133,34 @@ fn read_job(n: usize, j: &Value, defaults: &Settings, base: &Path) -> Job {
     let path = |k: &str| o.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| resolve(base, s));
     job.input = path("input");
     job.output = path("output");
+    // `replays`: several runs played together, the first followed (`replays.md`).
+    let replays: Option<Vec<PathBuf>> = o.get("replays").and_then(Value::as_array).map(|list| {
+        list.iter().filter_map(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| resolve(base, s)).collect()
+    });
+    if let Some(list) = &replays {
+        if job.input.is_none() {
+            job.input = list.first().cloned();
+        }
+        job.others = list.iter().skip(1).cloned().collect();
+    }
+    let has_input = job.input.is_some();
     let check = || -> Result<Parsed, String> {
-        for k in ["input", "output"] {
-            if path(k).is_none() {
-                return Err(format!("needs \"{k}\" (a file path)"));
+        if let Some(r) = o.get("replays") {
+            let paths = r
+                .as_array()
+                .filter(|l| !l.is_empty() && l.iter().all(|p| p.as_str().is_some_and(|s| !s.trim().is_empty())));
+            if paths.is_none() {
+                return Err("\"replays\" should be a list of replay files (the first is followed)".into());
             }
+            if o.contains_key("input") {
+                return Err("a job has \"input\" or \"replays\", not both".into());
+            }
+        }
+        if !has_input {
+            return Err("needs \"input\" (a file path) or \"replays\" (a list)".into());
+        }
+        if path("output").is_none() {
+            return Err("needs \"output\" (a file path)".into());
         }
         let num = |k: &str| -> Result<Option<f64>, String> {
             match o.get(k) {
@@ -203,5 +229,23 @@ mod tests {
         assert!(j.settings.unwrap_err().contains(".mkv"));
         let j = read_job(3, &serde_json::json!({"input": "a", "output": "b.mkv", "fsp": 30}), &d, Path::new("/x"));
         assert!(j.settings.unwrap_err().contains("did you mean \"fps\""));
+    }
+
+    #[test]
+    fn replays_the_first_followed() {
+        let d = Settings::default();
+        let j = read_job(
+            1,
+            &serde_json::json!({"replays": ["a.replay", "b.replay"], "output": "c.mkv"}),
+            &d,
+            Path::new("/x"),
+        );
+        assert!(j.settings.is_ok());
+        assert_eq!(j.input, Some(PathBuf::from("/x/a.replay")));
+        assert_eq!(j.others, vec![PathBuf::from("/x/b.replay")]);
+        let both = serde_json::json!({"input": "a.replay", "replays": ["b.replay"], "output": "c.mkv"});
+        assert!(read_job(2, &both, &d, Path::new("/x")).settings.unwrap_err().contains("not both"));
+        let empty = serde_json::json!({"replays": [], "output": "c.mkv"});
+        assert!(read_job(3, &empty, &d, Path::new("/x")).settings.is_err());
     }
 }

@@ -2,7 +2,8 @@
 // bot, and puts every human in first person on that bot, for video rendering.
 //
 // Server commands (sent over rcon by the render script):
-//   srl_replay_load <file>     read the replay (path relative to the game folder)
+//   srl_replay_load <file> [file ...]  read the replays (paths relative to the game folder):
+//                              the first is followed, the others play beside it on more bots
 //   srl_replay_prepare [frame] put the bot (and the spectating camera) on a frame and hold it there
 //   srl_replay_start [frame]   start playback, from the prepared frame or the given one (default 0)
 //   srl_replay_stop
@@ -41,6 +42,9 @@
 // the map on waterfall_ez at 56.85 s). The bot follows the recorded positions,
 // so where the player was teleported the replay moves it anyway.
 //
+// More replays of the same map play on more bots beside the followed one,
+// lined up on the moment their timers started (srl_replay_ghosts.sp).
+//
 // Noclip plays no jump animation either: at each recorded jump the plugin sends
 // the game's jump animation event, and keeps the bot's ground flag as recorded
 // so the jump pose ends on landing (srl_replay_body.sp).
@@ -63,6 +67,7 @@ public Plugin myinfo = {
 
 #define FRAME_CELLS 10        // position x3, angles x2, buttons, flags, move type, mouse, keys
 #define TELEPORT_DISTANCE 64.0 // farther than this from the recorded position: teleport instead
+#define MAX_RUNNERS 8          // replays played together: the followed one and the others (srl_replay_ghosts.sp)
 
 ArrayList g_Frames;
 char g_Map[PLATFORM_MAX_PATH];
@@ -70,6 +75,7 @@ float g_Tickrate;
 int g_PreFrames;
 int g_RunFrames;
 int g_PostFrames;
+float g_TimerStart; // where the run's timer started, in recorded ticks (ReadReplay)
 int g_Frame = -1; // recorded tick the playhead is on; -1 when not playing
 float g_Playhead; // position in recorded ticks; whole numbers when g_Exact
 bool g_Exact;     // server and replay tickrates match: one recorded tick per server tick
@@ -123,6 +129,9 @@ StringMap g_MaterialSurf;  // material -> its $surfaceprop ("" if none)
 #define FALL_DAMAGE_SOUND "Player.FallDamage"
 
 int g_Bot;
+
+// ---- The other runners (srl_replay_ghosts.sp) ----
+#include "srl_replay_ghosts.sp"
 
 // Round starts since the plugin loaded: the runner waits for the round that
 // its mp_restartgame starts (the bot respawns in it) instead of a fixed pause.
@@ -208,13 +217,41 @@ Action TeleporterTouch(int trigger, int other)
 
 Action Cmd_Load(int args)
 {
+	if (args < 1 || args > MAX_RUNNERS)
+	{
+		PrintToServer("[srl_replay] usage: srl_replay_load <file> [file ...] (up to %d; the first is followed)", MAX_RUNNERS);
+		return Plugin_Handled;
+	}
 	char path[PLATFORM_MAX_PATH];
 	GetCmdArg(1, path, sizeof(path));
+	float time;
+	ArrayList frames = ReadReplay(path, g_Map, sizeof(g_Map), g_PreFrames, g_RunFrames, g_PostFrames, g_Tickrate, g_TimerStart, time);
+	if (frames == null)
+	{
+		return Plugin_Handled;
+	}
+	delete g_Frames;
+	g_Frames = frames;
+	PrintToServer("[srl_replay] loaded %s: %d frames (%d before the start, %d run, %d after), %.3f s at %.0f tick",
+		g_Map, g_Frames.Length, g_PreFrames, g_RunFrames, g_PostFrames, time, g_Tickrate);
+	BuildSteps();
+	LoadGhosts(args);
+	return Plugin_Handled;
+}
+
+// Reads a shavit replay (format 12): its frames (null if it can't be read),
+// and from the header the map, the frame counts, the tickrate, the run's time
+// and where its timer started, in recorded ticks: shavit's time is (run frames
+// - 1 + the two zone offsets) ticks (checked on 17 SourceJump replays), so the
+// start offset is the part of the tick before the first run frame that the
+// timer already ran.
+ArrayList ReadReplay(const char[] path, char[] map, int mapSize, int &pre, int &run, int &post, float &tickrate, float &timerStart, float &time)
+{
 	File f = OpenFile(path, "rb");
 	if (f == null)
 	{
 		PrintToServer("[srl_replay] can't open %s", path);
-		return Plugin_Handled;
+		return null;
 	}
 
 	char line[64];
@@ -223,53 +260,51 @@ Action Cmd_Load(int args)
 	{
 		PrintToServer("[srl_replay] %s isn't a shavit replay in format 12", path);
 		delete f;
-		return Plugin_Handled;
+		return null;
 	}
-	f.ReadString(g_Map, sizeof(g_Map), -1);
-	int style, track, timeBits, account, tickBits, unused;
+	f.ReadString(map, mapSize, -1);
+	int style, track, timeBits, account, tickBits, startOffsetBits, unused;
 	f.ReadUint8(style);
 	f.ReadUint8(track);
-	f.ReadInt32(g_PreFrames);
-	f.ReadInt32(g_RunFrames);
+	f.ReadInt32(pre);
+	f.ReadInt32(run);
 	f.ReadInt32(timeBits);
 	f.ReadInt32(account);
-	f.ReadInt32(g_PostFrames);
+	f.ReadInt32(post);
 	f.ReadInt32(tickBits);
-	g_Tickrate = view_as<float>(tickBits);
-	for (int i = 0; i < 3; i++)
-	{
-		f.ReadInt32(unused); // two zone offsets and the time the file was written
-	}
+	f.ReadInt32(startOffsetBits);
+	f.ReadInt32(unused); // the end zone offset
+	f.ReadInt32(unused); // the time the file was written
+	tickrate = view_as<float>(tickBits);
+	time = view_as<float>(timeBits);
+	timerStart = float(pre) - view_as<float>(startOffsetBits);
 
-	delete g_Frames;
-	g_Frames = new ArrayList(FRAME_CELLS);
+	ArrayList frames = new ArrayList(FRAME_CELLS);
 	int frame[FRAME_CELLS];
-	int total = g_PreFrames + g_RunFrames + g_PostFrames;
+	int total = pre + run + post;
 	for (int i = 0; i < total; i++)
 	{
 		if (f.Read(frame, FRAME_CELLS, 4) != FRAME_CELLS)
 		{
 			break;
 		}
-		g_Frames.PushArray(frame);
+		frames.PushArray(frame);
 	}
 	delete f;
-
-	PrintToServer("[srl_replay] loaded %s: %d frames (%d before the start, %d run, %d after), %.3f s at %.0f tick",
-		g_Map, g_Frames.Length, g_PreFrames, g_RunFrames, g_PostFrames, view_as<float>(timeBits), g_Tickrate);
-	BuildSteps();
-	if (g_Frames.Length != total)
+	if (frames.Length != total)
 	{
-		PrintToServer("[srl_replay] warning: the file announced %d frames", total);
+		PrintToServer("[srl_replay] warning: %s announced %d frames, holds %d", path, total, frames.Length);
 	}
-	return Plugin_Handled;
+	return frames;
 }
 
-int FindBot()
+// The n-th living bot (from 0), in client order: the followed runner's is
+// the first, entity 2 (the runner's camera follows it).
+int FindBot(int n)
 {
 	for (int i = 1; i <= MaxClients; i++)
 	{
-		if (IsClientInGame(i) && IsFakeClient(i) && !IsClientSourceTV(i) && IsPlayerAlive(i))
+		if (IsClientInGame(i) && IsFakeClient(i) && !IsClientSourceTV(i) && IsPlayerAlive(i) && n-- == 0)
 		{
 			return i;
 		}
@@ -452,7 +487,7 @@ bool Begin(int first)
 		PrintToServer("[srl_replay] nothing loaded");
 		return false;
 	}
-	g_Bot = FindBot();
+	g_Bot = FindBot(0);
 	if (g_Bot == 0)
 	{
 		PrintToServer("[srl_replay] no living bot to play on");
@@ -472,6 +507,7 @@ bool Begin(int first)
 	EquipWeapon();
 	SpectateBot();
 	HideMenus();
+	PlaceGhosts(first);
 	return true;
 }
 
@@ -504,6 +540,10 @@ Action Cmd_Status(int args)
 	PrintToServer("[srl_replay] frame %d: %d frames played in %d server ticks, %.3f s of game time, %d bot commands; server tickrate %.1f, replay %.1f, %s",
 		g_Frame, g_Frame - g_StartFrame, GetGameTickCount() - g_StartTick, GetGameTime() - g_StartTime, g_RunCmds, 1.0 / GetTickInterval(), g_Tickrate,
 		g_Exact ? "one recorded tick per server tick" : "following game time");
+	for (int g = 0; g < g_Ghosts; g++)
+	{
+		PrintToServer("[srl_replay] runner %d on client %d: recorded tick %.3f", g + 2, g_GhostBot[g], g_GhostPlayhead[g]);
+	}
 	return Plugin_Handled;
 }
 
@@ -561,6 +601,10 @@ void SpectateBot()
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
+	if (g_Frame >= 0 && client != g_Bot && client > 0)
+	{
+		return GhostRunCmd(client, buttons, vel, angles);
+	}
 	if (g_Frame < 0 || client != g_Bot)
 	{
 		return Plugin_Continue;
@@ -575,7 +619,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	g_RunCmds++;
 	if (!g_Hold)
 	{
-		g_Playhead += g_Exact ? 1.0 : GetTickInterval() * g_Tickrate;
+		g_Playhead += PlayheadStep();
 	}
 	int i = RoundToFloor(g_Playhead);
 	if (i >= g_Frames.Length - 1)
@@ -584,36 +628,11 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		PrintToServer("[srl_replay] finished");
 		return Plugin_Continue;
 	}
-	float t = g_Playhead - float(i);
-
-	int a[FRAME_CELLS], b[FRAME_CELLS];
-	float posA[3], angA[3], posB[3], angB[3], pos[3], ang[3], cur[3], velocity[3];
+	int a[FRAME_CELLS];
+	float pos[3], ang[3];
 	g_Frames.GetArray(i, a);
-	g_Frames.GetArray(i + 1, b);
-	FramePosition(a, posA, angA);
-	FramePosition(b, posB, angB);
-	for (int k = 0; k < 3; k++)
-	{
-		pos[k] = posA[k] + (posB[k] - posA[k]) * t;
-	}
-	ang[0] = angA[0] + (angB[0] - angA[0]) * t;
-	float yawDiff = angB[1] - angA[1];
-	if (yawDiff > 180.0) yawDiff -= 360.0;
-	if (yawDiff < -180.0) yawDiff += 360.0;
-	ang[1] = angA[1] + yawDiff * t;
-	ang[2] = 0.0;
-
-	GetClientAbsOrigin(client, cur);
-	if (GetVectorDistance(cur, pos) > TELEPORT_DISTANCE)
-	{
-		TeleportEntity(client, pos, ang, view_as<float>({0.0, 0.0, 0.0}));
-	}
-	else
-	{
-		SubtractVectors(pos, cur, velocity);
-		ScaleVector(velocity, 1.0 / GetTickInterval());
-		TeleportEntity(client, NULL_VECTOR, ang, velocity);
-	}
+	PoseAt(g_Frames, g_Playhead, pos, ang);
+	MoveTo(client, pos, ang);
 
 	// The footsteps and jumps of every recorded tick the playhead passed since the last
 	// server tick.
@@ -644,6 +663,61 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	angles[1] = ang[1];
 	SpectateBot();
 	return Plugin_Changed;
+}
+
+// How far the playhead moves each server tick: one recorded tick when the
+// tickrates match, else game time.
+float PlayheadStep()
+{
+	return g_Exact ? 1.0 : GetTickInterval() * g_Tickrate;
+}
+
+// The position and angles between the two recorded ticks round the playhead
+// (held on the first and last tick outside them).
+void PoseAt(ArrayList frames, float playhead, float pos[3], float ang[3])
+{
+	int last = frames.Length - 1;
+	float p = playhead < 0.0 ? 0.0 : (playhead > float(last) ? float(last) : playhead);
+	int i = RoundToFloor(p);
+	if (i >= last)
+	{
+		i = last - 1;
+	}
+	float t = p - float(i);
+	int a[FRAME_CELLS], b[FRAME_CELLS];
+	float posA[3], angA[3], posB[3], angB[3];
+	frames.GetArray(i, a);
+	frames.GetArray(i + 1, b);
+	FramePosition(a, posA, angA);
+	FramePosition(b, posB, angB);
+	for (int k = 0; k < 3; k++)
+	{
+		pos[k] = posA[k] + (posB[k] - posA[k]) * t;
+	}
+	ang[0] = angA[0] + (angB[0] - angA[0]) * t;
+	float yawDiff = angB[1] - angA[1];
+	if (yawDiff > 180.0) yawDiff -= 360.0;
+	if (yawDiff < -180.0) yawDiff += 360.0;
+	ang[1] = angA[1] + yawDiff * t;
+	ang[2] = 0.0;
+}
+
+// Sends the bot to a position by its velocity this tick, so the client
+// interpolates it, or teleports it there if it's far.
+void MoveTo(int client, const float pos[3], const float ang[3])
+{
+	float cur[3], velocity[3];
+	GetClientAbsOrigin(client, cur);
+	if (GetVectorDistance(cur, pos) > TELEPORT_DISTANCE)
+	{
+		TeleportEntity(client, pos, ang, view_as<float>({0.0, 0.0, 0.0}));
+	}
+	else
+	{
+		SubtractVectors(pos, cur, velocity);
+		ScaleVector(velocity, 1.0 / GetTickInterval());
+		TeleportEntity(client, NULL_VECTOR, ang, velocity);
+	}
 }
 
 // ---- Footsteps (srl_replay_steps.sp, srl_replay_surfaces.sp) ----

@@ -1,7 +1,7 @@
 # Replays
 How a shavit replay file (format 12, as SourceJump serves it) becomes a render: the srl_replay plugin, the start sequence, footsteps, fall damage and sync.
 
-**Key files:** `replay-plugin/srl_replay.sp` (footsteps and the fall-damage sound in `srl_replay_steps.sp`, surfaces in `srl_replay_surfaces.sp`, the jump animation in `srl_replay_body.sp`; `replay-plugin/build.sh` compiles it into the game folder), `runner/src/replay/` (`render.rs` plan and render, `file.rs` the replay header and stub nav, `steps/` the footstep mix: `archives.rs` VPK and map pak, `wav.rs`), `runner/stub.nav` (built into the program), `css/cstrike/cfg/srl_render.cfg`.
+**Key files:** `replay-plugin/srl_replay.sp` (other runners in `srl_replay_ghosts.sp`, footsteps and the fall-damage sound in `srl_replay_steps.sp`, surfaces in `srl_replay_surfaces.sp`, the jump animation in `srl_replay_body.sp`; `replay-plugin/build.sh` compiles it into the game folder), `runner/src/replay/` (`render.rs` plan and render, `file.rs` the replay header and stub nav, `steps/` the footstep mix: `archives.rs` VPK and map pak, `wav.rs`), `runner/stub.nav` (built into the program), `css/cstrike/cfg/srl_render.cfg`.
 
 ## How it works
 - The game starts on the replay's map at one game frame per tick; rcon runs `srl_render.cfg` (one bot that stands still, the round never ends, no idle kick (`mp_autokick 0`: the watcher would go after 18 min), HUD off, 100 updates a second with one tick of interpolation, `sv_clockcorrection_msecs 0`, `sv_noclipspeed 5`) and the plugin loads the replay and holds the bot on its first tick, the player spectating it in first person.
@@ -14,6 +14,13 @@ How a shavit replay file (format 12, as SourceJump serves it) becomes a render: 
 - A replay made from a player's demo (track 255, `demo-to-replay.md`) renders the same way; its footsteps are worked out from the ground flags the conversion carries.
 - Map teleporters (`trigger_teleport`) are blocked for the bot; recorded positions move it where the player really was teleported.
 - A map without a `.nav` gets `stub.nav` (with the map's file size at offset 12), or the bot never joins. `srl_replay_bot_team` puts the bot on a team the map can spawn.
+
+## Several replays at once
+- A job's `replays` list (instead of `input`) plays them together in one game: the first is followed (camera, footsteps, weapon, jump animation, overlays), the others run beside it on more bots (`bot_quota`, one per replay; the followed bot stays entity 2). Up to 8; all shavit, the same map and tickrate; a replay made from a demo is refused (no timer start). They're copied to `data/render.replay`, `render2.replay`, ... and loaded by one `srl_replay_load`.
+- **Lined up on the timer start:** shavit's time is (run frames − 1 + start zone offset + end zone offset) ticks (the header's two floats; every SourceJump replay here fits), so a run's timer started `pre frames − start offset` recorded ticks in. Each other runner's playhead is the followed one's − its timer start + their own (between recorded ticks for the fraction); before their first frame they stand on it, past their last on that. While the followed run plays, each other bot gets its pose by velocity each tick as the followed one does, with its recorded buttons less attack.
+- **Smooth:** the other bots are sent every tick (100 updates a second) and interpolated over one tick like the followed one. Checked on a 10 s first-person clip: the second runner, isolated by subtracting the same clip with one bot, sits within 10 px (half resolution) of where its recorded positions project, and its frame-to-frame wobble (2.2 px across) has no trace of the whole-tick steps (4.0 px) an uninterpolated bot would show.
+- **Cost:** the second bot made recording about 4% slower (bhop_duster, 1080p60, 64 samples: 52 against 50 video fps); a whole job took as long.
+- Not yet: the other runners' bodies get no jump animation or ground flag, are drawn solid in the bots' random models, and stop with the followed run.
 
 ## Sync and quality (current)
 - Picture 0-12 ms behind the replay's ticks, footsteps 10-15 ms (the sample's own attack); no drift over a 6-minute run. `SRL_AUDIO_DELAY_MS` and `SRL_MOVIE_DELAY_TICKS` stay 0.

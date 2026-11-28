@@ -50,6 +50,10 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
             return Err(bad("camera and speed keys don't work in Momentum Mod yet"));
         }
     }
+    let shavit = matches!(input_kind(input)?, InputKind::Replay) && !crate::replay::file::is_momentum(input);
+    if !job.others.is_empty() && !shavit {
+        return Err(bad("\"replays\" are shavit replays (.replay) for now"));
+    }
     match input_kind(input)? {
         InputKind::Replay => {
             if job.player.as_deref().is_some_and(|p| !p.is_empty()) {
@@ -60,7 +64,8 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
                     s, input, output, settings, job.start, job.end,
                 )?));
             }
-            Ok(Plan::Replay(replay::render::prepare(s, input, output, settings, job.start, job.end)?))
+            let plan = replay::render::prepare(s, input, output, settings, job.start, job.end)?;
+            Ok(Plan::Replay(replay::render::with_others(plan, &job.others)?))
         }
         InputKind::Demo => {
             let tick = |k: &str, v: Option<f64>| -> Result<Option<i64>, RenderError> {
