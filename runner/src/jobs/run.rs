@@ -51,7 +51,7 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
         }
     }
     let shavit = matches!(input_kind(input)?, InputKind::Replay) && !crate::replay::file::is_momentum(input);
-    if !job.others.is_empty() && !shavit {
+    if !job.race.is_empty() && !shavit {
         return Err(bad("\"replays\" are shavit replays (.replay) for now"));
     }
     match input_kind(input)? {
@@ -65,7 +65,7 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
                 )?));
             }
             let plan = replay::render::prepare(s, input, output, settings, job.start, job.end)?;
-            Ok(Plan::Replay(replay::render::with_others(plan, &job.others)?))
+            Ok(Plan::Replay(replay::race::line_up(plan, &job.race)?))
         }
         InputKind::Demo => {
             let tick = |k: &str, v: Option<f64>| -> Result<Option<i64>, RenderError> {

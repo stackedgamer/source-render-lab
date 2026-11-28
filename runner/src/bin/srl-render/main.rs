@@ -227,7 +227,7 @@ fn render(args: &[String]) -> ExitCode {
         n: 1,
         name: String::new(),
         input: Some(std::path::absolute(input).unwrap_or(input.into())),
-        others: Vec::new(),
+        race: Vec::new(),
         output: Some(std::path::absolute(out).unwrap_or(out.into())),
         start,
         end,

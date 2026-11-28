@@ -113,14 +113,16 @@ fn decode(ffmpeg: &Path, data: &[u8], rate: u32) -> Option<Vec<f32>> {
 }
 
 pub struct Step {
-    pub frame: i64,
+    /// The followed run's recorded tick (another runner's steps fall between them).
+    pub frame: f64,
     pub sample: String,
     pub volume: f64,
     pub pitch: i32,
 }
 
 /// The plugin's steps file: "# ... tickrate T ... start_frame F" header lines,
-/// then frame, sample, volume, pitch, level (tab separated).
+/// then frame, sample, volume, pitch, level (tab separated): the followed
+/// runner's, then in a race the others' (put in order here).
 pub fn read_steps(path: &Path) -> Result<(f64, i64, Vec<Step>), String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (mut tickrate, mut start) = (None, None);
@@ -152,6 +154,7 @@ pub fn read_steps(path: &Path) -> Result<(f64, i64, Vec<Step>), String> {
             pitch: f[3].parse().map_err(|_| bad())?,
         });
     }
+    steps.sort_by(|a, b| a.frame.total_cmp(&b.frame));
     match (tickrate, start) {
         (Some(t), Some(s)) => Ok((t, s, steps)),
         _ => Err(format!("{} has no tickrate/start_frame header", path.display())),
@@ -177,7 +180,7 @@ pub fn mix(
     let (ch, frames) = (audio.channels, audio.frames());
     let mut n = 0;
     for st in &steps {
-        let at = (((st.frame - start) as f64 / tickrate + offset_ms / 1000.0) * RATE as f64).round_ties_even() as i64;
+        let at = (((st.frame - start as f64) / tickrate + offset_ms / 1000.0) * RATE as f64).round_ties_even() as i64;
         if at >= frames as i64 {
             break;
         }
@@ -212,7 +215,7 @@ pub fn fit(steps_file: &Path, played_wav: &Path, sounds: &mut Sounds) -> Result<
     let (ch, frames, rate) = (audio.channels, audio.frames(), RATE as usize);
     let mut rows: Vec<(f64, f64, f64, Vec<f64>)> = vec![];
     for st in &steps {
-        let t = (st.frame - start) as f64 / tickrate;
+        let t = (st.frame - start as f64) / tickrate;
         let at = (t * rate as f64).round_ties_even() as usize;
         let Some(pcm) = sounds.pcm(&st.sample, st.pitch) else { continue };
         if at + pcm.len() + rate / 3 > frames {

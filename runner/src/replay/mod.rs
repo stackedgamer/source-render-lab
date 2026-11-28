@@ -2,6 +2,7 @@
 
 pub mod file;
 mod output;
+pub mod race;
 pub mod render;
 pub mod steps;
 pub mod write;

@@ -63,6 +63,11 @@ pub struct ReplayHeader {
     /// As shavit stores it (a float): 100, or 66.66667 for a replay made from a 66-tick demo.
     pub tickrate: f32,
     pub ticks: u64,
+    /// The frames before the run (shavit's; none in one made from a demo).
+    pub pre: u64,
+    /// The part of the tick before the first run frame the timer already ran
+    /// (shavit's start zone offset): its timer started `pre - start_offset` ticks in.
+    pub start_offset: f32,
     /// Made from a demo here (`replay/write.rs`), not recorded by shavit.
     pub converted: bool,
 }
@@ -79,7 +84,8 @@ pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
     let o = end + 3;
     let u32_at = |i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     let f32_at = |i: usize| b.get(i..i + 4).map(|x| f32::from_le_bytes(x.try_into().unwrap()));
-    let (Some(pre), Some(run), Some(post), Some(tick)) = (u32_at(o), u32_at(o + 4), u32_at(o + 16), f32_at(o + 20))
+    let (Some(pre), Some(run), Some(post), Some(tick), Some(start_offset)) =
+        (u32_at(o), u32_at(o + 4), u32_at(o + 16), f32_at(o + 20), f32_at(o + 24))
     else {
         return Err(bad());
     };
@@ -87,6 +93,8 @@ pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
         map: String::from_utf8_lossy(&b[first..end]).into_owned(),
         tickrate: tick,
         ticks: pre as u64 + run as u64 + post as u64,
+        pre: pre as u64,
+        start_offset,
         converted: track == Some(crate::replay::write::CONVERTED_TRACK),
     })
 }

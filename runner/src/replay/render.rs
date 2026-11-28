@@ -12,6 +12,7 @@ use crate::overlay::data::Track;
 use crate::overlay::feed::Feeds;
 use crate::replay::file::{read_replay, stub_nav};
 use crate::replay::output::put_together;
+use crate::replay::race::Lined;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::Rendered;
@@ -36,13 +37,12 @@ pub struct ReplayPlan {
     pub summary: String,
     /// Made from a demo here (`demo/to_replay.rs`), not recorded by shavit.
     pub converted: bool,
-    /// Replays of the same map played beside it on more bots, lined up on
-    /// their timer start (`replays` in a job file; the plugin lines them up).
-    pub others: Vec<PathBuf>,
+    /// A race (`replays` in a job file, `race.rs`): every runner lined up,
+    /// this replay first; empty for one replay.
+    pub race: Vec<Lined>,
+    /// For the check: how the race lined up.
+    pub notes: Vec<String>,
 }
-
-/// Up to this many replays play together (the plugin's MAX_RUNNERS).
-pub const MAX_RUNNERS: usize = 8;
 
 /// The followed replay's bot: the server's first bot, after the player watching it.
 pub const BOT_ENTITY: usize = 2;
@@ -136,46 +136,21 @@ pub fn prepare(
         seconds,
         summary,
         converted: h.converted,
-        others: Vec::new(),
+        race: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
-/// The plan with replays to play beside it: shavit's, on the same map at the
-/// same tickrate (their timer start is in the header; a replay made from a
-/// demo has none).
-pub fn with_others(mut plan: ReplayPlan, others: &[PathBuf]) -> Result<ReplayPlan> {
-    if others.is_empty() {
-        return Ok(plan);
-    }
-    let bad = |m: String| RenderError::new(Kind::BadJob, m);
-    if others.len() + 1 > MAX_RUNNERS {
-        return Err(bad(format!("{} replays; up to {MAX_RUNNERS} play together", others.len() + 1)));
-    }
-    if plan.converted {
-        return Err(bad("a replay made from a demo has no timer start to line others up on".into()));
-    }
-    for p in others {
-        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let h = read_replay(p)?;
-        if h.converted {
-            return Err(bad(format!("{name} is made from a demo: no timer start to line it up on")));
-        }
-        if !h.map.eq_ignore_ascii_case(&plan.map) {
-            return Err(bad(format!("{name} is on {}, the first replay on {}", h.map, plan.map)));
-        }
-        if h.tickrate != plan.tickrate {
-            return Err(bad(format!("{name} is {} tick, the first replay {}", h.tickrate, plan.tickrate)));
-        }
-        plan.others.push(std::path::absolute(p).unwrap_or(p.clone()));
-    }
-    plan.summary.push_str(&format!(", {} more replays beside it", others.len()));
-    Ok(plan)
-}
-
-/// Copies the replays into the game folder's data/ for the plugin, the followed one first.
+/// Copies the replays into the game folder's data/ for the plugin, the
+/// followed one first, and removes a former race's extra ones: the plugin
+/// counts them when the map starts, for spawn points.
 pub(crate) fn copy_replays(plan: &ReplayPlan, game_dir: &Path) -> Result<()> {
     let io = |e| RenderError::io(Kind::Game, "copying the replay", e);
-    for (p, name) in std::iter::once(&plan.input).chain(&plan.others).zip(replay_files(plan)) {
+    for n in plan.race.len().max(2)..=crate::replay::race::MAX_RUNNERS {
+        let _ = std::fs::remove_file(game_dir.join(format!("data/render{n}.replay")));
+    }
+    let others = plan.race.iter().skip(1).map(|r| &r.file);
+    for (p, name) in std::iter::once(&plan.input).chain(others).zip(replay_files(plan)) {
         std::fs::copy(p, game_dir.join(name)).map_err(io)?;
     }
     Ok(())
@@ -372,8 +347,9 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
     // setup ends near the same server tick (a few hundred, well before the
     // start) whatever the settings. The plugin raises host_framerate to the
     // render's rate on a fixed tick shortly before the start.
-    // One bot per replay (srl_render.cfg asks for one).
-    let bots = 1 + plan.others.len();
+    // One bot per replay (srl_render.cfg asks for one); the plugin gave their
+    // team enough spawn points when the map started (from the copied replays).
+    let bots = plan.race.len().max(1);
     let before = rcon(
         s,
         &[
@@ -419,15 +395,20 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
     // The recorded tick the render starts on, and the weapon: one for the bot
     // to hold (empty: its knife), firing as the player did only with
     // weapon_fire (booster maps); otherwise no attacks, so no weapon sounds.
-    let prepared = rcon(
-        s,
-        &[
-            &format!("srl_replay_weapon \"{}\"", settings.weapon),
-            &format!("srl_replay_weapon_fire {}", settings.weapon_fire as u8),
-            &format!("srl_replay_load {}", replay_files(plan).join(" ")),
-            &format!("srl_replay_prepare {}", plan.start_frame),
-        ],
-    )?;
+    // A race: the others' footsteps (before the load, which works them out),
+    // what a finished one does, where each is at the start and their colours.
+    let mut c = vec![
+        format!("srl_replay_weapon \"{}\"", settings.weapon),
+        format!("srl_replay_weapon_fire {}", settings.weapon_fire as u8),
+    ];
+    if !plan.race.is_empty() {
+        c.push(format!("srl_replay_ghost_sound {}", settings.ghost_sound));
+        c.push(format!("srl_replay_ghost_vanish {}", settings.ghost_vanish as u8));
+    }
+    c.push(format!("srl_replay_load {}", replay_files(plan).join(" ")));
+    c.extend(crate::replay::race::commands(plan));
+    c.push(format!("srl_replay_prepare {}", plan.start_frame));
+    let prepared = rcon(s, &c.iter().map(String::as_str).collect::<Vec<_>>())?;
     // What the plugin did (the weapon given, or why not): the game's console
     // isn't in the log on Windows.
     for line in prepared.lines().filter(|l| l.contains("[srl_replay]")) {
@@ -438,7 +419,7 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
 
 /// The replays' paths in the game folder (`copy_replays`).
 fn replay_files(plan: &ReplayPlan) -> Vec<String> {
-    (1..=1 + plan.others.len())
+    (1..=plan.race.len().max(1))
         .map(|i| if i == 1 { "data/render.replay".to_string() } else { format!("data/render{i}.replay") })
         .collect()
 }

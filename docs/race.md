@@ -1,0 +1,33 @@
+# Races
+Several replays of one map in one video: one followed, the others beside it as see-through ghosts in a colour each, lined up where their timers started.
+
+**Key files:** `runner/src/replay/race.rs` (lining up, the ghosts' look, the plugin's commands), `replay-plugin/srl_replay_ghosts.sp` (the other runners in the game), `runner/src/jobs/file.rs` (`replays`).
+
+## The job file
+```json
+{ "replays": ["../data/beta/run2763.replay",
+              {"file": "../data/beta/run2751.replay", "colour": "#40a0ff", "alpha": 80},
+              {"file": "../data/demos/fury.dem.replay", "offset": -40}],
+  "output": "../out/race.mkv", "start": 0.5, "end": 7.5, "ghost_sound": true }
+```
+- `replays` instead of `input`: up to 8, the first followed (camera, its footsteps, weapon, overlays; `start`/`end` are its seconds). Each a path, or `file` with `offset` (ms; positive: that runner later, negative sooner, to nudge the line-up), `colour` (`"#rrggbb"`) and `alpha` (0-255, default 100). Default colours in order: red, green, violet, yellow, cyan, orange, blue (the game multiplies the model's texture by the colour, so on CS:S's tan player models warm colours read and blue comes out grey-brown). The followed runner is drawn as before (the clock keeps them solid); its own colour and alpha wait for switching runners.
+- All on the same map; shavit's replays or ones made from a demo (`demo-to-replay.md`), any mix of tickrates (the game runs at the followed one's). Momentum's aren't yet.
+- `ghost_sound`: the others' footsteps, `true` (0.4 of the followed one's volume) or a share 0-1; default silent. `ghost_after_end`: a runner who finishes `stand`s where their timer stopped until the video ends (default) or `vanish`es there (a run made from a demo: at its last frame). The others play on when the followed run ends, within its `start`/`end`.
+
+## Lining up
+- **A shavit run:** its timer started `pre frames − start zone offset` recorded ticks in (shavit's time is run frames − 1 + both zone offsets; every SourceJump replay here fits).
+- **A run made from a demo** (track 255, no frames before the start): by place, the tick it crosses the line through where the reference run's timer started, across the reference's heading there (over ±5 ticks), moving that way (within 60°); of several crossings the nearest to that point. The reference is the followed run, or if that one is made from a demo the first shavit run in the list; with no shavit run at all, every runner starts on their first frame (then `offset`).
+- The check's summary names each runner made from a demo, how far from the start point it passes, and for every runner how far along the way out it is at the start (units, and ms at its speed). Beyond 256 units it warns: another route, or a demo that starts past the start.
+- The plugin gets one line-up tick per runner (`srl_replay_line_up`: the recorded tick, with its fraction, each is on when the followed one is on its own), offsets taken in. From there each runner's playhead moves by its own tickrate on game time (a whole tick per server tick at the server's rate), so a 66-tick run plays beside 100-tick ones; before their first frame a runner stands on it.
+
+## In the game
+- One bot per runner (`bot_quota`); the followed one is the first bot, entity 2. A team takes as many players as it has spawn points, counted once when the level starts (CS:S's `CheckLevelInitialized`; added later they don't count), so the plugin adds them at map start on the bots' team, at its first spawn point, when the map has fewer than the runners (bhop_surge, faux and sandtrap have one per team, edibles 4); it counts the runners from the replays the runner copied before launching (`data/render.replay`, `render2.replay`, ...; a former race's extras are removed). The bots are put on their runs at once, so where they spawn doesn't matter.
+- Each other bot moves by velocity each tick like the followed one (smooth: below), with its recorded buttons less attack, the jump animation on its recorded jumps and its ground flag as recorded (`srl_replay_body.sp`), the followed bot's player model (so `player_model` dresses everyone the same) and its weapon, body and weapon drawn at render mode 1 in its colour (`srl_replay_ghost_look`). Past the frame its timer stopped (the last run frame: in shavit's frames after it the player runs on, turns back or restarts) it stands there, or with `vanish` gets `EF_NODRAW`; the followed one, its file over first, stands on its last frame.
+- Their footsteps (with `ghost_sound`) are worked out like the followed one's and written to the same steps file on the followed run's ticks (with a fraction), at that share of the volume, each runner's random picks seeded apart; the mix sorts them in.
+
+## Checked (2026-11-28, clips `out/race/slice2/`)
+- **Lined up** (bhop_fury: SourceJump runs 2763, followed, and 2751, and the demo `fury.dem` made into a replay, which watches a server's WR bot): the demo run passes 102 units to the side of where run 2763's timer started (its route out of the start differs; 30-220 units apart over the next 3 s); the line-up is exact along the way out by construction; run 2751's own timer start is 4.9 units (17 ms) behind run 2763's. The demo crosses that line again 0.2 s before its end (the bot looping), the reason the first of equally near passes wins. A 66-tick copy of run 3790 (resampled, marked as made from a demo) lined up by place against run 3863 lands 6.2 units (22 ms) from where run 3790's own timer started: by place and by timer agree within about 20 ms. In the game, at the start and at the end, every runner's playhead is its line-up tick plus the elapsed game time at its own tickrate (`srl_replay_status`).
+- **Looks:** see-through, the followed runner's model, the jump pose on recorded jumps; red reads well in daylight (duster), weakly under fury's red light. A finished runner stands on the finish platform, or vanishes (`duster-stand`, `duster-vanish`). 8 runners on bhop_surge: all placed. The live viewfinder opens with the ghosts, lined up.
+- **One replay** renders as on main: edibles 6 s in hash mode, main's plugin against this one, 117-324 of 360 frames bit-identical, each against itself 150-155, audio identical.
+- **Smooth** (slice 1, two runs of bhop_duster): the second runner, isolated by subtracting the same clip with one bot, sits within 10 px (half resolution) of where its recorded positions project; its wobble (2.2 px) has no trace of the whole-tick steps (4.0 px) an uninterpolated bot would show.
+- **Cost:** a second bot made recording about 4% slower (1080p60, 64 samples: 52 against 50 video fps).

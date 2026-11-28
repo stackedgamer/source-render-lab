@@ -4,6 +4,8 @@
 // Server commands (sent over rcon by the render script):
 //   srl_replay_load <file> [file ...]  read the replays (paths relative to the game folder):
 //                              the first is followed, the others play beside it on more bots
+//   srl_replay_line_up <tick> [tick ...]  where each runner is when the race starts (srl_replay_ghosts.sp)
+//   srl_replay_ghost_look <runner> <r> <g> <b> <alpha>  how another runner is drawn
 //   srl_replay_prepare [frame] put the bot (and the spectating camera) on a frame and hold it there
 //   srl_replay_start [frame]   start playback, from the prepared frame or the given one (default 0)
 //   srl_replay_stop
@@ -43,7 +45,8 @@
 // so where the player was teleported the replay moves it anyway.
 //
 // More replays of the same map play on more bots beside the followed one,
-// lined up on the moment their timers started (srl_replay_ghosts.sp).
+// lined up on the moment their timers started, drawn see-through in a colour
+// each (srl_replay_ghosts.sp).
 //
 // Noclip plays no jump animation either: at each recorded jump the plugin sends
 // the game's jump animation event, and keeps the bot's ground flag as recorded
@@ -76,7 +79,8 @@ int g_PreFrames;
 int g_RunFrames;
 int g_PostFrames;
 float g_TimerStart; // where the run's timer started, in recorded ticks (ReadReplay)
-int g_Frame = -1; // recorded tick the playhead is on; -1 when not playing
+int g_Frame = -1; // recorded tick the playhead is on; -1 when not playing or finished
+bool g_Playing;   // from Begin to srl_replay_stop: the other runners play on after the followed one finishes
 float g_Playhead; // position in recorded ticks; whole numbers when g_Exact
 bool g_Exact;     // server and replay tickrates match: one recorded tick per server tick
 bool g_Hold;      // prepared: stay on g_Frame until srl_replay_start
@@ -158,7 +162,9 @@ public void OnPluginStart()
 	RegServerCmd("srl_replay_arm", Cmd_Arm, "srl_replay_arm <tick> [command]: on that server tick, start the held replay and run the command (e.g. startmovie) in the same frame");
 	RegServerCmd("srl_replay_stop", Cmd_Stop, "srl_replay_stop: stop playback");
 	RegServerCmd("srl_replay_status", Cmd_Status, "srl_replay_status: playback progress against game time");
-	RegServerCmd("srl_replay_bot_team", Cmd_BotTeam, "srl_replay_bot_team: make the bot join a team this map has spawn points for (run before the bot is added)");
+	RegServerCmd("srl_replay_bot_team", Cmd_BotTeam, "srl_replay_bot_team: make the bots join a team this map has spawn points for (run before they're added)");
+	RegServerCmd("srl_replay_line_up", Cmd_LineUp, "srl_replay_line_up <tick> [tick ...]: each runner's recorded tick at the race's start (after srl_replay_load)");
+	RegServerCmd("srl_replay_ghost_look", Cmd_GhostLook, "srl_replay_ghost_look <runner 2-8> <r> <g> <b> <alpha>: how another runner is drawn");
 	g_MovieDelay = CreateConVar("srl_replay_movie_delay", "0", "Server ticks after an armed playback starts that its command (the movie) runs", _, true, 0.0);
 	g_Weapon = CreateConVar("srl_replay_weapon", "", "Empty: the bot never attacks or reloads (no weapon sounds). A weapon (usp, deagle, knife, ...): the bot holds it");
 	g_WeaponFire = CreateConVar("srl_replay_weapon_fire", "0", "1: with srl_replay_weapon, the bot gets the recorded attack and reload buttons and its clip is kept full (booster maps)", _, true, 0.0, true, 1.0);
@@ -166,6 +172,8 @@ public void OnPluginStart()
 	g_StepsInGame = CreateConVar("srl_replay_steps_in_game", "0", "1: also play the footsteps in the game when they're written to the file (to compare)");
 	g_FallDamage = CreateConVar("srl_replay_fall_damage", "0", "1: a landing that would hurt plays the fall-damage sound instead of its footstep (servers without godmode)", _, true, 0.0, true, 1.0);
 	g_Framerate = CreateConVar("srl_replay_framerate", "0", "The host_framerate srl_replay_arm raises to before the clock starts; 0: leave it");
+	g_GhostSound = CreateConVar("srl_replay_ghost_sound", "0", "The other runners' footsteps, as a share of the followed one's volume; 0: silent (set before srl_replay_load)", _, true, 0.0, true, 1.0);
+	g_GhostVanish = CreateConVar("srl_replay_ghost_vanish", "0", "1: another runner vanishes past their last frame; 0: they stand on it", _, true, 0.0, true, 1.0);
 	int entity = -1;
 	while ((entity = FindEntityByClassname(entity, "trigger_teleport")) != -1)
 	{
@@ -177,6 +185,7 @@ public void OnMapStart()
 {
 	delete g_MaterialSurf;
 	g_MaterialSurf = new StringMap();
+	SpawnPointsForRunners();
 }
 
 public void OnEntityCreated(int entity, const char[] classname)
@@ -234,7 +243,9 @@ Action Cmd_Load(int args)
 	g_Frames = frames;
 	PrintToServer("[srl_replay] loaded %s: %d frames (%d before the start, %d run, %d after), %.3f s at %.0f tick",
 		g_Map, g_Frames.Length, g_PreFrames, g_RunFrames, g_PostFrames, time, g_Tickrate);
-	BuildSteps();
+	ResetSteps();
+	delete g_Steps;
+	g_Steps = BuildSteps(g_Frames, g_Tickrate);
 	LoadGhosts(args);
 	return Plugin_Handled;
 }
@@ -495,6 +506,7 @@ bool Begin(int first)
 	}
 	g_Frame = first;
 	g_Playhead = float(first);
+	g_Playing = true;
 	// Whole ticks up to 2^24 are exact in a float, so adding 1.0 never drifts.
 	g_Exact = FloatAbs(GetTickInterval() * g_Tickrate - 1.0) < 0.001;
 
@@ -518,11 +530,70 @@ Action Cmd_BotTeam(int args)
 	int t = CountEntities("info_player_terrorist");
 	int ct = CountEntities("info_player_counterterrorist");
 	char team[8];
-	strcopy(team, sizeof(team), t > 0 && ct == 0 ? "t" : (ct > 0 && t == 0 ? "ct" : (t >= ct ? "t" : "ct")));
+	strcopy(team, sizeof(team), BotsJoinT(t, ct) ? "t" : "ct");
 	ServerCommand("bot_join_team %s", team);
 	ServerExecute();
-	PrintToServer("[srl_replay] spawn points: %d T, %d CT; the bot joins %s", t, ct, team);
+	PrintToServer("[srl_replay] spawn points: %d T, %d CT; the bots join %s", t, ct, team);
 	return Plugin_Handled;
+}
+
+bool BotsJoinT(int t, int ct)
+{
+	return t > 0 && ct == 0 ? true : (ct > 0 && t == 0 ? false : t >= ct);
+}
+
+// A team takes as many players as it has spawn points, counted once when the
+// level starts (CCSGameRules::CheckLevelInitialized, on its first think), so
+// for a race on a map with fewer than its runners the plugin adds them here,
+// on the bots' team, at its first spawn point: the bots are put on their runs
+// at once, so where they spawn doesn't matter. The runners are the replays
+// the runner copied before launching (data/render.replay, render2.replay, ...).
+void SpawnPointsForRunners()
+{
+	int runners = 1;
+	char path[PLATFORM_MAX_PATH];
+	for (int n = 2; n <= MAX_RUNNERS; n++)
+	{
+		FormatEx(path, sizeof(path), "data/render%d.replay", n);
+		if (!FileExists(path))
+		{
+			break;
+		}
+		runners = n;
+	}
+	int t = CountEntities("info_player_terrorist");
+	int ct = CountEntities("info_player_counterterrorist");
+	bool joinT = BotsJoinT(t, ct);
+	int have = joinT ? t : ct;
+	if (runners > have)
+	{
+		int added = AddSpawnPoints(joinT ? "info_player_terrorist" : "info_player_counterterrorist", runners - have);
+		PrintToServer("[srl_replay] %d runners: added %d spawn points to the %d on %s", runners, added, have, joinT ? "T" : "CT");
+	}
+}
+
+int AddSpawnPoints(const char[] classname, int n)
+{
+	int first = FindEntityByClassname(-1, classname);
+	if (first == -1)
+	{
+		return 0;
+	}
+	float pos[3], ang[3];
+	GetEntPropVector(first, Prop_Data, "m_vecOrigin", pos);
+	GetEntPropVector(first, Prop_Data, "m_angRotation", ang);
+	int added = 0;
+	for (int i = 0; i < n; i++)
+	{
+		int spawn = CreateEntityByName(classname);
+		if (spawn == -1 || !DispatchSpawn(spawn))
+		{
+			break;
+		}
+		TeleportEntity(spawn, pos, ang, NULL_VECTOR);
+		added++;
+	}
+	return added;
 }
 
 int CountEntities(const char[] classname)
@@ -542,7 +613,12 @@ Action Cmd_Status(int args)
 		g_Exact ? "one recorded tick per server tick" : "following game time");
 	for (int g = 0; g < g_Ghosts; g++)
 	{
-		PrintToServer("[srl_replay] runner %d on client %d: recorded tick %.3f", g + 2, g_GhostBot[g], g_GhostPlayhead[g]);
+		float pos[3];
+		if (g_GhostBot[g] > 0 && IsClientInGame(g_GhostBot[g]))
+		{
+			GetClientAbsOrigin(g_GhostBot[g], pos);
+		}
+		PrintToServer("[srl_replay] runner %d on client %d: recorded tick %.3f at %.1f %.1f %.1f", g + 2, g_GhostBot[g], g_GhostPlayhead[g], pos[0], pos[1], pos[2]);
 	}
 	return Plugin_Handled;
 }
@@ -559,6 +635,7 @@ void MarkStart()
 Action Cmd_Stop(int args)
 {
 	g_Frame = -1;
+	g_Playing = false;
 	return Plugin_Handled;
 }
 
@@ -601,9 +678,13 @@ void SpectateBot()
 
 public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3], float angles[3], int &weapon)
 {
-	if (g_Frame >= 0 && client != g_Bot && client > 0)
+	if (g_Playing && client != g_Bot && client > 0)
 	{
 		return GhostRunCmd(client, buttons, vel, angles);
+	}
+	if (g_Playing && g_Frame < 0 && client == g_Bot && g_Ghosts > 0)
+	{
+		return StandAtEnd(client, buttons, vel);
 	}
 	if (g_Frame < 0 || client != g_Bot)
 	{
@@ -638,8 +719,8 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	// server tick.
 	for (int f = g_Frame + 1; f <= i && !g_Hold; f++)
 	{
-		PlayStep(client, f);
-		PlayJump(client, f);
+		PlayStep(client, g_Steps, f, g_StepSide);
+		PlayJump(client, g_Frames, f);
 	}
 	g_Frame = i;
 

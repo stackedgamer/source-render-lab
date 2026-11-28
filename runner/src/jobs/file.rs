@@ -1,5 +1,6 @@
 // Reading a job file: the defaults and each job's input, output, range, player and settings, checked once here.
 
+use crate::replay::race::Runner;
 use crate::settings::Settings;
 use serde_json::{Map, Value};
 use std::path::{Component, Path, PathBuf};
@@ -15,8 +16,8 @@ pub struct Job {
     pub n: usize,
     pub name: String,
     pub input: Option<PathBuf>,
-    /// Replays played beside the input (`replays` after its first, which is the input).
-    pub others: Vec<PathBuf>,
+    /// A race (`replays`): every runner, the first (the input) followed; empty for one input.
+    pub race: Vec<Runner>,
     pub output: Option<PathBuf>,
     /// Seconds into a replay, or demo ticks.
     pub start: Option<f64>,
@@ -105,6 +106,56 @@ pub fn load(path: &Path) -> Result<(Settings, Vec<Job>), String> {
     Ok((defaults, jobs))
 }
 
+/// `replays`: each a path, or {"file", "offset" (ms), "colour" ("#rrggbb"), "alpha" (0-255)}.
+fn read_runners(v: &Value, base: &Path) -> Result<Vec<Runner>, String> {
+    let list = v
+        .as_array()
+        .filter(|l| !l.is_empty())
+        .ok_or("\"replays\" should be a list of replay files (the first is followed)")?;
+    let path = |v: &Value| v.as_str().filter(|s| !s.trim().is_empty()).map(|s| resolve(base, s));
+    list.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let n = i + 1;
+            if let Some(file) = path(r) {
+                return Ok(Runner::new(file));
+            }
+            let o = r.as_object().ok_or(format!("replay {n} should be a file path or an object with \"file\""))?;
+            if let Some(k) = o.keys().find(|k| !k.starts_with('_') && !RUNNER_KEYS.contains(&k.as_str())) {
+                return Err(format!("replay {n}: unknown key \"{k}\" (only {})", RUNNER_KEYS.join(", ")));
+            }
+            let mut runner = Runner::new(o.get("file").and_then(path).ok_or(format!("replay {n} needs \"file\""))?);
+            if let Some(x) = o.get("offset") {
+                runner.offset_ms = x
+                    .as_f64()
+                    .filter(|x| x.abs() <= 60_000.0)
+                    .ok_or(format!("replay {n}: \"offset\" is ms, -60000 to 60000"))?;
+            }
+            if let Some(c) = o.get("colour") {
+                runner.colour =
+                    Some(c.as_str().and_then(hex_colour).ok_or(format!("replay {n}: \"colour\" is \"#rrggbb\""))?);
+            }
+            if let Some(a) = o.get("alpha") {
+                let a = a
+                    .as_u64()
+                    .filter(|a| *a <= 255)
+                    .ok_or(format!("replay {n}: \"alpha\" is 0 (unseen) to 255 (solid)"))?;
+                runner.alpha = Some(a as u8);
+            }
+            Ok(runner)
+        })
+        .collect()
+}
+
+/// A runner's own keys in `replays`.
+const RUNNER_KEYS: &[&str] = &["file", "offset", "colour", "alpha"];
+
+fn hex_colour(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
 /// A job's start, end, player and settings.
 type Parsed = (Option<f64>, Option<f64>, Option<String>, Settings);
 
@@ -113,7 +164,7 @@ fn read_job(n: usize, j: &Value, defaults: &Settings, base: &Path) -> Job {
         n,
         name: String::new(),
         input: None,
-        others: Vec::new(),
+        race: Vec::new(),
         output: None,
         start: None,
         end: None,
@@ -134,24 +185,17 @@ fn read_job(n: usize, j: &Value, defaults: &Settings, base: &Path) -> Job {
     job.input = path("input");
     job.output = path("output");
     // `replays`: several runs played together, the first followed (`replays.md`).
-    let replays: Option<Vec<PathBuf>> = o.get("replays").and_then(Value::as_array).map(|list| {
-        list.iter().filter_map(Value::as_str).filter(|s| !s.trim().is_empty()).map(|s| resolve(base, s)).collect()
-    });
-    if let Some(list) = &replays {
+    let replays: Option<Result<Vec<Runner>, String>> = o.get("replays").map(|r| read_runners(r, base));
+    if let Some(Ok(list)) = &replays {
         if job.input.is_none() {
-            job.input = list.first().cloned();
+            job.input = list.first().map(|r| r.file.clone());
         }
-        job.others = list.iter().skip(1).cloned().collect();
+        job.race = if list.len() > 1 { list.clone() } else { Vec::new() };
     }
     let has_input = job.input.is_some();
     let check = || -> Result<Parsed, String> {
-        if let Some(r) = o.get("replays") {
-            let paths = r
-                .as_array()
-                .filter(|l| !l.is_empty() && l.iter().all(|p| p.as_str().is_some_and(|s| !s.trim().is_empty())));
-            if paths.is_none() {
-                return Err("\"replays\" should be a list of replay files (the first is followed)".into());
-            }
+        if let Some(r) = &replays {
+            r.clone()?;
             if o.contains_key("input") {
                 return Err("a job has \"input\" or \"replays\", not both".into());
             }
@@ -242,10 +286,38 @@ mod tests {
         );
         assert!(j.settings.is_ok());
         assert_eq!(j.input, Some(PathBuf::from("/x/a.replay")));
-        assert_eq!(j.others, vec![PathBuf::from("/x/b.replay")]);
+        let files: Vec<PathBuf> = j.race.iter().map(|r| r.file.clone()).collect();
+        assert_eq!(files, vec![PathBuf::from("/x/a.replay"), PathBuf::from("/x/b.replay")]);
         let both = serde_json::json!({"input": "a.replay", "replays": ["b.replay"], "output": "c.mkv"});
         assert!(read_job(2, &both, &d, Path::new("/x")).settings.unwrap_err().contains("not both"));
         let empty = serde_json::json!({"replays": [], "output": "c.mkv"});
         assert!(read_job(3, &empty, &d, Path::new("/x")).settings.is_err());
+    }
+
+    #[test]
+    fn runners_with_offset_colour_and_alpha() {
+        let d = Settings::default();
+        let job = serde_json::json!({"replays": ["a.replay",
+            {"file": "b.replay", "offset": -120, "colour": "#ff8000", "alpha": 60}], "output": "c.mkv"});
+        let j = read_job(1, &job, &d, Path::new("/x"));
+        assert!(j.settings.is_ok());
+        assert_eq!(
+            j.race[1],
+            Runner {
+                file: PathBuf::from("/x/b.replay"),
+                offset_ms: -120.0,
+                colour: Some([255, 128, 0]),
+                alpha: Some(60)
+            }
+        );
+        for (bad, says) in [
+            (serde_json::json!({"file": "b.replay", "colour": "orange"}), "colour"),
+            (serde_json::json!({"file": "b.replay", "alpha": 300}), "alpha"),
+            (serde_json::json!({"file": "b.replay", "ofset": 1}), "unknown key"),
+            (serde_json::json!({"offset": 1}), "needs \"file\""),
+        ] {
+            let job = serde_json::json!({"replays": ["a.replay", bad], "output": "c.mkv"});
+            assert!(read_job(2, &job, &d, Path::new("/x")).settings.unwrap_err().contains(says));
+        }
     }
 }
