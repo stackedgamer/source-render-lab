@@ -1,5 +1,5 @@
 #!/bin/bash
-# Fails if a finished download (.zip or .tar.gz) holds anything that identifies the person or machine that built it:
+# Fails if a finished download (.zip or .tar.xz) holds anything that identifies the person or machine that built it:
 # in any file, programs included, the home folder, user name, machine name, the project's and build folders' paths,
 # git's e-mail, or a term in release/private-terms.txt; in the archive itself, owner names. The repository's address
 # (SRL_GITHUB_REPO, for the update notice) is expected and allowed. Other machines' paths in bundled third-party files
@@ -7,7 +7,7 @@
 # Usage: release/check-download.sh <download> [build folder...]
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-file=$(realpath "${1:?usage: $0 <download.zip|.tar.gz> [build folder...]}")
+file=$(realpath "${1:?usage: $0 <download.zip|.tar.xz> [build folder...]}")
 shift
 terms=${SRL_PRIVATE_TERMS:-$here/release/private-terms.txt}
 [ -f "$terms" ] || { echo "check-download: no private terms file ($terms); refusing to call a download clean"; exit 2; }
@@ -18,14 +18,14 @@ bad() { echo "check-download: $*"; fail=1; }
 
 # The archive's own records: tar keeps owner names, zip owner ids in extra fields.
 case "$file" in
-*.tar.gz)
-    owners=$(tar -tvzf "$file" | awk '{print $2}' | sort -u | tr '\n' ' ')
+*.tar.xz)
+    owners=$(tar -tvJf "$file" | awk '{print $2}' | sort -u | tr '\n' ' ')
     [ "$owners" = "0/0 " ] || bad "owners recorded in the archive: $owners"
-    tar -xzf "$file" -C "$work" ;;
+    tar -xJf "$file" -C "$work" ;;
 *.zip)
     zipinfo -v "$file" | grep -q -E "Unix UID/GID|0x7875" && bad "the zip records owner ids (zip -X)"
     unzip -q "$file" -d "$work" ;;
-*) echo "check-download: $file is neither .zip nor .tar.gz"; exit 2 ;;
+*) echo "check-download: $file is neither .zip nor .tar.xz"; exit 2 ;;
 esac
 
 # What identifies this person and machine; each searched in every file's raw bytes, case ignored.

@@ -4,7 +4,7 @@ Source Render Lab is GPL-3.0 ([LICENSE](LICENSE)). These are the other people's 
 ## Shipped in the Windows download
 | What | Where in the download | Licence |
 |---|---|---|
-| FFmpeg (a GPL build with NVENC, by BtbN) | `win-tools/ffmpeg/` | GPL-3.0; `win-tools/ffmpeg/LICENSE.txt`. Source: ffmpeg.org and github.com/BtbN/FFmpeg-Builds |
+| FFmpeg (a GPL build with NVENC, by BtbN) | `ffmpeg/` in the downloads, `win-tools/ffmpeg/` | GPL-3.0; `ffmpeg/LICENSE.txt`. Source: ffmpeg.org and github.com/FFmpeg-Builds/FFmpeg-Builds |
 | Metamod:Source 1.12 | `css/cstrike/addons/metamod/` | zlib/libpng licence; source: github.com/alliedmodders/metamod-source |
 | SourceMod 1.12 | `css/cstrike/addons/sourcemod/` | GPL-3.0 with the SourceMod exception; `addons/sourcemod/LICENSE.txt`, `GPLv3.txt`. Source: github.com/alliedmodders/sourcemod |
 

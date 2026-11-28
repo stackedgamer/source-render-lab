@@ -14,8 +14,9 @@ zip_out=$(realpath -m "${1:?usage: $0 <out.zip> [--test [--with path...]]}")
 shift
 test_round=false
 [ "${1:-}" = --test ] && { test_round=true; shift; }
-bin="$w/target/x86_64-pc-windows-msvc/release"
-ffmpeg=$(ls -d "$w"/dl/ffmpeg/*/bin | head -1)
+bin="$w/target/x86_64-pc-windows-msvc/dist"
+# The shared build: ffmpeg and ffprobe use one copy of the libraries (static, each carries its own 170 MB).
+ffmpeg=$(ls -d "$w"/dl/ffmpeg/*-gpl-shared-*/bin | head -1)
 stage="$w/package/source-render-lab"
 rm -rf "$w/package"
 mkdir -p "$stage/clock" "$stage/capture/manifest/windows" "$stage/ffmpeg/bin" "$stage/out"
@@ -26,20 +27,22 @@ cp "$bin"/srl-render-app.exe "$bin"/srl-render.exe "$bin"/srl-edit.exe "$bin"/sr
 cp "$bin/srl_clock.dll" "$stage/clock/"
 sed 's#"library_path": *"[^"]*"#"library_path": "..\\\\..\\\\..\\\\srl_capture_layer.dll"#' \
     capture/manifest/windows/VkLayer_SRL_capture.json > "$stage/capture/manifest/windows/VkLayer_SRL_capture.json"
-cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$stage/ffmpeg/bin/"
+# The libraries beside them, where Windows looks first (ffplay and the import .lib files left out).
+cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$ffmpeg"/*.dll "$stage/ffmpeg/bin/"
 cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
 
 # The game folder: what git tracks, then the add-ons' Windows files (Linux's
-# .so and SourceMod's compiler and logs left out).
+# .so, Metamod's own win64/ that bin/x64 copies, SourceMod's compiler and logs left out).
 git ls-files css/cstrike | while read -r f; do mkdir -p "$stage/$(dirname "$f")"; cp "$f" "$stage/$f"; done
 g=css/cstrike/addons
 mkdir -p "$stage/$g/srl_tickrate"
 cp "$bin/srl_tickrate.dll" "$stage/$g/srl_tickrate/"
-rsync -a --exclude='*.so' --exclude=linux64 "$g/metamod/" "$stage/$g/metamod/"
+rsync -a --exclude='*.so' --exclude=linux64 --exclude=win64 "$g/metamod/" "$stage/$g/metamod/"
 # GeoIP (a 50 MB city database) loads only when a plugin asks for it; none of ours does. data/: what SourceMod
 # writes while running (its preferences database, the admin cache), made again when missing.
 rsync -a --exclude='*.so' --exclude=scripting --exclude=logs --exclude=geoip --exclude='geoip.ext.*' \
     --exclude='/data/sqlite/*' --exclude=/data/admin_cache_dump.txt "$g/sourcemod/" "$stage/$g/sourcemod/"
+release/trim-addons.sh "$stage/$g"
 mkdir -p "$stage/css/cstrike/maps"
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
@@ -65,8 +68,8 @@ if $test_round; then
 fi
 
 rm -f "$zip_out"
-# -X: no owner ids or other extra attributes in the zip.
-(cd "$w/package" && zip -qrX "$zip_out" source-render-lab)
+# -X: no owner ids or other extra attributes in the zip. -9: zip is what Windows opens without help, so the most of it.
+(cd "$w/package" && zip -9qrX "$zip_out" source-render-lab)
 echo "wrote $zip_out ($(du -h "$zip_out" | cut -f1))"
 # Nothing that identifies who or what built it (docs/release.md); a test round's zip holds private files on purpose.
 $test_round || release/check-download.sh "$zip_out" "$w"

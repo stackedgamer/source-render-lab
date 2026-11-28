@@ -13,13 +13,13 @@ export PATH="$w/llvm/bin:$w/tools/bin:$PATH" XWIN_CACHE_DIR="$w/xwin" XWIN_ACCEP
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 export CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$here=/srl --remap-path-prefix=$w=/build -C link-arg=/PDBALTPATH:%_PDB%"
 cd "$here"
-cargo xwin build --release --target x86_64-pc-windows-msvc
+cargo xwin build --profile dist --target x86_64-pc-windows-msvc
 
 # The SDK as cargo-xwin unpacked it.
 sdk="$w/xwin/xwin"
 inc=(-imsvc "$sdk/crt/include" -imsvc "$sdk/sdk/include/ucrt" -imsvc "$sdk/sdk/include/um" -imsvc "$sdk/sdk/include/shared")
 lib=(-libpath:"$sdk/crt/lib/x86_64" -libpath:"$sdk/sdk/lib/um/x86_64" -libpath:"$sdk/sdk/lib/ucrt/x86_64")
-out="$w/target/x86_64-pc-windows-msvc/release"
+out="$w/target/x86_64-pc-windows-msvc/dist"
 
 # The clock (as clock/build-windows.sh, without MSVC's c11atomics switch: clang has C11 atomics).
 clang-cl --target=x86_64-pc-windows-msvc -fuse-ld=lld-link -nologo -LD -O2 -MT -W3 -std:c17 \
