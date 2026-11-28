@@ -34,6 +34,13 @@ pub struct Runner {
     pub alpha: Option<u8>,
 }
 
+/// A colour as `"#rrggbb"`.
+pub fn parse_colour(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
+    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
 impl Runner {
     pub fn new(file: PathBuf) -> Runner {
         Runner { file, offset_ms: 0.0, colour: None, alpha: None }
@@ -48,8 +55,28 @@ pub struct Lined {
     /// The recorded tick (with its fraction) this runner is on when the race
     /// starts, the offset taken in: the followed one's is its own clock.
     pub start: f64,
+    /// `start` before the offset: the automatic line-up.
+    pub auto: f64,
+    /// The recorded ticks its timer started (a run made from a demo: where it
+    /// passes the start) and stopped (its last run frame).
+    pub timer: f64,
+    pub finish: f64,
     pub colour: [u8; 3],
     pub alpha: u8,
+}
+
+impl Lined {
+    /// Its line-up tick with this offset (ms; positive: later).
+    pub fn offset_by(&self, ms: f64) -> f64 {
+        self.auto - ms / 1000.0 * self.tickrate as f64
+    }
+}
+
+/// Where runner `k`'s recorded `tick` falls on the followed runner's (`race[0]`)
+/// own clock, in its seconds: the followed replay's time at that moment.
+pub fn on_followed(race: &[Lined], k: usize, tick: f64) -> f64 {
+    let (f, r) = (&race[0], &race[k]);
+    f.start / f.tickrate as f64 + (tick - r.start) / r.tickrate as f64
 }
 
 /// A replay's positions, one per recorded tick.
@@ -111,17 +138,15 @@ fn name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// The plan with its runners lined up (`runners[0]` is the plan's own replay).
-/// A shavit run's timer started `pre frames − start zone offset` recorded
-/// ticks in. A run made from a demo has no timer: it is lined up by place, on
-/// the tick it passes closest to where the reference run's timer started,
-/// moving the same way; the reference is the followed run, or if that one is
-/// made from a demo the first shavit run in the list. With no shavit run at
-/// all, everyone starts on their first frame. Then each runner's offset.
-pub fn line_up(mut plan: ReplayPlan, runners: &[Runner]) -> Result<ReplayPlan> {
-    if runners.len() < 2 {
-        return Ok(plan);
-    }
+/// Every runner lined up (`runners[0]` followed), with the check's notes and
+/// what they were lined up on. A shavit run's timer started `pre frames −
+/// start zone offset` recorded ticks in. A run made from a demo has no timer:
+/// it is lined up by place, on the tick it passes closest to where the
+/// reference run's timer started, moving the same way; the reference is the
+/// followed run, or if that one is made from a demo the first shavit run in
+/// the list. With no shavit run at all, everyone starts on their first frame.
+/// Then each runner's offset. Others without their own alpha get `alpha`.
+pub fn lined(map: &str, runners: &[Runner], alpha: u8) -> Result<(Vec<Lined>, Vec<String>, String)> {
     let bad = |m: String| RenderError::new(Kind::BadJob, m);
     if runners.len() > MAX_RUNNERS {
         return Err(bad(format!("{} replays; up to {MAX_RUNNERS} play together", runners.len())));
@@ -129,8 +154,8 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner]) -> Result<ReplayPlan> {
     let mut runs: Vec<(ReplayHeader, Vec<[f64; 3]>, f64)> = Vec::new();
     for r in runners {
         let h = read_replay(&r.file)?;
-        if !h.map.eq_ignore_ascii_case(&plan.map) {
-            return Err(bad(format!("{} is on {}, the first replay on {}", name(&r.file), h.map, plan.map)));
+        if !h.map.eq_ignore_ascii_case(map) {
+            return Err(bad(format!("{} is on {}, the first replay on {map}", name(&r.file), h.map)));
         }
         let pos = positions(&r.file)?;
         if pos.len() < 2 {
@@ -151,6 +176,7 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner]) -> Result<ReplayPlan> {
         None => None,
     };
     let mut notes = Vec::new();
+    let mut race = Vec::new();
     for (k, (r, (h, pos, timer))) in runners.iter().zip(&runs).enumerate() {
         let rate = h.tickrate as f64;
         let who = format!("runner {} ({})", k + 1, name(&r.file));
@@ -183,18 +209,32 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner]) -> Result<ReplayPlan> {
             ));
         }
         let ghost = k.checked_sub(1).map(|g| GHOST_COLOURS[g % GHOST_COLOURS.len()]).unwrap_or([255, 255, 255]);
-        plan.race.push(Lined {
+        let last = (pos.len() - 1) as f64;
+        race.push(Lined {
             file: std::path::absolute(&r.file).unwrap_or(r.file.clone()),
             tickrate: h.tickrate,
             start: start - r.offset_ms / 1000.0 * rate,
+            auto: start,
+            timer: if h.converted { start } else { *timer },
+            finish: ((h.pre + h.run) as f64 - 1.0).min(last),
             colour: r.colour.unwrap_or(ghost),
-            alpha: r.alpha.unwrap_or(if k == 0 { 255 } else { GHOST_ALPHA }),
+            alpha: r.alpha.unwrap_or(if k == 0 { 255 } else { alpha }),
         });
     }
     let on = match line {
         Some((_, _, i)) => format!("{}'s timer start", name(&runners[i].file)),
         None => "their first frames (no shavit run to line up on)".into(),
     };
+    Ok((race, notes, on))
+}
+
+/// The plan with its runners lined up (`runners[0]` is the plan's own replay), `lined` above.
+pub fn line_up(mut plan: ReplayPlan, runners: &[Runner], alpha: u8) -> Result<ReplayPlan> {
+    if runners.len() < 2 {
+        return Ok(plan);
+    }
+    let (race, notes, on) = lined(&plan.map, runners, alpha)?;
+    plan.race = race;
     plan.summary.push_str(&format!(", {} runners lined up on {on}", runners.len()));
     for n in &notes {
         plan.summary.push_str("; ");
@@ -204,14 +244,23 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner]) -> Result<ReplayPlan> {
     Ok(plan)
 }
 
+/// The plugin's line-up for these offsets (ms, one per runner in the race's order).
+pub fn line_up_command(race: &[Lined], offsets_ms: &[f64]) -> String {
+    let ticks: Vec<String> = race
+        .iter()
+        .enumerate()
+        .map(|(k, r)| format!("{:.4}", offsets_ms.get(k).map_or(r.start, |&ms| r.offset_by(ms))))
+        .collect();
+    format!("srl_replay_line_up {}", ticks.join(" "))
+}
+
 /// The plugin's commands for the race, after `srl_replay_load`: where each
 /// runner is at the start, and how the others are drawn.
 pub(crate) fn commands(plan: &ReplayPlan) -> Vec<String> {
     if plan.race.is_empty() {
         return Vec::new();
     }
-    let ticks: Vec<String> = plan.race.iter().map(|r| format!("{:.4}", r.start)).collect();
-    let mut c = vec![format!("srl_replay_line_up {}", ticks.join(" "))];
+    let mut c = vec![line_up_command(&plan.race, &[])];
     for (k, r) in plan.race.iter().enumerate().skip(1) {
         let [red, green, blue] = r.colour;
         c.push(format!("srl_replay_ghost_look {} {red} {green} {blue} {}", k + 1, r.alpha));
@@ -222,6 +271,27 @@ pub(crate) fn commands(plan: &ReplayPlan) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runner_on_the_followed_clock() {
+        let lined = |start: f64, tickrate: f32| Lined {
+            file: PathBuf::new(),
+            tickrate,
+            start,
+            auto: start,
+            timer: start,
+            finish: start + 1000.0,
+            colour: [0; 3],
+            alpha: 255,
+        };
+        // The followed run's timer at its tick 150 (1.5 s); a 66-tick run's at its tick 40, nudged 0.5 s later.
+        let mut race = vec![lined(150.0, 100.0), lined(40.0, 66.0)];
+        race[1].start = race[1].offset_by(500.0);
+        assert!((race[1].start - 7.0).abs() < 1e-9);
+        assert!((on_followed(&race, 1, race[1].timer) - 2.0).abs() < 1e-9);
+        assert!((on_followed(&race, 0, race[0].timer) - 1.5).abs() < 1e-9);
+        assert_eq!(line_up_command(&race, &[0.0, 0.0]), "srl_replay_line_up 150.0000 40.0000");
+    }
 
     #[test]
     fn a_pass_is_found_where_the_run_crosses_the_line() {

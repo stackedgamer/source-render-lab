@@ -5,6 +5,7 @@ mod lane;
 mod live;
 mod paths;
 mod render;
+mod runners;
 pub(crate) mod shots;
 mod show;
 mod slow;
@@ -343,6 +344,11 @@ pub(crate) fn wire(ui: &AppWindow) {
     let w = weak.clone();
     ui.camera().on_drag(move |what, i, edge, by, done| {
         if let Some(ui) = w.upgrade() {
+            // A runner's lane (a race): its offset, kept on the queue item.
+            if what == 4 {
+                runners::drag(&ui, i as usize, by as f64, done);
+                return;
+            }
             let mut moved_to = None;
             live(&ui, done, |p| {
                 let i = i as usize;
@@ -371,6 +377,12 @@ pub(crate) fn wire(ui: &AppWindow) {
             if let Some(t) = moved_to.filter(|_| done) {
                 move_playhead(&ui, t);
             }
+        }
+    });
+    let w = weak.clone();
+    ui.camera().on_runner_reset(move |k| {
+        if let Some(ui) = w.upgrade() {
+            runners::reset(&ui, k as usize);
         }
     });
     let w = weak.clone();
@@ -446,6 +458,20 @@ fn set_value(p: &mut Page, which: i32, v: f64) {
             }
         }
         _ => {}
+    }
+}
+
+/// A race's runners changed (lined up, a colour): its lanes again, if the page is open on it.
+pub(crate) fn race_changed(ui: &AppWindow) {
+    if PAGE.with(|p| p.borrow().is_some()) {
+        push(ui);
+    }
+}
+
+/// Who is in a race or followed changed: the page open on it closes (its open game has the old runners).
+pub(crate) fn close_page_of(ui: &AppWindow, item: u64) {
+    if PAGE.with(|p| p.borrow().as_ref().is_some_and(|p| p.item == item)) {
+        close(ui);
     }
 }
 

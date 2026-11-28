@@ -28,6 +28,16 @@ pub(crate) fn step(ui: &AppWindow, arg: &str) {
         "delete-key" => s.invoke_delete_key(),
         "clear" => s.invoke_clear_all(),
         "undo" => s.invoke_undo(),
+        "reset-runner" => s.invoke_runner_reset(at(0) as i32),
+        "runners" => {
+            use slint::Model;
+            for (k, r) in s.get_runners().iter().enumerate() {
+                eprintln!(
+                    "test: runner {k}: {} | {:.3} – {:.3} | {} | followed {} | known {}",
+                    r.name, r.from, r.to, r.label, r.followed, r.known
+                );
+            }
+        }
         "render" => s.invoke_render(),
         "stop" => s.invoke_stop_render(),
         // Queue row n's camera path m (none: a new one); the live viewfinder: the game, a key (hold 0-2),

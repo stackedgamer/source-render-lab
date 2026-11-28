@@ -17,7 +17,7 @@ macro_rules! for_fields {
             dof 19, dof_strength 19, dof_focus 20, haze 21, haze_density 21, haze_start 22, haze_colour 23,
             shafts 24, shafts_strength 24, shafts_length 25, shafts_colour 26, ten_bit 27, blur_aa 28, soft_shutter 29,
             bounce 30, bounce_strength 30, weapon 31, player_model 31, map_sound 32,
-            fall_damage 33)
+            fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36)
     };
 }
 
@@ -89,6 +89,10 @@ pub(crate) fn default_settings() -> Settings {
         map_sound: true,
         // On: hard landings sound as they would without godmode; a switch.
         fall_damage: true,
+        // A race's others: see-through (the runner's default), silent, standing where they finished.
+        ghost_alpha: srl_runner::replay::race::GHOST_ALPHA as i32,
+        ghost_sound: false,
+        ghost_vanish: false,
         width: 1920,
         height: 1080,
         fps: 60,

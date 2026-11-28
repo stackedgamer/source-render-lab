@@ -17,7 +17,8 @@
 // Mouse, in logical pixels: hover <x> <y>, click <x> <y>, drag <x> <y> <x2> <y2>,
 // ctrl-drag (with Ctrl held), wheel <x> <y> <dy>, ctrl-wheel (with Ctrl held), type <text> (keys into the focused field, then Enter). Overview: lanes (prints it), follow <lane>,
 // pick <lane> <tick> [end tick] (a click or a drag on a lane). Queue: rows, tick <row> (its checkbox). Overlays: color,
-// fonts <search>. Look's Custom: custom <line>|<line>|... (as typed on its page). Files dropped on the window: drop <path>|<path>|... Settings: scope (flips My defaults / This video),
+// fonts <search>. Look's Custom: custom <line>|<line>|... (as typed on its page). Files dropped on the window: drop <path>|<path>|...;
+// the question it asks (ask.rs): answer <n>. A race row: race follow|colour|remove <row> <runner>, race add <row> <paths>. Settings: scope (flips My defaults / This video),
 // make-default. The editor's steps (play, scrub, split, export, ...): editor/test_steps.rs.
 
 use crate::editor::EditorOf;
@@ -71,6 +72,8 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 "hdr" => s.hdr = !s.hdr,
                 "map_sound" => s.map_sound = !s.map_sound,
                 "fall_damage" => s.fall_damage = !s.fall_damage,
+                "ghost_sound" => s.ghost_sound = !s.ghost_sound,
+                "ghost_vanish" => s.ghost_vanish = !s.ghost_vanish,
                 "ten-bit" => s.ten_bit = !s.ten_bit,
                 "blur-aa" => s.blur_aa = !s.blur_aa,
                 "soft-shutter" => s.soft_shutter = !s.soft_shutter,
@@ -136,6 +139,29 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
         }
         "render" => ui.state().invoke_render_all(),
         "drop" => crate::file_drop::take(&ui, arg.split('|').map(PathBuf::from).collect()),
+        // The question over the window (ask.rs) answered: its button n.
+        "answer" => {
+            let info = ui.global::<crate::Info>();
+            eprintln!("test: asked \"{}\": {}", info.get_title(), info.get_body().replace('\n', " / "));
+            info.set_open(false);
+            info.invoke_answered(arg.parse().unwrap_or(0));
+        }
+        // A race row's runners: race follow|colour|remove <row> <runner>, race add <row> <path>|<path>...
+        "race" => {
+            let w: Vec<&str> = arg.split_whitespace().collect();
+            let n = |i: usize| w.get(i).and_then(|x| x.parse::<i32>().ok()).unwrap_or(0);
+            match w.first().copied() {
+                Some("follow") => ui.state().invoke_race_follow(n(1), n(2)),
+                Some("colour") => ui.state().invoke_race_colour(n(1), n(2)),
+                Some("remove") => ui.state().invoke_race_remove(n(1), n(2)),
+                Some("add") => crate::queue::race::add_runs(
+                    &ui.as_weak(),
+                    n(1) as usize,
+                    w.get(2).map(|p| p.split('|').map(PathBuf::from).collect()).unwrap_or_default(),
+                ),
+                _ => eprintln!("test: race follow|colour|remove <row> <runner>, or race add <row> <paths>"),
+            }
+        }
         "page" => ui.state().set_page(arg.parse().unwrap_or(0)),
         "color" => ui.state().set_color_open(true),
         "add-model" => crate::player_models::add(&ui, std::path::Path::new(arg.trim())),
@@ -284,6 +310,21 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 );
             }
             eprintln!("test: run box: {}", ui.state().get_run_status());
+            for (k, r) in ui.state().get_queue().iter().enumerate() {
+                for (n, x) in r.runners.iter().enumerate() {
+                    let c = x.colour;
+                    eprintln!(
+                        "test: row {k} runner {n}: {} | {} | #{:02x}{:02x}{:02x}{}{}",
+                        x.name,
+                        x.line,
+                        c.red(),
+                        c.green(),
+                        c.blue(),
+                        if x.followed { " | followed" } else { "" },
+                        if x.nudged { " | nudged" } else { "" }
+                    );
+                }
+            }
         }
         "until" => {
             use slint::Model;

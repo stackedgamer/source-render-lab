@@ -8,7 +8,7 @@ import "../fonts/DejaVuSansMono.ttf";
 import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, KeyFocus, Info, InfoCard } from "widgets.slint";
 export { Theme }
 
-import { AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane } from "state.slint";
+import { AppState, Overlay, Settings, QueueRow, CamPathRow, RaceRunnerRow, MomRow, Clip, Span, Lane } from "state.slint";
 import { QueueColumn } from "queue.slint";
 import { PreviewColumn } from "preview.slint";
 import { SettingsColumn } from "settings.slint";
@@ -16,8 +16,8 @@ import { EditorScreen } from "editor/editor.slint";
 import { CameraScreen } from "editor/camera_screen.slint";
 import { LaunchScreen } from "launch.slint";
 import { EditorState, TlClip, BinItem } from "editor/state.slint";
-import { CameraState, CamShot, CamSection } from "editor/camera_state.slint";
-export { Info, AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane, EditorState, TlClip, BinItem, CameraState, CamShot, CamSection }
+import { CameraState, CamShot, CamSection, CamRunner } from "editor/camera_state.slint";
+export { Info, AppState, Overlay, Settings, QueueRow, CamPathRow, RaceRunnerRow, CamRunner, MomRow, Clip, Span, Lane, EditorState, TlClip, BinItem, CameraState, CamShot, CamSection }
 export component AppWindow inherits Window {
     title: "Source Render Lab";
     icon: @image-url("../../branding/icon-256.png");

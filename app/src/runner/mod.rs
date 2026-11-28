@@ -41,9 +41,12 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
             let ext = ["mkv", "mp4", "mov"][s.format.clamp(0, 2) as usize];
             let (w, h) = (s.width, s.height);
             let out = crate::out_folder::render_dir(s).join(format!("{}-{}.{}", n + 1, sanitize(&it.name), ext));
-            let mut j = serde_json::json!({
-                "name": it.name, "input": it.path, "output": out,
-            });
+            let mut j = serde_json::json!({ "name": it.name, "output": out });
+            if it.is_race() {
+                j["replays"] = it.replays_json();
+            } else {
+                j["input"] = it.path.to_string_lossy().into();
+            }
             if !check_only {
                 j["blur_samples"] = (if s.blur_on { s.samples } else { 1 }).into();
                 j["exposure"] = ((s.exposure as f64 * 1000.0).round() / 1000.0).into();
@@ -54,6 +57,11 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 j["hdr"] = s.hdr.into();
                 j["map_sound"] = s.map_sound.into();
                 j["fall_damage_sound"] = s.fall_damage.into();
+                if it.is_race() {
+                    j["ghost_alpha"] = s.ghost_alpha.clamp(0, 255).into();
+                    j["ghost_sound"] = s.ghost_sound.into();
+                    j["ghost_after_end"] = (if s.ghost_vanish { "vanish" } else { "stand" }).into();
+                }
                 let (model, weapon) = worn(it, s);
                 if !weapon.is_empty() {
                     j["weapon"] = weapon.into();

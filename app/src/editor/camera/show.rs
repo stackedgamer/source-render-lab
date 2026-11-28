@@ -143,6 +143,7 @@ pub(super) fn push(ui: &AppWindow) {
         s.set_freeze_len(floats(frozen.iter().map(|f| f.1 as f32).collect()));
         s.set_freeze_u(floats(starts));
         s.set_lane_len(p.lane_len() as f32);
+        super::runners::push(ui, p);
         s.set_can_undo(!p.undo.is_empty());
         s.set_can_redo(!p.redo.is_empty());
         let mut values = [160.0, 56.0, 0.0, 0.0, 90.0, 0.5, 50.0, 0.5, 0.5, 0.0, 2.5];

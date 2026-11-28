@@ -4,7 +4,7 @@
 // freeze too) with the eased change between them, and the slow motion as the
 // speed's line (drag a section, its ends, or its top for the speed; a freeze, its end).
 import { Theme, KeyFocus } from "../widgets.slint";
-import { CameraState, CamShot, CamSection } from "camera_state.slint";
+import { CameraState, CamShot, CamSection, CamRunner } from "camera_state.slint";
 import { EditorState } from "state.slint";
 import { Bar } from "camera_bar.slint";
 import { Drag } from "camera_drag.slint";
@@ -15,7 +15,7 @@ export global ShotColours {
 
 export component CameraTimeline inherits Rectangle {
     background: Theme.panel;
-    property <length> head-w: 96px;
+    property <length> head-w: CameraState.runners.length > 0 ? 136px : 96px;
     property <length> lanes-x: self.head-w;
     property <length> lanes-w: self.width - self.head-w - 20px;
     // The timeline's own seconds ("lane time"): the run's, with each freeze taking its length at its
@@ -71,6 +71,11 @@ export component CameraTimeline inherits Rectangle {
     // Normal speed's line, and the speed's height in the lane (slowest at the bottom).
     property <length> base-y: self.slow-y + 18px;
     property <length> speed-h: self.slow-h - 26px;
+    // A race: a lane per runner under the slow motion.
+    property <length> race-y: self.slow-y + self.slow-h + 8px;
+    property <length> runner-h: 22px;
+    property <length> lanes-bottom: CameraState.runners.length > 0 ? self.race-y + CameraState.runners.length * self.runner-h
+        : self.slow-y + self.slow-h;
     pure function y-of(speed: float) -> length {
         return speed <= 1 ? root.base-y + (1 - speed) / 0.95 * root.speed-h : root.base-y - Math.min(speed - 1, 3) / 3 * 14px;
     }
@@ -139,12 +144,43 @@ export component CameraTimeline inherits Rectangle {
             color: Theme.faint;
         }
     }
+    for r[k] in CameraState.runners: Rectangle {
+        y: root.race-y + k * root.runner-h;
+        height: root.runner-h - 2px;
+        background: Theme.bg.with-alpha(0.5);
+        Rectangle { x: 12px; y: (parent.height - 9px) / 2; width: 9px; height: 9px; border-radius: 4.5px; background: r.colour; }
+        Text {
+            x: 26px;
+            width: root.head-w - 26px - (r.nudged ? 40px : 6px);
+            height: parent.height;
+            text: r.name;
+            font-size: 11.5px;
+            color: r.followed ? Theme.text : Theme.muted;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // Back on the automatic line-up.
+        if r.nudged: Text {
+            x: root.head-w - 40px;
+            width: 36px;
+            height: parent.height;
+            text: "reset";
+            font-size: 11px;
+            color: reset-touch.has-hover ? Theme.accent : Theme.faint;
+            vertical-alignment: center;
+            reset-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { CameraState.runner-reset(k); }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+            }
+        }
+    }
     // ---- the wheel over the lanes: Ctrl zooms at the mouse, else scrolls (as the main timeline)
     TouchArea {
         x: root.lanes-x;
         y: root.ruler-y;
         width: root.lanes-w;
-        height: root.slow-y + root.slow-h - root.ruler-y;
+        height: root.lanes-bottom - root.ruler-y;
         scroll-event(ev) => {
             if ev.modifiers.control {
                 root.zoom-at(ev.delta-y > 0 ? 1.25 : 0.8, root.u-at(self.x + self.mouse-x));
@@ -200,7 +236,7 @@ export component CameraTimeline inherits Rectangle {
         // A click on the lanes' empty space: nothing selected.
         TouchArea {
             y: root.shot-y;
-            height: root.slow-y + root.slow-h - root.shot-y;
+            height: root.lanes-bottom - root.shot-y;
             pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; CameraState.select(-1, -1); } }
         }
         // The eased change from one shot to the next.
@@ -361,19 +397,46 @@ export component CameraTimeline inherits Rectangle {
             Rectangle { x: parent.x1 - 5px; y: parent.ys - 5px; width: 10px; height: 10px; border-radius: 5px; background: parent.ink; }
             Rectangle { x: parent.x2 - 5px; y: parent.ys - 5px; width: 10px; height: 10px; border-radius: 5px; background: parent.ink; }
         }
+        // A race's runners: each one's run from its timer's start to its finish, as lined up now; drag one
+        // (not the followed one) to nudge it, the open game showing it at once.
+        for r[k] in CameraState.runners: Rectangle {
+            visible: r.known;
+            x: root.vxu(r.from);
+            y: root.race-y + k * root.runner-h + 3px;
+            width: Math.max(4px, root.vxu(r.to) - self.x);
+            height: root.runner-h - 8px;
+            border-radius: 4px;
+            // The followed runner is drawn as recorded, not in its colour.
+            background: r.followed ? ShotColours.kind[0].with-alpha(0.6) : r.colour.with-alpha(0.5);
+            border-width: r.nudged ? 1px : 0px;
+            border-color: Theme.accent;
+            // Its finish (within the part): where it stands, or vanishes.
+            if r.finishes: Rectangle { x: parent.width - 2px; width: 2px; background: r.followed ? Theme.text : r.colour; }
+            Text {
+                x: Math.max(6px, -parent.x + 6px);
+                width: Math.max(0px, parent.width - self.x - 6px);
+                height: parent.height;
+                text: r.followed ? "Followed" : r.label != "" ? r.label : "drag to nudge";
+                font-size: 10.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !r.followed: Drag { what: 4; which: k; edge: 0; pps: root.pps; }
+        }
         // The part that renders: the rest of the lanes dimmed, and a bar along the ruler's foot.
         if CameraState.has-part: Rectangle {
             x: 0;
             y: root.shot-y;
             width: Math.max(0px, root.vxu(CameraState.part-from));
-            height: root.slow-y + root.slow-h - root.shot-y;
+            height: root.lanes-bottom - root.shot-y;
             background: Theme.panel.with-alpha(0.55);
         }
         if CameraState.has-part: Rectangle {
             x: Math.max(0px, root.vxu(CameraState.part-to));
             y: root.shot-y;
             width: Math.max(0px, root.lanes-w + 8px - self.x);
-            height: root.slow-y + root.slow-h - root.shot-y;
+            height: root.lanes-bottom - root.shot-y;
             background: Theme.panel.with-alpha(0.55);
         }
         if CameraState.has-part: Rectangle {
@@ -388,13 +451,13 @@ export component CameraTimeline inherits Rectangle {
             x: root.vxu(root.head);
             y: root.ruler-y;
             width: 2px;
-            height: root.slow-y + root.slow-h - root.ruler-y;
+            height: root.lanes-bottom - root.ruler-y;
             background: Theme.accent;
         }
     }
     Text {
         x: root.width - 260px;
-        y: root.slow-y + root.slow-h + 8px;
+        y: root.lanes-bottom + 8px;
         width: 240px;
         horizontal-alignment: right;
         text: CameraState.video-note;
@@ -403,9 +466,10 @@ export component CameraTimeline inherits Rectangle {
     }
     Text {
         x: 14px;
-        y: root.slow-y + root.slow-h + 8px;
+        y: root.lanes-bottom + 8px;
         width: root.width - 300px;
-        text: "Ctrl+wheel zooms, the wheel scrolls. Drag shots, slow motion, freezes and their ends (the dot: the speed). Click a key's diamond to pick it, drag it to move it; Esc or empty space selects nothing. Delete takes the selected one away (a picked key: that key alone).";
+        text: (CameraState.runners.length > 0 ? "Drag a runner's lane to line them up by hand (reset: back on their timer). " : "")
+            + "Ctrl+wheel zooms, the wheel scrolls. Drag shots, slow motion, freezes and their ends (the dot: the speed). Click a key's diamond to pick it, drag it to move it; Esc or empty space selects nothing. Delete takes the selected one away (a picked key: that key alone).";
         font-size: 11.5px;
         color: Theme.faint;
         overflow: elide;

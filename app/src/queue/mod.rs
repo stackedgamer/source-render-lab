@@ -11,6 +11,7 @@ use srl_runner::game::profile::{Profile, CSS, MOMENTUM};
 use std::cell::RefCell;
 use std::sync::mpsc;
 
+pub(crate) mod race;
 mod shown;
 mod to_replay;
 pub(crate) use shown::refresh;
@@ -78,6 +79,10 @@ pub(crate) struct Item {
     pub(crate) restored: Option<(f64, f64)>,
     /// Being made into a replay (to_replay.rs).
     pub(crate) converting: bool,
+    /// A race (race.rs): its runners, two or more (empty: one replay, `path`), and which is followed (`path` is
+    /// its file).
+    pub(crate) race: Vec<race::RaceRunner>,
+    pub(crate) followed: usize,
 }
 
 impl Item {
@@ -179,6 +184,8 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         run_line: None,
         restored: None,
         converting: false,
+        race: vec![],
+        followed: 0,
     }
 }
 
@@ -232,6 +239,7 @@ pub(crate) fn add_paths(weak: Weak<AppWindow>, paths: Vec<PathBuf>) {
 
 /// Connects this part's callbacks in ui/state.slint.
 pub(crate) fn wire(ui: &AppWindow) {
+    race::wire(ui);
     let weak = ui.as_weak();
     ui.state().on_clip_label({
         move |v| {
@@ -253,7 +261,11 @@ pub(crate) fn wire(ui: &AppWindow) {
                     .set_directory(lab_dir().join("data"))
                     .pick_files()
                     .unwrap_or_default();
-                let _ = slint::invoke_from_event_loop(move || add_paths(weak, picked));
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        race::offer(&ui, picked);
+                    }
+                });
             });
         }
     });

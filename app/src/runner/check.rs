@@ -116,6 +116,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                         it.fit_view();
                     }
                     overview::read(weak.clone(), it);
+                    crate::queue::race::line_up(weak.clone(), it);
                 }
                 Err(e) if e.kind == ErrorKind::MissingMap && e.map.is_some() => {
                     let m = e.map.unwrap();

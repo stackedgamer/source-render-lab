@@ -24,6 +24,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     paths: ModelRc::new(VecModel::from(paths)),
                     paths_line: paths_line.into(),
                     camera_ok: it.takes_camera(),
+                    runners: ModelRc::new(VecModel::from(super::race::rows(it))),
                     replay_ready,
                     replay_button: replay_button.into(),
                     map_note: map_note.into(),
@@ -72,12 +73,15 @@ pub(crate) fn refresh(ui: &AppWindow) {
                 let it = &a.items[i];
                 ui.state().set_clip_info(Clip {
                     title: it.name.clone().into(),
-                    subtitle: format!(
-                        "{} · {} · {}",
-                        it.map,
-                        it.run_line.as_deref().unwrap_or(&it.recorder),
-                        it.path.file_name().unwrap_or_default().to_string_lossy()
-                    )
+                    subtitle: match it.race.get(it.followed).filter(|_| it.is_race()) {
+                        Some(r) => format!("{} · {} runners · following {}", it.map, it.race.len(), r.name),
+                        None => format!(
+                            "{} · {} · {}",
+                            it.map,
+                            it.run_line.as_deref().unwrap_or(&it.recorder),
+                            it.path.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                    }
                     .into(),
                     summary: format!(
                         "{} long{}",
@@ -104,6 +108,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
         overview::show(ui, a.sel.map(|i| &a.items[i]));
         ui.state().set_mask(mask as u32 as i32);
         ui.state().set_mask_hi((mask >> 32) as i32);
+        ui.state().set_race_row(a.scope_defaults || a.sel.is_some_and(|i| a.items[i].is_race()));
         ui.state().set_css_replay(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].holds_weapon()));
         ui.state().set_model_label(crate::player_models::label_of(&shown.player_model).into());
         ui.state().set_model_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].wears_css_model()));

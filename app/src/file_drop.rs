@@ -96,7 +96,7 @@ pub(crate) fn take(ui: &AppWindow, dropped: Vec<PathBuf>) {
     if added > 0 && !editing {
         said.push(format!("{} added to the editor's media", plural(added, "file")));
     }
-    queue::add_paths(ui.as_weak(), to_queue);
+    queue::race::offer(ui, to_queue);
     if !unusable.is_empty() {
         let names: Vec<String> =
             unusable.iter().take(3).map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();

@@ -346,6 +346,19 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
     }
 }
 
+/// A race's runner nudged: the game lines them up again at the paused moment.
+pub(super) fn line_up(ui: &AppWindow) {
+    if !ready() {
+        return;
+    }
+    let Some(item) = PAGE.with(|p| p.borrow().as_ref().map(|p| p.item)) else { return };
+    let offsets =
+        APP.with(|a| a.borrow().items.iter().find(|it| it.id == item).filter(|it| it.is_race()).map(|it| it.offsets()));
+    if let Some(o) = offsets {
+        send(ui, Cmd::LineUp(o));
+    }
+}
+
 /// The keys changed: the game shows them (when it shows the shots).
 pub(super) fn shots_changed(ui: &AppWindow) {
     if ready() && OPEN.with(|o| o.borrow().as_ref().is_some_and(|o| o.show == Show::Shots && !o.previewing)) {

@@ -132,8 +132,11 @@ fn read_runners(v: &Value, base: &Path) -> Result<Vec<Runner>, String> {
                     .ok_or(format!("replay {n}: \"offset\" is ms, -60000 to 60000"))?;
             }
             if let Some(c) = o.get("colour") {
-                runner.colour =
-                    Some(c.as_str().and_then(hex_colour).ok_or(format!("replay {n}: \"colour\" is \"#rrggbb\""))?);
+                runner.colour = Some(
+                    c.as_str()
+                        .and_then(crate::replay::race::parse_colour)
+                        .ok_or(format!("replay {n}: \"colour\" is \"#rrggbb\""))?,
+                );
             }
             if let Some(a) = o.get("alpha") {
                 let a = a
@@ -149,12 +152,6 @@ fn read_runners(v: &Value, base: &Path) -> Result<Vec<Runner>, String> {
 
 /// A runner's own keys in `replays`.
 const RUNNER_KEYS: &[&str] = &["file", "offset", "colour", "alpha"];
-
-fn hex_colour(s: &str) -> Option<[u8; 3]> {
-    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii())?;
-    let byte = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok();
-    Some([byte(0)?, byte(2)?, byte(4)?])
-}
 
 /// A job's start, end, player and settings.
 type Parsed = (Option<f64>, Option<f64>, Option<String>, Settings);

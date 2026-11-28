@@ -72,6 +72,9 @@ pub enum Command {
     },
     /// The look effects' settings (depth of field, haze, light shafts, bounced light, ambient occlusion): the game shows them at once.
     Look(crate::settings::Look),
+    /// A race's runners lined up again with these offsets (ms, in the job's order, the followed first),
+    /// shown at the paused moment.
+    LineUp(Vec<f64>),
 }
 
 /// What the open game tells the app.
@@ -273,12 +276,17 @@ fn live(
         s.check_stop()?;
         // Scrubbing sends many seeks: only the newest counts.
         let mut cmds: Vec<Command> = rx.try_iter().collect();
-        if let Some(last) = cmds.iter().rposition(|c| matches!(c, Command::Seek { .. })) {
-            let mut i = 0;
-            cmds.retain(|c| {
-                i += 1;
-                !matches!(c, Command::Seek { .. }) || i - 1 == last
-            });
+        // So does dragging a runner's lane: only the newest line-up.
+        let kinds: [fn(&Command) -> bool; 2] =
+            [|c| matches!(c, Command::Seek { .. }), |c| matches!(c, Command::LineUp(_))];
+        for newest in kinds {
+            if let Some(last) = cmds.iter().rposition(newest) {
+                let mut i = 0;
+                cmds.retain(|c| {
+                    i += 1;
+                    !newest(c) || i - 1 == last
+                });
+            }
         }
         for c in cmds {
             command(s, clip, clock, &mut st, &files, c, emit)?;
@@ -354,6 +362,17 @@ fn command(
         };
         return look::write(s, game, &clip.track_map(), l);
     }
+    if let Command::LineUp(offsets) = &c {
+        if let Plan::Replay(p) = &clip.plan {
+            if !p.race.is_empty() {
+                rcon(s, &[&crate::replay::race::line_up_command(&p.race, offsets)])?;
+                if st.preview.is_none() {
+                    seek(s, clip, clock, st, st.at)?;
+                }
+            }
+        }
+        return Ok(());
+    }
     if let Command::Note(lines) = &c {
         for i in 0..8 {
             clock.send(&format!("note {i} {}", lines.get(i).map(|l| l.replace('\n', " ")).unwrap_or_default()));
@@ -416,7 +435,12 @@ fn command(
             let until = timeline.video_at(to.clamp(from, clip.length));
             st.preview = Some(Preview { v0, started: mono_now(), until, back, timeline });
         }
-        Command::StopPreview | Command::Note(_) | Command::Input(..) | Command::Wear { .. } | Command::Look(_) => {}
+        Command::StopPreview
+        | Command::Note(_)
+        | Command::Input(..)
+        | Command::Wear { .. }
+        | Command::Look(_)
+        | Command::LineUp(_) => {}
         Command::MakeKey { hold, at } => {
             if let Some(f) = st.last {
                 let [x, y, z, pitch, yaw, roll, fov] = f.cam;

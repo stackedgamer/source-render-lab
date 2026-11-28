@@ -47,6 +47,9 @@ export struct Settings {
     weapon: int,             // CS:S replays: what the player holds, an index into WEAPONS (settings.rs); 0 the bot's knife
     fall-damage: bool,       // replays: hard landings play the fall-damage sound (the runner's fall_damage_sound)
     map-sound: bool,         // replays: the map's own sound under the footsteps (the runner's map_sound)
+    ghost-alpha: int,        // a race: how solid the others are drawn, 0-255 (the runner's ghost_alpha; 100 see-through)
+    ghost-sound: bool,       // a race: the others' footsteps, quieter (the runner's ghost_sound)
+    ghost-vanish: bool,      // a race: a finished runner vanishes (else stands where they finished; ghost_after_end)
     player-model: string,    // CS:S camera keys: the followed player's model, as the runner's player_model ("" as recorded, ct_gign, models/player/….mdl)
     custom: string,          // Look's Custom: console commands, one per line, after the toggles (look_custom.rs)
     width: int,              // the video's size in pixels, even
@@ -71,6 +74,15 @@ export struct CamPathRow {
     state: int,
 }
 
+// A race row's runner: its name, "22.530 s · SourceJump", colour; followed: the camera's; nudged: lined up by hand.
+export struct RaceRunnerRow {
+    name: string,
+    line: string,
+    colour: color,
+    followed: bool,
+    nudged: bool,
+}
+
 export struct QueueRow {
     name: string,
     meta: string,
@@ -92,7 +104,10 @@ export struct QueueRow {
     paths: [CamPathRow],
     paths-line: string,
     camera-ok: bool,   // camera paths work in its game (not Momentum yet)
+    // A race (several replays of one map): its runners, the followed one marked (empty: one replay).
+    runners: [RaceRunnerRow],
 }
+
 
 
 // A run on Momentum's leaderboard. state: 0 not added, 1 downloading, 2 added.
@@ -154,6 +169,7 @@ export global AppState {
     in property <string> speed-estimate;
     in property <string> speed-note;
     in-out property <Clip> clip-info;
+    in property <bool> race-row;              // the selected row is a race, or the defaults: the ghost settings apply
     in property <bool> css-replay: true;      // a CS:S replay, or the defaults: Weapon and the replay sounds apply
     in property <bool> model-ok: true;        // Player model applies: a CS:S file, or the defaults
     in property <string> model-label: "As recorded"; // the shown settings' Player model, in words (player_models.rs)
@@ -173,6 +189,10 @@ export global AppState {
     callback add-files();
     callback map-action(int);                 // a queue row's missing-map button
     callback make-replay(int);                // a demo row's Make a replay
+    callback race-follow(int, int);           // row, runner: the camera follows that runner
+    callback race-remove(int, int);           // row, runner: out of the race
+    callback race-colour(int, int);           // row, runner: the next colour
+    callback race-add(int);                   // row: a replay of its map into the race (a file dialog)
     // Adding a SourceJump run by ID or link.
     in-out property <string> run-input;
     in property <string> run-status;

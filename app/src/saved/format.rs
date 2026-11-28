@@ -29,6 +29,17 @@ pub(crate) struct SavedJob {
     pub(crate) skip: bool,
     pub(crate) over: Settings,
     pub(crate) mask: u64,
+    /// A race: its runners as listed (empty: one replay, `input`), and which is followed (`input` is its file).
+    pub(crate) race: Vec<SavedRunner>,
+    pub(crate) followed: usize,
+}
+
+/// A race's runner as saved: its file, its offset by hand (ms) and its colour.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SavedRunner {
+    pub(crate) file: PathBuf,
+    pub(crate) offset_ms: f64,
+    pub(crate) colour: [u8; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +75,18 @@ pub(crate) fn write(saved: &Saved) -> Value {
             }
             if j.skip {
                 m.insert("skip".into(), true.into());
+            }
+            if !j.race.is_empty() {
+                let list: Vec<Value> = j
+                    .race
+                    .iter()
+                    .map(|r| {
+                        let [red, green, blue] = r.colour;
+                        json!({ "file": r.file, "offset": r.offset_ms, "colour": format!("#{red:02x}{green:02x}{blue:02x}") })
+                    })
+                    .collect();
+                m.insert("replays".into(), list.into());
+                m.insert("followed".into(), j.followed.into());
             }
             m.extend(settings_json(&j.over, j.mask));
             Value::Object(m)
@@ -199,7 +222,25 @@ fn read_job(j: &Value, defaults: &Settings, problems: &mut Vec<String>) -> Optio
             CameraPath { keys: old, whole: true, done: if made { done.take() } else { None }, ..CameraPath::new(1) },
         );
     }
+    let mut race = vec![];
+    for (n, r) in o.get("replays").and_then(Value::as_array).map_or(&[][..], |l| l.as_slice()).iter().enumerate() {
+        let file = r.get("file").and_then(Value::as_str).filter(|f| !f.trim().is_empty());
+        let colour = r.get("colour").and_then(Value::as_str).and_then(srl_runner::replay::race::parse_colour);
+        match (file, colour) {
+            (Some(f), Some(c)) => race.push(SavedRunner {
+                file: f.into(),
+                offset_ms: r.get("offset").and_then(Value::as_f64).unwrap_or(0.0).clamp(-60_000.0, 60_000.0),
+                colour: c,
+            }),
+            _ => problems.push(format!("its race's runner {} has no file or colour", n + 1)),
+        }
+    }
+    let followed = o.get("followed").and_then(Value::as_u64).unwrap_or(0) as usize;
+    if race.len() < 2 {
+        race.clear();
+    }
     Some(SavedJob {
+        followed: followed.min(race.len().saturating_sub(1)),
         name: text("name")
             .map(str::to_string)
             .unwrap_or_else(|| input.file_stem().unwrap_or_default().to_string_lossy().into_owned()),
@@ -212,6 +253,7 @@ fn read_job(j: &Value, defaults: &Settings, problems: &mut Vec<String>) -> Optio
         skip: o.get("skip").and_then(Value::as_bool).unwrap_or(false),
         over,
         mask,
+        race,
     })
 }
 
@@ -247,6 +289,8 @@ mod tests {
             skip: true,
             over,
             mask: 1 | 1 << 1 | 1 << 12 | 1 << 14 | 1 << 17,
+            race: vec![],
+            followed: 0,
         };
         let replay = SavedJob {
             input: "/data/run3075.replay".into(),
@@ -273,8 +317,27 @@ mod tests {
             skip: false,
             over: d.clone(),
             mask: 0,
+            race: vec![],
+            followed: 0,
         };
-        Saved { defaults: d, jobs: vec![replay, stv], selected: Some(1) }
+        let race = SavedJob {
+            input: "/data/b.replay".into(),
+            name: "Race of 2".into(),
+            map: "bhop_fury".into(),
+            range: Some((0.5, 7.5)),
+            follow: None,
+            done: None,
+            paths: vec![],
+            skip: false,
+            over: d.clone(),
+            mask: 0,
+            race: vec![
+                SavedRunner { file: "/data/a.replay".into(), offset_ms: -40.5, colour: [255, 70, 70] },
+                SavedRunner { file: "/data/b.replay".into(), offset_ms: 0.0, colour: [80, 230, 100] },
+            ],
+            followed: 1,
+        };
+        Saved { defaults: d, jobs: vec![replay, stv, race], selected: Some(1) }
     }
 
     #[test]
@@ -327,7 +390,7 @@ mod tests {
         v["jobs"].as_array_mut().unwrap().insert(0, json!({"name": "no input"}));
         let (back, problems) = read(&v.to_string(), &d);
         assert_eq!(problems.len(), 5, "{problems:?}");
-        assert_eq!(back.jobs.len(), 2);
+        assert_eq!(back.jobs.len(), 3);
         assert_eq!(back.defaults.exposure, d.exposure);
         assert_eq!((back.defaults.width, back.defaults.height), (2560, 1440));
         assert_eq!(back.defaults.speed.style, 1);

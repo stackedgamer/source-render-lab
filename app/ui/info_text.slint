@@ -12,6 +12,17 @@ export global InfoText {
         + "•  Other players, and moving parts of the map such as doors.\n"
         + "•  The demo's own sound. Footsteps are added back.\n"
         + "•  For SourceTV and watched players, the keys overlay shows only jump and duck.";
+    out property <string> race-title: "A race";
+    out property <string> race: "Several runs of one map in one video, side by side, as if raced together. They start where each one's timer started, so the line-up is fair to the hundredth.\n\n"
+        + "•  Followed: the camera follows that runner, and the overlays (speed, keys, timer) are theirs. Follow on another runner switches.\n"
+        + "•  The others run beside them as see-through ghosts, each in its own colour (click a colour dot for the next one). How see-through, whether they make footsteps and what they do at the finish are under RACE in the settings.\n"
+        + "•  A run made from a demo has no timer: it is lined up where it passes the start. If it looks early or late, open a camera path (Edit) and drag its lane on the timeline: the open game shows the change at once.\n"
+        + "•  Up to 8 runs, all of the same map. Drop several replays on the window to make a race, or add one here.";
+    out property <string> ghosts-title: "The other runners";
+    out property <string> ghosts: "In a race, everyone but the followed runner is drawn as a ghost.\n\n"
+        + "•  See-through: how solid they are, from almost invisible to solid. Their colour tints the player model (each runner's dot in the queue); warm colours show best on CS:S's models.\n"
+        + "•  Their footsteps: off, the video has only the followed runner's steps; on, the others' too, quieter.\n"
+        + "•  At the finish: a runner who is done stands where they finished until the video ends, or vanishes.";
     out property <string> camera-title: "Camera path";
     out property <string> camera: "Move the camera during the run: chase the player, circle them, follow from the side, or put the camera anywhere you like, and slow time down for the best moments.\n\n"
         + "•  Shots: each one says where the camera is from that moment on. Pick one with the buttons above the timeline, or click one on the timeline to change it.\n"

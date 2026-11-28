@@ -65,6 +65,10 @@ pub struct ReplayHeader {
     pub ticks: u64,
     /// The frames before the run (shavit's; none in one made from a demo).
     pub pre: u64,
+    /// The run's own frames, from the timer start to its stop (the last of them).
+    pub run: u64,
+    /// The run's time as shavit stored it, seconds.
+    pub time: f32,
     /// The part of the tick before the first run frame the timer already ran
     /// (shavit's start zone offset): its timer started `pre - start_offset` ticks in.
     pub start_offset: f32,
@@ -84,8 +88,8 @@ pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
     let o = end + 3;
     let u32_at = |i: usize| b.get(i..i + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     let f32_at = |i: usize| b.get(i..i + 4).map(|x| f32::from_le_bytes(x.try_into().unwrap()));
-    let (Some(pre), Some(run), Some(post), Some(tick), Some(start_offset)) =
-        (u32_at(o), u32_at(o + 4), u32_at(o + 16), f32_at(o + 20), f32_at(o + 24))
+    let (Some(pre), Some(run), Some(time), Some(post), Some(tick), Some(start_offset)) =
+        (u32_at(o), u32_at(o + 4), f32_at(o + 8), u32_at(o + 16), f32_at(o + 20), f32_at(o + 24))
     else {
         return Err(bad());
     };
@@ -94,6 +98,8 @@ pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
         tickrate: tick,
         ticks: pre as u64 + run as u64 + post as u64,
         pre: pre as u64,
+        run: run as u64,
+        time,
         start_offset,
         converted: track == Some(crate::replay::write::CONVERTED_TRACK),
     })

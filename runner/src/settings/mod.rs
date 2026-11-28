@@ -78,6 +78,8 @@ pub struct Settings {
     pub ghost_sound: f64,
     /// A race: another runner vanishes once finished, instead of standing on their last frame.
     pub ghost_vanish: bool,
+    /// A race: how solid the others are drawn, 0-255 (a runner's own `alpha` wins).
+    pub ghost_alpha: u8,
     /// The server tick playback starts on.
     pub start_tick: u32,
     /// The movie starts this many server ticks after playback.
@@ -137,6 +139,7 @@ impl Default for Settings {
             fall_damage_sound: true,
             ghost_sound: 0.0,
             ghost_vanish: false,
+            ghost_alpha: crate::replay::race::GHOST_ALPHA,
             start_tick: 1200,
             movie_delay_ticks: 0,
             demo_commands: vec![],
@@ -197,6 +200,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("fall_damage_sound", "replays: landings fast enough to hurt play the fall-damage sound, as on servers without godmode (true; false: as on bhop servers, which block the damage)"),
     ("map_sound", "replays: the game's own sound, the map's music and ambience, under the footsteps; false: the footsteps and fall damage alone (true)"),
     ("ghost_sound", "a race: the other runners' footsteps, true (0.4 of the followed one's volume) or a share 0-1 (false: silent)"),
+    ("ghost_alpha", "a race: how solid the other runners are drawn, 0-255 (100: see-through); a runner's own \"alpha\" wins"),
     ("ghost_after_end", "a race: a runner who has finished stands on their last frame (\"stand\") or vanishes (\"vanish\")"),
     ("start_tick", "replays: the server tick playback starts on, 300-100000 (1200)"),
     ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (0)"),
@@ -345,6 +349,7 @@ impl Settings {
                     _ => return Err(bad("true, false or a share 0-1")),
                 }
             }
+            "ghost_alpha" => self.ghost_alpha = int(0, 255)? as u8,
             "ghost_after_end" => {
                 self.ghost_vanish = match text()?.as_str() {
                     "stand" => false,
