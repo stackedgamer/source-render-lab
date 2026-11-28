@@ -3,6 +3,7 @@
 use crate::demo::follow::find_player;
 use crate::demo::header::{console_commands, read_header, views, Header};
 use crate::demo::net::Demo;
+use crate::demo::to_replay::Who;
 use crate::error::{Kind, RenderError, Result};
 use crate::events::{FileInfo, Follow, InputKind};
 use crate::game::encoder::capture_args;
@@ -344,7 +345,16 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     find_map(s, plan.game, &plan.map, true)?;
     s.say(plan.summary.clone());
     let (args, encoder) = capture_args(s, settings, &stem)?;
-    let track = || Track::from_demo(&Demo::open(&plan.input)?, start, end, plan.follow_entity);
+    // The gain's jumps from the demo's ground flag and keys, as its replay would carry them.
+    let ground = settings.overlays.shows_gain().then(|| plan.follow.as_ref().map(|f| Who::UserId(f.userid)));
+    let track = || {
+        let demo = Demo::open(&plan.input)?;
+        let t = Track::from_demo(&demo, start, end, plan.follow_entity)?;
+        Ok(match ground {
+            Some(who) => t.with_demo_ground(&demo, who),
+            None => t,
+        })
+    };
     let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
     let track = || Track::from_demo(&Demo::open(&plan.input)?, start, end, plan.follow_entity);
     let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, track, plan.camera_entity)

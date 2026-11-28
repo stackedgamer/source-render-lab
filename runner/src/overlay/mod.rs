@@ -4,6 +4,7 @@ pub mod data;
 pub mod draw;
 pub mod feed;
 mod fonts;
+pub mod jumps;
 pub mod paint;
 mod prims;
 pub mod text;
@@ -227,6 +228,11 @@ impl Overlays {
 
     pub fn any(&self) -> bool {
         Which::ALL.iter().any(|w| self.get(*w).is_some())
+    }
+
+    /// Whether the speed overlay shows the gain (which needs the jumps).
+    pub fn shows_gain(&self) -> bool {
+        self.speed.as_ref().is_some_and(|s| Which::Speed.styles().get(s.style) == Some(&"gain"))
     }
 
     /// Whether they can be drawn here (their fonts are installed).
