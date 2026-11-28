@@ -9,12 +9,11 @@ ash = "0.38"
 # File and line in backtraces, no variable info: a release build needs far less memory than with debug = 1.
 debug = "line-tables-only"
 
-# The downloads (release/*-build.sh): the whole program optimised as one, smaller and no slower; slow to build,
-# so everyday builds stay on release.
+# The downloads (release/*-build.sh): optimised across crates, in parallel (thin; fat LTO made the app 11 MB smaller,
+# 3 MB in a download, but took twice as long to build); everyday builds stay on release.
 [profile.dist]
 inherits = "release"
-lto = "fat"
-codegen-units = 1
+lto = "thin"
 debug = false
 
 # The window's generated code (app/ui): no line tables, nobody reads them and they slow its build.
