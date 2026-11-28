@@ -15,8 +15,9 @@ shift
 test_round=false
 [ "${1:-}" = --test ] && { test_round=true; shift; }
 bin="$w/target/x86_64-pc-windows-msvc/dist"
-# The shared build: ffmpeg and ffprobe use one copy of the libraries (static, each carries its own 170 MB).
-ffmpeg=$(ls -d "$w"/dl/ffmpeg/*-gpl-shared-*/bin | head -1)
+# Our own ffmpeg build (ffmpeg-build.sh): ffmpeg and ffprobe share one copy of the libraries.
+ffmpeg="$w/dl/ffmpeg/srl-ffmpeg/bin"
+[ -f "$ffmpeg/ffmpeg.exe" ] || { echo "windows-package: no ffmpeg in $ffmpeg (release/ffmpeg-build.sh windows)"; exit 1; }
 stage="$w/package/source-render-lab"
 rm -rf "$w/package"
 mkdir -p "$stage/clock" "$stage/capture/manifest/windows" "$stage/ffmpeg/bin" "$stage/out"
@@ -27,7 +28,7 @@ cp "$bin"/srl-render-app.exe "$bin"/srl-render.exe "$bin"/srl-edit.exe "$bin"/sr
 cp "$bin/srl_clock.dll" "$stage/clock/"
 sed 's#"library_path": *"[^"]*"#"library_path": "..\\\\..\\\\..\\\\srl_capture_layer.dll"#' \
     capture/manifest/windows/VkLayer_SRL_capture.json > "$stage/capture/manifest/windows/VkLayer_SRL_capture.json"
-# The libraries beside them, where Windows looks first (ffplay and the import .lib files left out).
+# The libraries beside them, where Windows looks first.
 cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$ffmpeg"/*.dll "$stage/ffmpeg/bin/"
 cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
 

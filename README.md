@@ -70,6 +70,6 @@ Questions, ideas, problems and videos: the **#source-render-lab** forum on the [
 Building, the project's layout and how changes are checked: [CONTRIBUTING.md](CONTRIBUTING.md). How each part works: [docs/](docs/) (start with [docs/capture.md](docs/capture.md) and [docs/app.md](docs/app.md)). Why things are the way they are: [docs/decisions/](docs/decisions/).
 
 ## Licence
-GPL-3.0 ([LICENSE](LICENSE)). The Windows download bundles ffmpeg, Metamod:Source and SourceMod under their own licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+GPL-3.0 ([LICENSE](LICENSE)). The downloads bundle ffmpeg (our own build), Metamod:Source and SourceMod under their own licences: [THIRD-PARTY.md](THIRD-PARTY.md).
 
 Not affiliated with Valve. Counter-Strike: Source, Team Fortress 2 and Source are Valve's; Momentum Mod is its team's.

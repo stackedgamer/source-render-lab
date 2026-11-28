@@ -8,8 +8,9 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 l=${SRL_LINUX_BUILD:?set SRL_LINUX_BUILD as for linux-build.sh}
 out=$(realpath -m "${1:?usage: $0 <out.tar.xz>}")
 bin="$l/target/x86_64-unknown-linux-gnu/dist"
-# The shared build: ffmpeg and ffprobe use one copy of the libraries (static, each carries its own 175 MB).
-ffmpeg=$(ls -d "$l"/dl/ffmpeg/*-gpl-shared-*/bin | head -1)
+# Our own ffmpeg build (ffmpeg-build.sh): ffmpeg and ffprobe share one copy of the libraries.
+ffmpeg="$l/dl/ffmpeg/srl-ffmpeg/bin"
+[ -x "$ffmpeg/ffmpeg" ] || { echo "linux-package: no ffmpeg in $ffmpeg (release/ffmpeg-build.sh linux)"; exit 1; }
 stage="$l/package/source-render-lab"
 rm -rf "$l/package"
 mkdir -p "$stage/clock" "$stage/fastfiles" "$stage/capture/manifest/linux" "$stage/ffmpeg/bin" "$stage/ffmpeg/lib" "$stage/out"
@@ -26,10 +27,8 @@ strip "$stage"/clock/srl_clock.so "$stage"/fastfiles/srl_fastfiles.so
 sed 's#"library_path": *"[^"]*"#"library_path": "../../../libsrl_capture_layer.so"#' \
     capture/manifest/linux/VkLayer_SRL_capture.json > "$stage/capture/manifest/linux/VkLayer_SRL_capture.json"
 cp "$ffmpeg"/ffmpeg "$ffmpeg"/ffprobe "$stage/ffmpeg/bin/"
-# The libraries by the names the programs ask for (they look in ../lib: RPATH $ORIGIN/../lib).
-for f in "$ffmpeg"/../lib/lib*.so.*; do
-    if [[ $f =~ \.so\.[0-9]+$ ]]; then cp -L "$f" "$stage/ffmpeg/lib/"; fi
-done
+# The libraries, by the names the programs ask for; they look in ../lib (RPATH $ORIGIN/../lib).
+cp "$ffmpeg"/../lib/lib*.so.* "$stage/ffmpeg/lib/"
 cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
 
 # The game folder: what git tracks, then the add-ons' Linux files (Windows' .dll and SourceMod's compiler and logs
