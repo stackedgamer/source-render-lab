@@ -10,6 +10,7 @@ import { LookPage } from "look_page.slint";
 import { SizePage } from "size_page.slint";
 import { ModelPage } from "model_page.slint";
 import { Picker } from "editor/colour.slint";
+import { TrailsSection } from "trails_settings.slint";
 
 export component SettingsColumn inherits Rectangle {
     width: 340px;
@@ -342,6 +343,9 @@ export component SettingsColumn inherits Rectangle {
                     }
                 }
                 if AppState.race-row: Rectangle { height: 1px; background: Theme.line; }
+                // ---- path trails (CS:S replays)
+                if AppState.css-replay: TrailsSection { }
+                if AppState.css-replay: Rectangle { height: 1px; background: Theme.line; }
                 // ---- output
                 VerticalLayout {
                     padding-top: 14px;

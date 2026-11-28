@@ -78,6 +78,8 @@ pub struct Settings {
     pub ghost_sound: f64,
     /// A race: another runner vanishes once finished, instead of standing on their last frame.
     pub ghost_vanish: bool,
+    /// Lines through the world along each runner's path (`trails.rs`); None: none.
+    pub trails: Option<crate::trails::Trails>,
     /// A race: how solid the others are drawn, 0-255 (a runner's own `alpha` wins).
     pub ghost_alpha: u8,
     /// The server tick playback starts on.
@@ -139,6 +141,7 @@ impl Default for Settings {
             fall_damage_sound: true,
             ghost_sound: 0.0,
             ghost_vanish: false,
+            trails: None,
             ghost_alpha: crate::replay::race::GHOST_ALPHA,
             start_tick: 1200,
             movie_delay_ticks: 0,
@@ -202,6 +205,10 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("ghost_sound", "a race: the other runners' footsteps, true (0.4 of the followed one's volume) or a share 0-1 (false: silent)"),
     ("ghost_alpha", "a race: how solid the other runners are drawn, 0-255 (100: see-through); a runner's own \"alpha\" wins"),
     ("ghost_after_end", "a race: a runner who has finished stands on their last frame (\"stand\") or vanishes (\"vanish\")"),
+    (
+        "trails",
+        "replays: a line through the world along each runner's path, hidden behind walls: true, or {\"colour\": \"runner\"|\"speed\"|\"#rrggbb\", \"behind\": 3|\"all\", \"ahead\": 0|\"all\", \"width\": 3, \"glow\": 0.5, \"fade\": true, \"jumps\": false, \"height\": 24, \"speed_range\": [250, 1000]} (false)",
+    ),
     ("start_tick", "replays: the server tick playback starts on, 300-100000 (1200)"),
     ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (0)"),
     ("demo_commands", "demos: console commands just before the start ([])"),
@@ -357,6 +364,7 @@ impl Settings {
                     o => return Err(format!("\"ghost_after_end\" must be \"stand\" or \"vanish\" (got \"{o}\")")),
                 }
             }
+            "trails" => self.trails = crate::trails::Trails::from_json(v).map_err(|e| e.to_string())?,
             "start_tick" => self.start_tick = int(300, 100000)? as u32,
             "movie_delay_ticks" => self.movie_delay_ticks = int(0, 1000)? as u32,
             "demo_commands" => self.demo_commands = commands()?,

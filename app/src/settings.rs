@@ -17,7 +17,9 @@ macro_rules! for_fields {
             dof 19, dof_strength 19, dof_focus 20, haze 21, haze_density 21, haze_start 22, haze_colour 23,
             shafts 24, shafts_strength 24, shafts_length 25, shafts_colour 26, ten_bit 27, blur_aa 28, soft_shutter 29,
             bounce 30, bounce_strength 30, weapon 31, player_model 31, map_sound 32,
-            fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36, gap 37)
+            fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36, gap 37,
+            trails 38, trails_speed 38, trails_behind 38, trails_ahead 38, trails_width 38, trails_glow 38,
+            trails_fade 38, trails_jumps 38)
     };
 }
 
@@ -43,7 +45,7 @@ pub(crate) const WEAPONS: [&str; 14] = [
 pub(crate) fn default_settings() -> Settings {
     // The reference look: 64 samples at exposure 0.25, no HUD, no weapon.
     // Overlays in the Play font (SourceJump's).
-    Settings {
+    let mut s = Settings {
         blur_on: true,
         samples: 64,
         exposure: 0.25,
@@ -106,7 +108,11 @@ pub(crate) fn default_settings() -> Settings {
         gap: default_overlay(Which::Gap),
         custom: Default::default(),
         out_folder: Default::default(),
-    }
+        // Path trails: off; when on, the runner's defaults.
+        ..Default::default()
+    };
+    crate::trails::write(&mut s, None);
+    s
 }
 
 pub(crate) fn effective(d: &Settings, o: &Settings, mask: u64) -> Settings {

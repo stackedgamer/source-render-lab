@@ -123,6 +123,9 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
     if has(36) {
         put("ghost_after_end", (if s.ghost_vanish { "vanish" } else { "stand" }).into());
     }
+    if has(38) {
+        put("trails", crate::trails::json(s));
+    }
     if has(18) {
         put("ambient_occlusion", (if s.ao { crate::runner::AO_STRENGTH } else { 0.0 }).into());
     }
@@ -312,6 +315,10 @@ pub(super) fn read_settings(m: &Map<String, Value>, base: &Settings, problems: &
                         _ => return Err("\"stand\" or \"vanish\"".into()),
                     };
                     36
+                }
+                "trails" => {
+                    crate::trails::read(&mut s, v)?;
+                    38
                 }
                 "output_folder" => {
                     s.out_folder = v.as_str().ok_or("a folder")?.into();

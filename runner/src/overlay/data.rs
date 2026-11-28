@@ -40,6 +40,8 @@ pub struct Track {
     /// The player's position each tick; None: nobody to follow.
     pub pos: Option<Vec<[f64; 3]>>,
     pub buttons: Option<Vec<u32>>,
+    /// The recorded flags each tick (a replay's; FL_ONGROUND 1), where known.
+    pub flags: Option<Vec<u32>>,
     pub clock: Clock,
     /// The tick the video starts on.
     pub clip_start: i64,
@@ -114,19 +116,24 @@ impl Track {
         let total = (pre + run + post) as usize;
         let mut pos = Vec::with_capacity(total);
         let mut buttons = Vec::with_capacity(total);
+        let mut flags = Vec::with_capacity(total);
         for f in 0..total {
             let at = frames_at + f * 40;
-            let (Ok(x), Ok(y), Ok(z), Ok(b)) = (float(at), float(at + 4), float(at + 8), int(at + 20)) else {
+            let (Ok(x), Ok(y), Ok(z), Ok(b), Ok(fl)) =
+                (float(at), float(at + 4), float(at + 8), int(at + 20), int(at + 24))
+            else {
                 break;
             };
             pos.push([x as f64, y as f64, z as f64]);
             buttons.push(b);
+            flags.push(fl);
         }
         Ok(Track {
             tickrate: rate as f64,
             first: 0,
             pos: Some(pos),
             buttons: Some(buttons),
+            flags: Some(flags),
             clock: Clock::Run { start: pre as i64, end: (pre + run) as i64, time: time as f64 },
             clip_start,
             smooth: false,
@@ -146,6 +153,7 @@ impl Track {
             first: 0,
             pos: Some(t.pos),
             buttons: Some(t.buttons),
+            flags: None,
             clock: Clock::Run { start, end, time: h.run_time },
             clip_start,
             smooth: false,
@@ -190,6 +198,7 @@ impl Track {
             first,
             pos,
             buttons,
+            flags: None,
             clock: Clock::Clip,
             clip_start: start,
             smooth: true,
@@ -221,6 +230,36 @@ impl Track {
         speed
     }
 
+    /// Per tick of the track, whether the player jumped on it: upward speed
+    /// appearing at once (about 290 u/s). Empty without positions.
+    pub(crate) fn jumps(&self) -> Vec<bool> {
+        let Some(pos) = &self.pos else { return vec![] };
+        let mut jumps = vec![false; pos.len()];
+        let mut vz_before = 0.0;
+        for t in 1..pos.len() {
+            let (a, b) = (pos[t - 1], pos[t]);
+            let v = (b[0] - a[0]).hypot(b[1] - a[1]) * self.tickrate;
+            let vz = (b[2] - a[2]) * self.tickrate;
+            jumps[t] = vz - vz_before > 150.0 && vz > 100.0 && vz < 400.0;
+            vz_before = if v > TELEPORT_SPEED { 0.0 } else { vz };
+        }
+        jumps
+    }
+
+    /// Per tick, whether the player jumped on it as the replay plugin plays
+    /// the jump (`srl_replay_body.sp`): the first tick off the ground with
+    /// jump held, so a walk off a ledge isn't one. Without the recorded
+    /// flags, `jumps`.
+    pub(crate) fn take_offs(&self) -> Vec<bool> {
+        let (Some(flags), Some(buttons)) = (&self.flags, &self.buttons) else { return self.jumps() };
+        const IN_JUMP: u32 = 2;
+        (0..flags.len())
+            .map(|t| {
+                t > 0 && flags[t - 1] & 1 != 0 && flags[t] & 1 == 0 && buttons.get(t).is_some_and(|b| b & IN_JUMP != 0)
+            })
+            .collect()
+    }
+
     /// Each video frame's values: frame i shows tick clip_start + i x tickrate / fps.
     pub fn frames(&self, fps: u32, count: u64) -> Vec<Values> {
         self.values_at((0..count).map(|i| i as f64 * self.tickrate / fps as f64))
@@ -240,17 +279,9 @@ impl Track {
         let mut speed = self.speeds();
         speed.resize(n, 0.0);
         let mut gain = vec![0.0; n];
-        if let Some(pos) = &self.pos {
-            let mut jumps = vec![false; n];
-            let mut vz_before = 0.0;
-            for t in 1..pos.len() {
-                let (a, b) = (pos[t - 1], pos[t]);
-                let v = (b[0] - a[0]).hypot(b[1] - a[1]) * self.tickrate;
-                // A jump: upward speed appears at once (about 290 u/s).
-                let vz = (b[2] - a[2]) * self.tickrate;
-                jumps[t] = vz - vz_before > 150.0 && vz > 100.0 && vz < 400.0;
-                vz_before = if v > TELEPORT_SPEED { 0.0 } else { vz };
-            }
+        if self.pos.is_some() {
+            let mut jumps = self.jumps();
+            jumps.resize(n, false);
             let (mut last_jump, mut g) = (None::<f64>, 0.0);
             for t in 0..n {
                 if jumps[t] {
@@ -326,7 +357,16 @@ mod tests {
     use super::*;
 
     fn track(pos: Vec<[f64; 3]>, clock: Clock) -> Track {
-        Track { tickrate: 100.0, first: 0, pos: Some(pos), buttons: None, clock, clip_start: 0, smooth: false }
+        Track {
+            tickrate: 100.0,
+            first: 0,
+            pos: Some(pos),
+            buttons: None,
+            flags: None,
+            clock,
+            clip_start: 0,
+            smooth: false,
+        }
     }
 
     #[test]

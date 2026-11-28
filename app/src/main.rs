@@ -27,6 +27,7 @@ mod sourcejump;
 mod speed_estimate;
 mod test_script;
 mod toast;
+mod trails;
 mod update;
 
 use slint::ComponentHandle;

@@ -190,8 +190,15 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
         })
     };
     let (feeds, args) = Feeds::start(s, settings, shown, plan.frames, &stem, args)?;
-    let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, tracks, Some(BOT_ENTITY))
-        .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
+    let mut clock_files =
+        crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, tracks, Some(BOT_ENTITY))
+            .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
+    let colours: Vec<[u8; 3]> =
+        if plan.race.is_empty() { vec![[255; 3]] } else { plan.race.iter().map(|r| r.colour).collect() };
+    clock_files.extend(
+        crate::trails::files(settings, &stem, plan.frames, plan.seconds, tracks, &colours)
+            .map_err(|e| RenderError::new(Kind::Internal, format!("the trails: {e}")))?,
+    );
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
     std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;

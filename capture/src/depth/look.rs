@@ -285,7 +285,7 @@ pub(crate) fn describe() -> Vec<String> {
 /// degrees across a 4:3 picture, so the vertical one is the same at any width.
 const TAN_Y: f32 = 0.75;
 /// Source's near plane, in game units.
-const NEAR: f32 = 7.0;
+pub(crate) const NEAR: f32 = 7.0;
 
 /// The camera of one frame: the horizontal field of view in degrees (as the
 /// game has widened it for the window), the pitch, down positive, the yaw
@@ -323,7 +323,7 @@ fn rate(seconds: f32) -> f32 {
 }
 
 /// Tangents of half the view's field of view across and up.
-pub(super) fn tangents(view: &View, w: u32, h: u32) -> (f32, f32) {
+pub(crate) fn tangents(view: &View, w: u32, h: u32) -> (f32, f32) {
     match view.fov {
         Some(fov) => {
             let tx = (fov.to_radians() * 0.5).tan();

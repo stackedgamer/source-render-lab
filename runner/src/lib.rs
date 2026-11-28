@@ -14,6 +14,7 @@ pub mod overview;
 pub mod replay;
 pub mod session;
 pub mod settings;
+pub mod trails;
 
 use std::path::{Path, PathBuf};
 

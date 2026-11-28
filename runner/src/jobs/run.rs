@@ -65,6 +65,9 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
     if !job.race.is_empty() && !shavit {
         return Err(bad("\"replays\" are shavit replays (.replay) for now"));
     }
+    if settings.trails.is_some() && !shavit {
+        return Err(bad("\"trails\" are for shavit replays (.replay) for now"));
+    }
     match input_kind(input)? {
         InputKind::Replay => {
             if job.player.as_deref().is_some_and(|p| !p.is_empty()) {

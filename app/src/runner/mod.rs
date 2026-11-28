@@ -62,6 +62,9 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                     j["ghost_sound"] = s.ghost_sound.into();
                     j["ghost_after_end"] = (if s.ghost_vanish { "vanish" } else { "stand" }).into();
                 }
+                if let Some(t) = crate::trails::runner(s).filter(|_| it.holds_weapon()) {
+                    j["trails"] = t.to_json();
+                }
                 let (model, weapon) = worn(it, s);
                 if !weapon.is_empty() {
                     j["weapon"] = weapon.into();

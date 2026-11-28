@@ -1,6 +1,6 @@
 // The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light; gap.rs: the camera's motion for motion blur's gap fill); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
 
-mod gap;
+pub(crate) mod gap;
 pub(crate) mod look;
 mod read;
 mod snapshot;
@@ -10,7 +10,8 @@ use crate::config::STARTED;
 use crate::{DeviceData, DeviceState};
 use ash::vk::{self, Handle};
 pub(crate) use snapshot::snapshot;
-use snapshot::{snapshot_depth, snapshot_destroy, snapshot_log};
+pub(crate) use snapshot::snapshot_depth;
+use snapshot::{snapshot_destroy, snapshot_log};
 use std::{collections::HashMap, ffi::CStr, sync::atomic::Ordering};
 use track::DepthImage;
 

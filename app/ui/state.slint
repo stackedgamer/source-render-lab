@@ -51,6 +51,14 @@ export struct Settings {
     ghost-alpha: int,        // a race: how solid the others are drawn, 0-255 (the runner's ghost_alpha; 100 see-through)
     ghost-sound: bool,       // a race: the others' footsteps, quieter (the runner's ghost_sound)
     ghost-vanish: bool,      // a race: a finished runner vanishes (else stands where they finished; ghost_after_end)
+    trails: bool,            // CS:S replays: path trails, a line along each run (the runner's trails; app/src/trails.rs)
+    trails-speed: bool,      // coloured by speed (else each runner's colour)
+    trails-behind: float,    // seconds shown behind; 10.5 (the slider's end): all of it
+    trails-ahead: float,     // seconds shown ahead; 5.5: all of it
+    trails-width: float,     // game units
+    trails-glow: float,      // 0-1
+    trails-fade: bool,       // fades out behind
+    trails-jumps: bool,      // a ring where each jump left the ground
     player-model: string,    // CS:S camera keys: the followed player's model, as the runner's player_model ("" as recorded, ct_gign, models/player/….mdl)
     custom: string,          // Look's Custom: console commands, one per line, after the toggles (look_custom.rs)
     width: int,              // the video's size in pixels, even
