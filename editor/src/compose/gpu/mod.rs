@@ -1,17 +1,19 @@
-// A plan (srl_editor::compose::plan) drawn on the graphics card: each layer's
-// pixels uploaded, its colour and look applied pass by pass with the
-// processor's own tables (the compose crate's public numbers), then laid onto
-// the canvas as draw.rs does, track by track from the back. Textures come from
-// a pool by size and kind, reused frame to frame.
+// A plan (plan.rs) drawn on the graphics card, with OpenGL 3.3 or ES 3.0:
+// each layer's pixels uploaded, its colour and look applied pass by pass with
+// the processor's own tables (effects.rs, shaders.rs), then laid onto the
+// canvas as draw.rs does, track by track from the back (layers.rs). The app's
+// viewer draws in its window's context; the export in one of its own without
+// a window (headless.rs). Textures come from a pool by size and kind, reused
+// frame to frame. 8-bit only: a 10-bit export draws on the processor.
 
 mod effects;
+pub mod headless;
+mod layers;
+mod shaders;
 
-use super::shaders;
-use crate::preview::gl::program;
+use super::look::screen_table;
+use super::Picture;
 use glow::HasContext;
-use srl_editor::compose::draw::{alpha_k, halvings, taps, Rect};
-use srl_editor::compose::look::screen_table;
-use srl_editor::compose::{Layer, Picture, Plan, Step};
 use std::collections::HashMap;
 
 /// What a texture holds: 8-bit pixels, or floats (small planes, tables).
@@ -22,16 +24,16 @@ enum Kind {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Tex {
-    pub(super) tex: glow::Texture,
-    pub(super) fbo: glow::Framebuffer,
-    pub(super) w: i32,
-    pub(super) h: i32,
+pub struct Tex {
+    pub tex: glow::Texture,
+    pub fbo: glow::Framebuffer,
+    pub w: i32,
+    pub h: i32,
     kind: Kind,
 }
 
-pub(super) struct Drawer {
-    pub(super) gl: glow::Context,
+pub struct Drawer {
+    pub gl: glow::Context,
     progs: HashMap<&'static str, glow::Program>,
     vao: glow::VertexArray,
     free: Vec<Tex>,
@@ -79,9 +81,21 @@ enum U<'a> {
 }
 
 impl Drawer {
+    /// The drawer for the context current on this thread, if it can draw
+    /// (OpenGL 3.3, or ES 3.0 with float targets).
+    ///
     /// # Safety
-    /// On the thread and with the context Slint renders with; `header` is the GLSL version line.
-    pub(super) unsafe fn new(gl: glow::Context, header: &str) -> Result<Drawer, String> {
+    /// The context `gl` loads from is current on this thread, now and whenever the drawer is used.
+    pub unsafe fn new(gl: glow::Context) -> Result<Drawer, String> {
+        let v = gl.version().clone();
+        if (!v.is_embedded && (v.major, v.minor) < (3, 3)) || (v.is_embedded && v.major < 3) {
+            return Err(format!("OpenGL {}.{} is too old (3.3 or ES 3.0 needed)", v.major, v.minor));
+        }
+        let header = if v.is_embedded {
+            "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+        } else {
+            "#version 330 core\n"
+        };
         let mut progs = HashMap::new();
         for (name, fs) in shaders::all() {
             progs.insert(name, program(&gl, header, shaders::TRI_VS, &fs).map_err(|e| format!("{name}: {e}"))?);
@@ -188,107 +202,19 @@ impl Drawer {
         Ok(t)
     }
 
-    /// Draws `plan` and returns its picture's texture (valid until the next `run`).
+    /// A texture the window shows, w × h.
     ///
     /// # Safety
-    /// Slint's context current; GL state saved by the caller.
-    pub(super) unsafe fn run(&mut self, plan: &Plan) -> Result<Tex, String> {
-        self.release();
-        let gl = &self.gl;
-        gl.disable(glow::BLEND);
-        gl.disable(glow::SCISSOR_TEST);
-        gl.disable(glow::DEPTH_TEST);
-        gl.disable(glow::CULL_FACE);
-        gl.color_mask(true, true, true, true);
-        let (w, h) = (plan.w as i32, plan.h as i32);
-        let mut canvas: Option<Tex> = None;
-        for step in &plan.steps {
-            match step {
-                Step::Whole(l) => canvas = Some(self.effected(l)?),
-                Step::Over(l) => {
-                    let dst = match canvas {
-                        Some(c) => c,
-                        None => self.filled(w, h, 1.0)?,
-                    };
-                    canvas = Some(self.lay(dst, l, 0)?);
-                }
-                Step::Blend(many) => {
-                    let first = match canvas {
-                        Some(_) => self.filled(w, h, 0.0)?,
-                        None => self.filled(w, h, 1.0)?,
-                    };
-                    let mut sum = first;
-                    for l in many {
-                        sum = self.lay(sum, l, 1)?;
-                    }
-                    canvas = Some(match canvas {
-                        None => sum,
-                        Some(dst) => {
-                            let out = self.take(w, h, Kind::Pixels)?;
-                            self.pass("over_all", &out, &[("u_dst", U::T(&dst)), ("u_layer", U::T(&sum))]);
-                            out
-                        }
-                    });
-                }
-            }
-        }
-        match canvas {
-            Some(c) => Ok(c),
-            None => self.filled(w, h, 1.0),
-        }
-    }
-
-    /// `l` laid onto `dst` (mode 0 in front, 1 added): a new canvas.
-    unsafe fn lay(&mut self, dst: Tex, l: &Layer, mode: i32) -> Result<Tex, String> {
-        let mut src = if l.has_effects() { self.effected(l)? } else { self.picture(&l.pixels)? };
-        let [mut x, mut y, mut pw, mut ph] = l.part.map(|v| v as i32);
-        for _ in 0..halvings(pw as u32, ph as u32, &l.to) {
-            let half = self.take(pw / 2, ph / 2, Kind::Pixels)?;
-            self.pass("halve", &half, &[("u_src", U::T(&src)), ("u_at", U::I2(x, y))]);
-            (src, x, y, pw, ph) = (half, 0, 0, pw / 2, ph / 2);
-        }
-        let side = |a0: f64, a1: f64, n: i32, along: i32| {
-            let mut v = vec![0f32; along as usize * 4];
-            for (i, i0, i1, f, cover) in taps(a0, a1, n as u32, along as u32) {
-                v[i * 4..i * 4 + 4].copy_from_slice(&[i0 as f32, i1 as f32, f as f32, cover as f32]);
-            }
-            v
-        };
-        let Rect { x0, y0, x1, y1 } = l.to;
-        let cols = side(x0, x1, pw, dst.w);
-        let rows = side(y0, y1, ph, dst.h);
-        let cols = self.floats(dst.w, 1, &cols)?;
-        let rows = self.floats(dst.h, 1, &rows)?;
-        let out = self.take(dst.w, dst.h, Kind::Pixels)?;
-        let k = alpha_k(l.alpha) as i32;
-        self.pass(
-            "draw",
-            &out,
-            &[
-                ("u_dst", U::T(&dst)),
-                ("u_src", U::T(&src)),
-                ("u_cols", U::T(&cols)),
-                ("u_rows", U::T(&rows)),
-                ("u_at", U::I2(x, y)),
-                ("u_k", U::I(k)),
-                ("u_mode", U::I(mode)),
-            ],
-        );
-        Ok(out)
-    }
-
-    /// The picture `src` into `to` (scaled to its size).
-    pub(super) unsafe fn show(&self, src: &Tex, to: &Tex) {
-        self.pass("show", to, &[("u_src", U::T(src)), ("u_size", U::F2(to.w as f32, to.h as f32))]);
-    }
-
-    /// A texture the window shows, w × h.
-    pub(super) unsafe fn display(&self, w: i32, h: i32) -> Result<Tex, String> {
+    /// The drawer's context current on this thread.
+    pub unsafe fn display(&self, w: i32, h: i32) -> Result<Tex, String> {
         make(&self.gl, w, h, Kind::Pixels)
     }
 
     /// A texture's pixels, top row first.
-    pub(super) unsafe fn read(&self, t: &Tex) -> Vec<u8> {
+    ///
+    /// # Safety
+    /// The drawer's context current on this thread.
+    pub unsafe fn read(&self, t: &Tex) -> Vec<u8> {
         let mut v = vec![0u8; (t.w * t.h * 4) as usize];
         self.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(t.fbo));
         self.gl.read_pixels(0, 0, t.w, t.h, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut v)));
@@ -296,7 +222,10 @@ impl Drawer {
     }
 
     /// Frees everything.
-    pub(super) unsafe fn delete(&mut self) {
+    ///
+    /// # Safety
+    /// The drawer's context current on this thread.
+    pub unsafe fn delete(&mut self) {
         self.release();
         self.release();
         let gl = &self.gl;
@@ -330,6 +259,36 @@ unsafe fn upload(gl: &glow::Context, t: &Tex, rgba: &[u8]) {
     gl.pixel_store_i32(glow::UNPACK_ROW_LENGTH, row);
 }
 
-fn bytes(v: &[f32]) -> &[u8] {
-    crate::preview::gl::bytes(v)
+/// A program from a vertex and a fragment shader, each after `header` (the GLSL version line).
+///
+/// # Safety
+/// The context is current on this thread.
+pub unsafe fn program(gl: &glow::Context, header: &str, vs: &str, fs: &str) -> Result<glow::Program, String> {
+    let p = gl.create_program()?;
+    let mut shaders = vec![];
+    for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
+        let s = gl.create_shader(kind)?;
+        gl.shader_source(s, &format!("{header}{src}"));
+        gl.compile_shader(s);
+        if !gl.get_shader_compile_status(s) {
+            return Err(gl.get_shader_info_log(s));
+        }
+        gl.attach_shader(p, s);
+        shaders.push(s);
+    }
+    gl.link_program(p);
+    if !gl.get_program_link_status(p) {
+        return Err(gl.get_program_info_log(p));
+    }
+    for s in shaders {
+        gl.detach_shader(p, s);
+        gl.delete_shader(s);
+    }
+    Ok(p)
+}
+
+/// Floats as their bytes, for uploading.
+pub fn bytes(v: &[f32]) -> &[u8] {
+    // SAFETY: f32 has no padding; the slice is read as plain bytes.
+    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }

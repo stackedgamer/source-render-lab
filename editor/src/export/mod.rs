@@ -1,8 +1,10 @@
 // Export: every frame from the compositor at full size and the mixed sound, into
 // ffmpeg with the renders' own encoder choice and quality (game/encoder.rs),
-// as the settings ask (settings.rs). A 10-bit export is drawn in 16-bit values
-// from the decoders on, so nothing on the way has 8-bit steps.
+// as the settings ask (settings.rs). Frames drawn on the graphics card where
+// there is one (draw.rs). A 10-bit export is drawn in 16-bit values from the
+// decoders on, on the processor, so nothing on the way has 8-bit steps.
 
+mod draw;
 mod settings;
 pub use settings::{Codec, Quality, Settings};
 
@@ -28,6 +30,8 @@ pub struct Exported {
     pub frames: u64,
     pub encoder: String,
     pub bytes: u64,
+    /// What drew the frames: the graphics card (its name) or the processor.
+    pub drawn_on: String,
 }
 
 /// The encoder's name, arguments and sound bitrate for the settings and a length.
@@ -122,11 +126,11 @@ pub fn export(
         let mut scale = 1.0;
         for _ in 0..3 {
             let (name, args, audio_rate) = encoder_args(set, (p.span().1 - p.span().0).secs(), scale, stop)?;
-            encode(p, set, &args, &audio_rate, sound, out, stop, progress)?;
+            let drawn_on = encode(p, set, &args, &audio_rate, sound, out, stop, progress)?;
             let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
             match set.quality {
                 Quality::Size(mb) if bytes as f64 > mb * 1e6 => scale *= mb * 1e6 / bytes as f64 * 0.97,
-                _ => return Ok(Exported { path: out.to_path_buf(), frames: total, encoder: name, bytes }),
+                _ => return Ok(Exported { path: out.to_path_buf(), frames: total, encoder: name, bytes, drawn_on }),
             }
         }
         Err("the encoder couldn't keep it under the size".to_string())
@@ -151,7 +155,8 @@ fn frames(p: &Project, set: &Settings) -> (i64, u64) {
 }
 
 /// One encode of every frame (and the sound) into `out`: in 16-bit values at
-/// 10 bits, else 8-bit.
+/// 10 bits on the processor, else 8-bit on the graphics card if there is one.
+/// What drew the frames.
 #[allow(clippy::too_many_arguments)]
 fn encode(
     p: &Project,
@@ -162,12 +167,15 @@ fn encode(
     out: &Path,
     stop: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
-) -> Result<(), String> {
+) -> Result<String, String> {
     if set.ten_bit {
-        encode_in::<u16>(p, set, args, audio_rate, sound, out, stop, progress)
-    } else {
-        encode_in::<u8>(p, set, args, audio_rate, sound, out, stop, progress)
+        let mut on_cpu = |plan: &compose::Plan<u16>| compose::draw_plan(plan).rgba;
+        encode_in::<u16>(p, set, args, audio_rate, sound, out, stop, progress, &mut on_cpu)?;
+        return Ok("processor".into());
     }
+    let mut drawing = draw::Drawing::new();
+    encode_in::<u8>(p, set, args, audio_rate, sound, out, stop, progress, &mut |plan| drawing.draw(plan))?;
+    Ok(drawing.on)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -180,6 +188,7 @@ fn encode_in<S: Sample>(
     out: &Path,
     stop: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
+    draw: &mut dyn FnMut(&compose::Plan<S>) -> std::sync::Arc<Vec<S>>,
 ) -> Result<(), String> {
     let (first, total) = frames(p, set);
     let rate = rate(p, set);
@@ -214,11 +223,23 @@ fn encode_in<S: Sample>(
         let _ = std::io::Read::read_to_string(&mut stderr, &mut s);
         s
     });
+    // Frames go to ffmpeg from a thread of their own, so the next one is
+    // drawn while one is written (one frame waits at most).
     let mut stdin = child.stdin.take().expect("piped");
+    let (to_ffmpeg, frames_in) = std::sync::mpsc::sync_channel::<std::sync::Arc<Vec<S>>>(1);
+    let writer = std::thread::spawn(move || {
+        let mut written = 0;
+        for f in frames_in {
+            if stdin.write_all(&S::bytes(&f)).is_err() {
+                break;
+            }
+            written += 1;
+        }
+        written
+    });
     let mut dec = Decoders::<S>::new(p.width, p.height);
     let mut titles = compose::Titles::<S>::default();
     let ahead = Time::from_secs(0.5);
-    let mut written = 0;
     for n in 0..total {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -227,14 +248,14 @@ fn encode_in<S: Sample>(
         for (m, from) in compose::upcoming(p, t, ahead) {
             dec.prepare(m, from);
         }
-        let pic = compose::picture(p, t, p.width, p.height, &mut dec, &mut titles);
-        if stdin.write_all(&S::bytes(&pic.rgba)).is_err() {
+        let rgba = draw(&compose::plan::plan(p, t, p.width, p.height, &mut dec, &mut titles));
+        if to_ffmpeg.send(rgba).is_err() {
             break;
         }
-        written += 1;
-        progress(written, total);
+        progress(n + 1, total);
     }
-    drop(stdin);
+    drop(to_ffmpeg);
+    let written = writer.join().unwrap_or(0);
     let status = child.wait().map_err(|e| e.to_string())?;
     let errors = errors.join().unwrap_or_default();
     if stop.load(Ordering::Relaxed) {

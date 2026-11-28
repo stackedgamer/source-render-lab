@@ -6,13 +6,13 @@
 - **Looks:** ambient occlusion, depth of field, distance haze, light shafts, bounced light, 10-bit video, edges from the blur, soft shutter.
 - **Overlays:** speed, keys and timer, drawn into the video or as a separate file.
 - **Camera:** camera paths with keys, chase and orbit shots, slow motion and bullet time, flown by hand in the game window.
-- **Editor:** cut, sound, titles, fades, crossfades, layers, keyframes, linked sound, speed, colour and looks, export presets.
+- **Editor:** cut, sound, titles, fades, crossfades, layers, keyframes, linked sound, speed, colour and looks (drawn on the graphics card), export presets.
 - **Other games:** TF2 demos; DoD:S and HL2DM prepared but untried.
 
 ## Next, unordered
 - Releases built on GitHub from version tags, with an installer or first-run check.
 - AMD and Intel encoders measured (only NVIDIA is proven).
-- Editor: cropping (side by side without bars); J playing backwards; thumbnails on clips; the export on the graphics card; shorter sound pieces in slow motion.
+- Editor: cropping (side by side without bars); J playing backwards; thumbnails on clips; shorter sound pieces in slow motion.
 - Windows: why the frame after the long frame costs more than on Linux.
 - Footsteps on props, ladders and water; a map's room effect on mixed steps.
 - DoD:S and HL2DM tried on a real install.
