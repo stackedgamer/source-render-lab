@@ -78,7 +78,7 @@ impl Which {
             Which::Keys => &["boxes", "minimal"],
             Which::Timer => &["number"],
             Which::Gap => &["coloured", "plain"],
-            Which::Tags => &["white", "runner"],
+            Which::Tags => &["white", "runner", "place"],
         }
     }
 }
@@ -120,7 +120,12 @@ pub struct Style {
     pub y: f32,
     /// Gap: against whom, by place in the job's `replays` from 1; 0 the leader (the followed runner leading: the next).
     pub against: usize,
+    /// Name tags with the "place" style: the colours of 1st, 2nd and 3rd at each moment (the rest: `color`).
+    pub places: [[u8; 3]; 3],
 }
+
+/// Gold, silver and bronze.
+pub const PLACES: [[u8; 3]; 3] = [[255, 200, 60], [210, 215, 224], [217, 140, 74]];
 
 impl Style {
     /// The defaults (the app's too): the Play font, white, in their usual places.
@@ -138,6 +143,7 @@ impl Style {
             x: 0.5,
             y: 0.62,
             against: 0,
+            places: PLACES,
         };
         match w {
             Which::Speed => base,
@@ -192,6 +198,12 @@ impl Style {
                     },
                 }
             }
+            "places" if w == Which::Tags => {
+                let list = v.as_array().filter(|l| l.len() == 3).ok_or_else(|| bad("three colours, 1st to 3rd"))?;
+                for (i, c) in list.iter().enumerate() {
+                    self.places[i] = c.as_str().and_then(parse_hex).ok_or_else(|| bad("colours like \"#ffaa00\""))?;
+                }
+            }
             "x" => self.x = number(0.0, 1.0)?,
             "y" => self.y = number(0.0, 1.0)?,
             _ => return Err(format!("\"overlays\": {name} has no \"{key}\" (it has {})", STYLE_KEYS.join(", "))),
@@ -220,12 +232,28 @@ impl Style {
         if w == Which::Gap {
             j["against"] = if self.against == 0 { json!("leader") } else { json!(self.against) };
         }
+        if w == Which::Tags {
+            j["places"] = json!(self.places.map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")));
+        }
         j
     }
 }
 
-const STYLE_KEYS: [&str; 12] =
-    ["style", "font", "size", "color", "background", "darkness", "outline", "opacity", "units", "x", "y", "against"];
+const STYLE_KEYS: [&str; 13] = [
+    "style",
+    "font",
+    "size",
+    "color",
+    "background",
+    "darkness",
+    "outline",
+    "opacity",
+    "units",
+    "x",
+    "y",
+    "against",
+    "places",
+];
 
 /// "#RRGGBB", "RRGGBB" or "#RGB".
 pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
@@ -353,5 +381,14 @@ mod tests {
         assert_eq!(Overlays::from_json(&json!({"gap": true})).unwrap().gap.unwrap().against, 0);
         assert!(Overlays::from_json(&json!({"gap": {"against": 9}})).unwrap_err().contains("leader"));
         assert!(Overlays::from_json(&json!({"timer": {"against": 2}})).is_err());
+        let tags =
+            Overlays::from_json(&json!({"tags": {"style": "place", "places": ["#ff0000", "#00ff00", "#0000ff"]}}))
+                .unwrap();
+        let t = tags.tags.as_ref().unwrap();
+        assert_eq!((t.style, t.places[1]), (2, [0, 255, 0]));
+        assert_eq!(Overlays::from_json(&tags.to_json()).unwrap(), tags);
+        assert_eq!(Overlays::from_json(&json!({"tags": true})).unwrap().tags.unwrap().places, PLACES);
+        assert!(Overlays::from_json(&json!({"tags": {"places": ["#fff"]}})).unwrap_err().contains("three"));
+        assert!(Overlays::from_json(&json!({"timer": {"places": []}})).is_err());
     }
 }

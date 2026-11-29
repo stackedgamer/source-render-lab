@@ -10,7 +10,10 @@ component TagFrame inherits Rectangle {
     in property <float> k;
     in property <float> at-x;
     in property <float> at-y;
+    // Coloured by place: this stand-in's place (1-3).
+    in property <int> place;
     property <Overlay> ov: AppState.settings.tags;
+    property <color> place-colour: root.place == 1 ? root.ov.place1 : root.place == 2 ? root.ov.place2 : root.ov.place3;
     property <length> pad-x: (root.ov.backdrop == 0 ? 6px : 14px) * root.k * root.ov.size;
     property <length> pad-y: (root.ov.backdrop == 0 ? 4px : 8px) * root.k * root.ov.size;
     opacity: root.ov.opacity;
@@ -28,7 +31,7 @@ component TagFrame inherits Rectangle {
         font-weight: 700;
         // As the runner draws a tag (overlay/text.rs: 56 px at size 1 in a 1280 wide video).
         font-size: 56px * root.ov.size * root.k;
-        color: root.ov.style == 1 ? root.tag.colour : root.ov.color;
+        color: root.ov.style == 1 ? root.tag.colour : root.ov.style == 2 ? root.place-colour : root.ov.color;
         stroke: root.ov.outline ? #000000b8 : transparent;
         stroke-width: 2px * root.k * root.ov.size;
     }
@@ -161,6 +164,7 @@ export component Stage inherits Rectangle {
                 k: stage.k;
                 at-x: i == 0 ? 690 : i == 1 ? 390 : 960;
                 at-y: i == 0 ? 345 : i == 1 ? 290 : 275;
+                place: i + 1;
             }
         }
         // ---- stand-ins for what the game draws (drawn sharp, as the

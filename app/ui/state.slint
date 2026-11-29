@@ -17,6 +17,9 @@ export struct Overlay {
     x: float,                // centre, as a share of the video's width and height
     y: float,
     against: int,            // gap: 0 the leader, else a runner's place in the race's list, from 1
+    place1: color,           // name tags by place: 1st, 2nd and 3rd's colours (the rest: color)
+    place2: color,
+    place3: color,
 }
 
 export struct Settings {
@@ -256,6 +259,7 @@ export global AppState {
     // commit = false while dragging.
     callback ov-set(int, string, float, bool);
     callback ov-color(int, color, bool);     // commit = false while dragging
+    callback ov-place(int, color, bool);     // name tags: place n's colour (1-3)
     callback ov-font(int, string);
     in property <[string]> font-list;        // installed fonts matching the search
     callback font-search(string);

@@ -401,6 +401,8 @@ impl Trails {
                 put(64 + 4 * j, v.to_ne_bytes());
             }
             put(76, (self.extent.height as f32).to_ne_bytes());
+            // Coloured by place: that place's picture, after its own.
+            let base = base + tag.picture_at(game) as u32 * tag.w * tag.h;
             put(84, base.to_ne_bytes());
             put(88, tag.w.to_ne_bytes());
             put(96, (tag.w as f32).to_ne_bytes());
@@ -472,6 +474,9 @@ unsafe fn upload(
         let t = words.len() as u32;
         if let Some(tag) = &r.tag {
             words.extend(&tag.texels);
+            for p in &tag.by_place {
+                words.extend(p);
+            }
         }
         bases.push((p, j, t));
     }

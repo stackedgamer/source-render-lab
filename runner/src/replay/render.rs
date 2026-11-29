@@ -193,13 +193,8 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
     let mut clock_files =
         crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, tracks, Some(BOT_ENTITY))
             .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
-    let colours: Vec<[u8; 3]> =
-        if plan.race.is_empty() { vec![[255; 3]] } else { plan.race.iter().map(|r| r.colour).collect() };
-    let starts: Vec<Option<f64>> =
-        if plan.race.is_empty() { vec![None] } else { plan.race.iter().map(|r| Some(r.timer)).collect() };
-    let names: Vec<String> = plan.race.iter().map(|r| r.name.clone()).collect();
     clock_files.extend(
-        crate::trails::files(settings, &stem, plan.frames, plan.seconds, tracks, &colours, &starts, &names)
+        crate::trails::files(settings, &stem, plan.frames, plan.seconds, tracks, &plan.race)
             .map_err(|e| RenderError::new(Kind::Internal, format!("the trails: {e}")))?,
     );
     wait_for_no_game(s)?;

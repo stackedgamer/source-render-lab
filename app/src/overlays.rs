@@ -16,6 +16,7 @@ pub(crate) fn default_overlay(w: Which) -> Overlay {
 /// The runner's overlay style in the app's terms.
 pub(crate) fn overlay_of(st: &Style, on: bool) -> Overlay {
     let [r, g, b] = st.color;
+    let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
     Overlay {
         on,
         style: st.style as i32,
@@ -30,11 +31,15 @@ pub(crate) fn overlay_of(st: &Style, on: bool) -> Overlay {
         x: st.x,
         y: st.y,
         against: st.against as i32,
+        place1: colour(st.places[0]),
+        place2: colour(st.places[1]),
+        place3: colour(st.places[2]),
     }
 }
 
 /// The app's overlay as the runner's style (switched on or not).
 pub(crate) fn style_of(o: &Overlay) -> Style {
+    let rgb = |c: slint::Color| [c.red(), c.green(), c.blue()];
     Style {
         style: o.style.max(0) as usize,
         font: o.font.to_string(),
@@ -48,6 +53,7 @@ pub(crate) fn style_of(o: &Overlay) -> Style {
         x: o.x,
         y: o.y,
         against: o.against.clamp(0, srl_runner::replay::race::MAX_RUNNERS as i32) as usize,
+        places: [rgb(o.place1), rgb(o.place2), rgb(o.place3)],
     }
 }
 
@@ -108,6 +114,7 @@ pub(crate) fn reset_overlay_field(o: &mut Overlay, d: &Overlay, field: &str) {
         "opacity" => o.opacity = d.opacity,
         "units" => o.units = d.units,
         "against" => o.against = d.against,
+        "places" => (o.place1, o.place2, o.place3) = (d.place1, d.place2, d.place3),
         "position" => {
             o.x = d.x;
             o.y = d.y;
@@ -157,6 +164,22 @@ pub(crate) fn wire(ui: &AppWindow) {
             }
         }
     });
+    ui.state().on_ov_place({
+        let weak = weak.clone();
+        move |place, c, commit| {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = ui.state().get_settings();
+            match place {
+                1 => s.tags.place1 = c,
+                2 => s.tags.place2 = c,
+                _ => s.tags.place3 = c,
+            }
+            ui.state().set_settings(s);
+            if commit {
+                ui.state().invoke_edited();
+            }
+        }
+    });
     ui.state().on_ov_font({
         let weak = weak.clone();
         move |which, f| {
@@ -195,6 +218,8 @@ pub(crate) fn wire(ui: &AppWindow) {
             let dd = match which {
                 0 => d.speed,
                 1 => d.keys,
+                3 => d.gap,
+                4 => d.tags,
                 _ => d.timer,
             };
             reset_overlay_field(overlay_mut(&mut s, which), &dd, field.as_str());

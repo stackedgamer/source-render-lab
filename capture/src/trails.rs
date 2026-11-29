@@ -37,11 +37,22 @@ pub(crate) struct Runner {
 }
 
 /// A runner's name tag: `w` x `h` pixels, premultiplied linear RGBA, its bottom edge `dz` units over the points.
+/// Coloured by place: the same in 1st, 2nd and 3rd's colours, and from which game second the runner holds which place.
 pub(crate) struct Tag {
     pub w: u32,
     pub h: u32,
     pub dz: f32,
     pub texels: Vec<[f32; 4]>,
+    pub by_place: Vec<Vec<[f32; 4]>>,
+    pub places: Vec<(f64, u8)>,
+}
+
+impl Tag {
+    /// Which picture shows at `game` seconds: 0 its own, n the nth place's.
+    pub(crate) fn picture_at(&self, game: f64) -> usize {
+        let p = self.places.iter().rev().find(|(g, _)| *g <= game).map_or(0, |&(_, p)| p as usize);
+        if p <= self.by_place.len() { p } else { 0 }
+    }
 }
 
 /// A `px` line's hex (premultiplied sRGB bytes) as premultiplied linear texels.
@@ -127,10 +138,29 @@ pub(crate) fn parse(text: &str) -> Result<Paths, String> {
                 if v.len() != 3 || v[0] < 1.0 || v[1] < 1.0 || v[0] * v[1] > 4.0e6 {
                     return Err(format!("bad tag line: {l}"));
                 }
-                r.tag = Some(Tag { w: v[0] as u32, h: v[1] as u32, dz: v[2] as f32, texels: vec![] });
+                r.tag = Some(Tag {
+                    w: v[0] as u32,
+                    h: v[1] as u32,
+                    dz: v[2] as f32,
+                    texels: vec![],
+                    by_place: vec![],
+                    places: vec![],
+                });
             } else if let Some(hex) = l.strip_prefix("px ") {
                 let t = r.tag.as_mut().ok_or("a tag's pixels before its tag line")?;
                 t.texels = texels(hex, (t.w * t.h) as usize)?;
+            } else if let Some(hex) = l.strip_prefix("pxplace ") {
+                let t = r.tag.as_mut().ok_or("a tag's pixels before its tag line")?;
+                if t.by_place.len() < 3 {
+                    t.by_place.push(texels(hex, (t.w * t.h) as usize)?);
+                }
+            } else if l.starts_with("places ") {
+                let t = r.tag.as_mut().ok_or("places before the tag line")?;
+                let v = nums(l, 1)?;
+                if v.len() % 2 != 0 {
+                    return Err(format!("bad places line: {l}"));
+                }
+                t.places = v.chunks(2).map(|c| (c[0], c[1].clamp(0.0, 255.0) as u8)).collect();
             } else if l.starts_with("jump ") {
                 let v = nums(l, 1)?;
                 if v.len() != 5 {
@@ -215,6 +245,13 @@ mod tests {
         assert!(parse(&format!("{FILE}tag 2 1 60\npx 80\n")).is_err());
         assert!(parse(&format!("{FILE}tag 2 1 60\n")).is_err());
         assert!(parse("nothing").is_err());
+        // Coloured by place: its picture in 1st's colour, second from 1.5 s.
+        let placed =
+            format!("{FILE}tag 2 1 60\npx 808080ff00000000\npxplace ffc83cff00000000\nplaces 0 0 0.5 2 1.5 1\n");
+        let p = parse(&placed).unwrap();
+        let t = p.runners[1].tag.as_ref().unwrap();
+        assert_eq!(t.by_place.len(), 1);
+        assert_eq!([t.picture_at(0.2), t.picture_at(1.0), t.picture_at(2.0)], [0, 0, 1]);
     }
 
     #[test]

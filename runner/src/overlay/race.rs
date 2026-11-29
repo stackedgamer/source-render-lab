@@ -112,3 +112,115 @@ fn gap_at(
     }
     first.map(|t| mine - t)
 }
+
+/// How often places are worked out, and how long a new order must hold to show, game seconds.
+const PLACE_STEP: f64 = 0.02;
+const PLACE_HOLD: f64 = 0.4;
+
+/// Each runner's place over the clip (the job's order, as lined up): from game second g (since the clip's start) it
+/// is p, written where it changes. 1 + how many others reached the spot it is on sooner after the start (the gap's
+/// matching); at its finish held there, so finishers rank by time; 0 before its start. A new order shows only once
+/// it holds for PLACE_HOLD (runners side by side swap back and forth), from where it began.
+pub fn places(runners: &[(Track, f64)], race: &[Lined], game_len: f64) -> Vec<Vec<(f64, u8)>> {
+    let n = runners.len();
+    let mut out = vec![Vec::<(f64, u8)>::new(); n];
+    if race.len() != n || n < 2 {
+        return out;
+    }
+    let mut matched = HashMap::new();
+    let steps = (game_len / PLACE_STEP).ceil() as usize;
+    let at = |i: usize| (i as f64 * PLACE_STEP).min(game_len);
+    let orders: Vec<Vec<u8>> = (0..=steps)
+        .map(|i| {
+            (0..n)
+                .map(|k| {
+                    let x = runners[k].1 + at(i) * runners[k].0.tickrate;
+                    if x < race[k].start.max(0.0) {
+                        return 0;
+                    }
+                    // A runner the matching misses (another route) counts as behind.
+                    let ahead = (0..n)
+                        .filter(|&r| r != k)
+                        .filter(|&r| {
+                            gap_at(runners, race, k, x, r + 1, game_len, &mut matched).is_some_and(|d| d > 0.0)
+                        })
+                        .count();
+                    (ahead + 1).min(255) as u8
+                })
+                .collect()
+        })
+        .collect();
+    let hold = (PLACE_HOLD / PLACE_STEP).round() as usize;
+    let mut shown: Option<&Vec<u8>> = None;
+    let mut i = 0;
+    while i < orders.len() {
+        let run = orders[i..].iter().take_while(|o| *o == &orders[i]).count();
+        if shown != Some(&orders[i]) && (run >= hold || i + run == orders.len() || shown.is_none()) {
+            for k in 0..n {
+                if out[k].last().is_none_or(|&(_, p)| p != orders[i][k]) {
+                    out[k].push((at(i), orders[i][k]));
+                }
+            }
+            shown = Some(&orders[i]);
+        }
+        i += run;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replay::race::LinedBy;
+
+    /// A run along x at `speed` units a tick for `n` ticks, its clock from tick 0.
+    fn run(speed: f64, n: usize) -> (Track, Lined) {
+        let pos: Vec<[f64; 3]> = (0..n).map(|i| [i as f64 * speed, 0.0, 0.0]).collect();
+        let track = Track {
+            tickrate: 100.0,
+            first: 0,
+            pos: Some(pos),
+            buttons: None,
+            flags: None,
+            clock: Clock::Run { start: 0, end: n as i64 - 1, time: (n - 1) as f64 / 100.0 },
+            clip_start: 0,
+            smooth: false,
+        };
+        let lined = Lined {
+            file: "a.replay".into(),
+            tickrate: 100.0,
+            start: 10.0,
+            auto: 10.0,
+            timer: 10.0,
+            finish: (n - 1) as f64,
+            colour: [255; 3],
+            alpha: 100,
+            converted: false,
+            by: LinedBy::Timer,
+            name: String::new(),
+        };
+        (track, lined)
+    }
+
+    #[test]
+    fn places_follow_who_got_there_first() {
+        // Both stand still until their start (tick 10, 0.1 s). Runner 1 goes 20 units a tick to 2000, then 5;
+        // runner 2 a steady 10, catching up at 2000 + 5 (100 g - 110) = 1000 (g - 0.1): 3.1 s.
+        let (mut t1, l1) = run(0.0, 400);
+        let (mut t2, l2) = run(0.0, 400);
+        for i in 0..400 {
+            let t = i as f64 - 10.0;
+            t1.pos.as_mut().unwrap()[i][0] = if t < 100.0 { 20.0 * t } else { 2000.0 + 5.0 * (t - 100.0) }.max(0.0);
+            t2.pos.as_mut().unwrap()[i][0] = (10.0 * t).max(0.0);
+        }
+        let p = places(&[(t1, 0.0), (t2, 0.0)], &[l1, l2], 3.9);
+        // Level for a moment at the start (too short to show), then runner 1 leads until runner 2 catches up.
+        let at = |k: usize, g: f64| p[k].iter().rev().find(|q| q.0 <= g + 1e-9).map_or(0, |q| q.1);
+        assert_eq!((at(0, 0.0), at(1, 0.0)), (0, 0), "{p:?}");
+        assert_eq!((at(0, 0.15), at(1, 0.15)), (1, 2), "{p:?}");
+        assert_eq!((at(0, 2.0), at(1, 2.0)), (1, 2), "{p:?}");
+        assert_eq!((at(0, 3.5), at(1, 3.5)), (2, 1), "{p:?}");
+        let swap = p[1].last().unwrap().0;
+        assert!((swap - 3.1).abs() < 0.05, "{p:?}");
+    }
+}

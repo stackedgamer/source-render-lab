@@ -2,6 +2,7 @@
 
 use crate::camera::speed::Timeline;
 use crate::overlay::data::{Clock, Track, TELEPORT_SPEED};
+use crate::replay::race::Lined;
 use serde_json::{json, Map, Value};
 use std::fmt::Write;
 
@@ -257,30 +258,48 @@ pub fn file(
     out
 }
 
-/// Writes `<out>.trails.txt` for a render with trails or name tags (a race:
-/// `names` one per runner) and returns the variables that point the layer at
-/// it (and have the clock tell it each frame's camera); nothing without.
-#[allow(clippy::too_many_arguments)]
+/// Each runner's colour (one replay, `race` empty: white).
+pub fn colours(race: &[Lined]) -> Vec<[u8; 3]> {
+    if race.is_empty() {
+        vec![[255; 3]]
+    } else {
+        race.iter().map(|r| r.colour).collect()
+    }
+}
+
+/// Where each runner's trail may start: a race's line-up (where its timer starts), one replay's own timer (None).
+pub fn starts(race: &[Lined]) -> Vec<Option<f64>> {
+    if race.is_empty() {
+        vec![None]
+    } else {
+        race.iter().map(|r| Some(r.timer)).collect()
+    }
+}
+
+/// Writes `<out>.trails.txt` for a render with trails or name tags (`race`:
+/// its runners; empty for one replay) and returns the variables that point the
+/// layer at it (and have the clock tell it each frame's camera); nothing without.
 pub fn files(
     settings: &crate::settings::Settings,
     stem: &std::path::Path,
     frames: u64,
     game_len: f64,
     tracks: impl FnOnce() -> Result<Vec<(Track, f64)>, String>,
-    colours: &[[u8; 3]],
-    starts: &[Option<f64>],
-    names: &[String],
+    race: &[Lined],
 ) -> Result<Vec<(String, String)>, String> {
-    let tags = match settings.overlays.tags.as_ref().filter(|_| names.len() > 1) {
-        Some(st) => crate::name_tags::draw(st, names, colours, settings.width, settings.height)?,
-        None => vec![],
-    };
+    let st = settings.overlays.tags.as_ref().filter(|_| race.len() > 1);
+    if settings.trails.is_none() && st.is_none() {
+        return Ok(vec![]);
+    }
+    let tracks = tracks()?;
+    let tags = crate::name_tags::for_race(st, race, &tracks, game_len, settings.width, settings.height)?;
     if settings.trails.is_none() && tags.is_empty() {
         return Ok(vec![]);
     }
     let video_len = frames as f64 / settings.fps as f64;
     let timeline = settings.speed.timeline(game_len);
-    let text = file(settings.trails.as_ref(), &tags, &tracks()?, colours, starts, &timeline, game_len, video_len);
+    let (colours, starts) = (colours(race), starts(race));
+    let text = file(settings.trails.as_ref(), &tags, &tracks, &colours, &starts, &timeline, game_len, video_len);
     let mut path = stem.as_os_str().to_owned();
     path.push(".trails.txt");
     let path = std::path::PathBuf::from(path);
@@ -397,7 +416,13 @@ mod tests {
     #[test]
     fn tags_without_trails() {
         let tl = Speed::default().timeline(0.2);
-        let tag = crate::name_tags::Tag { w: 2, h: 1, rgba: vec![255, 0, 0, 255, 0, 0, 0, 0] };
+        let tag = crate::name_tags::Tag {
+            w: 2,
+            h: 1,
+            rgba: vec![255, 0, 0, 255, 0, 0, 0, 0],
+            by_place: vec![],
+            places: vec![],
+        };
         let f = file(None, &[Some(tag)], &[(track(100), 15.5)], &[[1, 2, 3]], &[None], &tl, 0.2, 0.2);
         // No line (flag 8), the points round the clip for the tag, and the tag 84 units over the feet.
         let flags: u32 = f.lines().nth(1).unwrap().split(' ').nth(5).unwrap().parse().unwrap();

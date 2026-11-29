@@ -33,15 +33,11 @@ impl Shown {
     /// Writes the file for these settings on `timeline` (a preview's `times`) and tells the clock, if it changed;
     /// with nothing to draw, removes it and tells the clock there is none.
     pub(super) fn send(&mut self, s: &Session, clip: &Clip, clock: &Clock, timeline: &Timeline) -> Result<()> {
-        let Plan::Replay(p) = &clip.plan else { return Ok(()) };
-        let names: Vec<String> = p.race.iter().map(|r| r.name.clone()).collect();
+        let Plan::Replay(_) = &clip.plan else { return Ok(()) };
+        let (race, tracks) = (clip.lined_race(), clip.lined_tracks());
         let (w, h) = super::WINDOW;
-        let tags = match self.tags.as_ref().filter(|_| names.len() > 1) {
-            Some(st) => {
-                crate::name_tags::draw(st, &names, &colours(p), w, h).map_err(|e| RenderError::new(Kind::BadJob, e))?
-            }
-            None => vec![],
-        };
+        let tags = crate::name_tags::for_race(self.tags.as_ref(), &race, &tracks, clip.length, w, h)
+            .map_err(|e| RenderError::new(Kind::BadJob, e))?;
         let path = file(s);
         if self.trails.is_none() && tags.is_empty() {
             if self.written.take().is_some() {
@@ -55,9 +51,9 @@ impl Shown {
         let text = crate::trails::file(
             self.trails.as_ref(),
             &tags,
-            &clip.lined_tracks(),
-            &colours(p),
-            &clip.trail_starts(),
+            &tracks,
+            &crate::trails::colours(&race),
+            &crate::trails::starts(&race),
             timeline,
             clip.length,
             video_len,
@@ -75,14 +71,5 @@ impl Shown {
         self.generation = self.generation.max(1) + 1;
         clock.send(&format!("trails {}", self.generation));
         Ok(())
-    }
-}
-
-/// Each runner's colour (one replay: white), as a render's.
-fn colours(p: &crate::replay::render::ReplayPlan) -> Vec<[u8; 3]> {
-    if p.race.is_empty() {
-        vec![[255; 3]]
-    } else {
-        p.race.iter().map(|r| r.colour).collect()
     }
 }

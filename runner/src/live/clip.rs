@@ -69,14 +69,15 @@ impl Clip {
         self.tracks.iter().enumerate().map(|(k, (t, at))| (t.clone(), at + self.moved(k))).collect()
     }
 
-    /// Where each runner's trail may start (one replay: its timer's start, None).
-    pub(super) fn trail_starts(&self) -> Vec<Option<f64>> {
+    /// The race as lined up now (one replay: empty).
+    pub(super) fn lined_race(&self) -> Vec<crate::replay::race::Lined> {
+        let Plan::Replay(p) = &self.plan else { return vec![] };
         let lined = self.lined.borrow();
-        if lined.is_empty() {
-            vec![None]
-        } else {
-            lined.iter().map(|r| Some(r.timer)).collect()
-        }
+        p.race
+            .iter()
+            .zip(lined.iter())
+            .map(|(r, l)| crate::replay::race::Lined { start: l.tick, timer: l.timer, ..r.clone() })
+            .collect()
     }
 
     /// The race lined up as the app has it now: the plugin's command, None when it is as before (or no race).

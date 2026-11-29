@@ -93,6 +93,7 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 "speed" => s.speed.on = !s.speed.on,
                 "gap" => s.gap.on = !s.gap.on,
                 "tags" => s.tags.on = !s.tags.on,
+                t if t.starts_with("tags_style ") => s.tags.style = t[11..].trim().parse().unwrap_or(0),
                 a if a.starts_with("against ") => s.gap.against = a[8..].trim().parse().unwrap_or(0),
                 "bar" => s.speed.style = if s.speed.style == 1 { 0 } else { 1 },
                 "gain" => s.speed.style = 2,
