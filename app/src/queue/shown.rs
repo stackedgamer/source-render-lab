@@ -127,6 +127,8 @@ pub(crate) fn refresh(ui: &AppWindow) {
             .chain(a.sel.iter().flat_map(|&i| a.items[i].race.iter().map(|r| r.name.as_str().into())))
             .collect();
         ui.state().set_race_names(slint::ModelRc::new(slint::VecModel::from(names)));
+        let tags = crate::overlays::tag_stand_ins(a.sel.filter(|_| !a.scope_defaults).map(|i| &a.items[i]));
+        ui.state().set_tag_stand_ins(slint::ModelRc::new(slint::VecModel::from(tags)));
         ui.state().set_css_replay(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].holds_weapon()));
         ui.state().set_model_label(crate::player_models::label_of(&shown.player_model).into());
         ui.state().set_model_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].wears_css_model()));

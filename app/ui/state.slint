@@ -85,6 +85,12 @@ export struct CamPathRow {
     state: int,
 }
 
+// A name tag the preview shows: a runner's name and colour.
+export struct TagStandIn {
+    name: string,
+    colour: color,
+}
+
 // A race row's runner: its name, "22.530 s · SourceJump", colour; followed: the camera's; nudged: lined up by hand.
 export struct RaceRunnerRow {
     name: string,
@@ -190,6 +196,7 @@ export global AppState {
     // The selected race's map: what lines its runs made from a demo up (race_start.rs), and whether it's yours.
     in property <string> race-start;
     in property <bool> race-start-mine;
+    in property <[TagStandIn]> tag-stand-ins; // the name tags the preview shows (overlays.rs `tag_stand_ins`)
     in property <[string]> race-names;        // the selected race's runners, in its list's order (the gap's choice)
     in property <bool> css-replay: true;      // a CS:S replay, or the defaults: Weapon and the replay sounds apply
     in property <bool> model-ok: true;        // Player model applies: a CS:S file, or the defaults

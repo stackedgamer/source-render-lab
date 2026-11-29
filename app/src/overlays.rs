@@ -203,3 +203,20 @@ pub(crate) fn wire(ui: &AppWindow) {
         }
     });
 }
+
+/// The name tags the preview shows ahead down its corridor: the selected race's runners but the followed one (the
+/// test scene is their own view), at most three; for the defaults or one replay, stand-in names.
+pub(crate) fn tag_stand_ins(race: Option<&crate::queue::Item>) -> Vec<crate::TagStandIn> {
+    let colour = |[r, g, b]: [u8; 3]| slint::Color::from_rgb_u8(r, g, b);
+    let shown: Vec<(String, [u8; 3])> = match race.filter(|it| it.is_race()) {
+        Some(it) => it
+            .race
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| *k != it.followed)
+            .map(|(_, r)| (r.name.clone(), r.colour))
+            .collect(),
+        None => (1..3).map(|k| (format!("Runner {}", k + 1), crate::queue::race::COLOURS[k])).collect(),
+    };
+    shown.into_iter().take(3).map(|(n, c)| crate::TagStandIn { name: n.into(), colour: colour(c) }).collect()
+}
