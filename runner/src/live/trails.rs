@@ -19,8 +19,6 @@ pub(super) fn file(s: &Session) -> PathBuf {
 pub(super) struct Shown {
     pub(super) trails: Option<crate::trails::Trails>,
     pub(super) tags: Option<Style>,
-    /// A race's offsets (ms, the job's order) as last lined up.
-    pub(super) offsets: Vec<f64>,
     written: Option<String>,
     /// The clock's `trails` number: 0 none, else one more each time the file changes.
     generation: u32,
@@ -29,7 +27,7 @@ pub(super) struct Shown {
 impl Shown {
     pub(super) fn of(clip: &Clip) -> Shown {
         let s = &clip.settings;
-        Shown { trails: s.trails.clone(), tags: s.overlays.tags.clone(), offsets: vec![], written: None, generation: 0 }
+        Shown { trails: s.trails.clone(), tags: s.overlays.tags.clone(), written: None, generation: 0 }
     }
 
     /// Writes the file for these settings on `timeline` (a preview's `times`) and tells the clock, if it changed;
@@ -53,15 +51,13 @@ impl Shown {
             }
             return Ok(());
         }
-        let starts: Vec<Option<f64>> =
-            if p.race.is_empty() { vec![None] } else { p.race.iter().map(|r| Some(r.timer)).collect() };
         let video_len = timeline.video_at(clip.length);
         let text = crate::trails::file(
             self.trails.as_ref(),
             &tags,
-            &clip.lined_tracks(&self.offsets),
+            &clip.lined_tracks(),
             &colours(p),
-            &starts,
+            &clip.trail_starts(),
             timeline,
             clip.length,
             video_len,

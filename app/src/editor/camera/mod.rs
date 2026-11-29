@@ -484,10 +484,12 @@ fn set_value(p: &mut Page, which: i32, v: f64) {
     }
 }
 
-/// A race's runners changed (lined up, a colour): its lanes again, if the page is open on it.
+/// A race's runners changed (lined up, a colour): its lanes again, if the page is open on it, and the open game's line-up.
 pub(crate) fn race_changed(ui: &AppWindow) {
     if PAGE.with(|p| p.borrow().is_some()) {
         push(ui);
+        // A new line-up (the race's start changed): the open game's runners move with it.
+        live::line_up(ui);
     }
 }
 

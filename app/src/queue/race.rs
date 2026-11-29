@@ -132,11 +132,6 @@ impl Item {
         }
     }
 
-    /// Its offsets in the job's order (for the open game).
-    pub(crate) fn offsets(&self) -> Vec<f64> {
-        self.job_order().into_iter().map(|k| self.race[k].offset_ms).collect()
-    }
-
     /// The followed runner changed, or who is in it: its file, name and line-up follow.
     pub(crate) fn race_changed(&mut self) {
         self.followed = self.followed.min(self.race.len().saturating_sub(1));
@@ -384,8 +379,8 @@ mod tests {
         it.race_changed();
         assert_eq!(it.job_order(), vec![1, 0, 2]);
         assert_eq!(it.path, std::path::Path::new("/data/b.replay"));
-        assert_eq!(it.offsets(), vec![-40.0, 0.0, 120.0]);
         let j = it.replays_json();
+        assert_eq!(j[0]["offset"], -40.0);
         assert_eq!(j[0]["file"], "/data/b.replay");
         assert_eq!(j[2]["offset"], 120.0);
         assert_eq!(j[1]["colour"], "#ff4646");

@@ -27,7 +27,7 @@ The app people use: queue, preview, settings, the editor (Edit screen, `editor.m
 - A `snap` draws afresh, missing caching bugs: check motion with `xwd` grabs.
 
 ## Checking it
-- `SRL_APP_TEST="wait 2000; snap out/a.png; ...; quit" ./target/release/srl-render-app [files]` drives the app (steps: `test_script.rs`; the editor's `editor/test_steps.rs`).
-- Under `SRL_APP_TEST` nothing is loaded or saved (a clean start) unless `SRL_APP_CONFIG=<dir>` names a config folder (never the real one: it gets written); `scope` and `make-default` change the defaults. 
+- `SRL_APP_TEST="wait 2000; snap out/a.png; ...; quit" ./target/release/srl-render-app [files]` drives the app (steps: `test_script.rs`, `editor/test_steps.rs`).
+- Under `SRL_APP_TEST` nothing is loaded or saved unless `SRL_APP_CONFIG=<dir>` names a config folder (not the real one); the viewfinder gets `SRL_CAPTURE_VIEWFINDER_SNAP*`; `scope`, `make-default` set the defaults. 
 - `SRL_PREVIEW_TIMING=1` prints the preview's frame rate.
 - `--edit some.mkv` puts a video on the editor's timeline and opens the Edit screen.

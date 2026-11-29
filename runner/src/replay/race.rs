@@ -287,11 +287,14 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner], alpha: u8, start: &Race
 
 /// The plugin's line-up for these offsets (ms, one per runner in the race's order).
 pub fn line_up_command(race: &[Lined], offsets_ms: &[f64]) -> String {
-    let ticks: Vec<String> = race
-        .iter()
-        .enumerate()
-        .map(|(k, r)| format!("{:.4}", offsets_ms.get(k).map_or(r.start, |&ms| r.offset_by(ms))))
-        .collect();
+    let ticks: Vec<f64> =
+        race.iter().enumerate().map(|(k, r)| offsets_ms.get(k).map_or(r.start, |&ms| r.offset_by(ms))).collect();
+    line_up_ticks(&ticks)
+}
+
+/// The plugin's line-up from each runner's tick, the job's order.
+pub fn line_up_ticks(ticks: &[f64]) -> String {
+    let ticks: Vec<String> = ticks.iter().map(|t| format!("{t:.4}")).collect();
     format!("srl_replay_line_up {}", ticks.join(" "))
 }
 

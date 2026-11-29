@@ -7,6 +7,7 @@ use crate::error::{Kind, RenderError, Result};
 use crate::overlay::data::Track;
 use crate::session::Session;
 use crate::Plan;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 /// The clip's source, as far as moving and following it go.
@@ -17,6 +18,16 @@ pub(super) struct Clip {
     /// The followed player's ticks (a race: each runner's, the job's order) and the tick each is on at the clip's start.
     tracks: Vec<(Track, f64)>,
     pub(super) entity: usize,
+    /// A race: where each runner is lined up in the game now (the check's, until the app lines them up again).
+    lined: RefCell<Vec<RunnerStart>>,
+}
+
+/// A race runner's line-up, the job's order: the recorded tick (with its fraction) it is on when the race starts,
+/// offset taken in, and the one its timer starts on (no trail before it).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunnerStart {
+    pub tick: f64,
+    pub timer: f64,
 }
 
 impl Clip {
@@ -25,7 +36,7 @@ impl Clip {
         let (track, clip_start) =
             self.tracks.get(k).ok_or_else(|| RenderError::new(Kind::BadJob, format!("no runner {}", k + 1)))?;
         let pos = track.pos.as_ref().ok_or_else(|| RenderError::new(Kind::Internal, "no positions to follow"))?;
-        Ok(Follow { pos, first: track.first, clip_start: *clip_start, tickrate: track.tickrate })
+        Ok(Follow { pos, first: track.first, clip_start: clip_start + self.moved(k), tickrate: track.tickrate })
     }
 
     fn follows(&self) -> Result<Vec<Follow<'_>>> {
@@ -41,24 +52,42 @@ impl Clip {
         Ok([0, 1, 2].map(|c| f.pos[i][c] + (f.pos[j][c] - f.pos[i][c]) * u))
     }
 
-    /// Each runner's ticks and its tick at the clip's start, a race lined up with these offsets (ms, the job's
-    /// order; none: as the check lined it up), as `srl_replay_line_up` moves them.
-    pub(super) fn lined_tracks(&self, offsets_ms: &[f64]) -> Vec<(Track, f64)> {
-        let race = match &self.plan {
-            Plan::Replay(p) => &p.race[..],
-            _ => &[],
+    /// How far runner k's tick at the clip's start has moved from the check's line-up: its own change less the
+    /// followed one's on its clock (`srl_replay_line_up` ticks are each runner's when the followed one is on its own).
+    fn moved(&self, k: usize) -> f64 {
+        let Plan::Replay(p) = &self.plan else { return 0.0 };
+        let lined = self.lined.borrow();
+        let (Some(r), Some(now), Some(f), Some(f_now)) = (p.race.get(k), lined.get(k), p.race.first(), lined.first())
+        else {
+            return 0.0;
         };
-        self.tracks
-            .iter()
-            .enumerate()
-            .map(|(k, (t, at))| {
-                let moved = match (race.get(k), offsets_ms.get(k)) {
-                    (Some(r), Some(&ms)) => r.offset_by(ms) - r.start,
-                    _ => 0.0,
-                };
-                (t.clone(), at + moved)
-            })
-            .collect()
+        (now.tick - r.start) - (f_now.tick - f.start) * r.tickrate as f64 / f.tickrate as f64
+    }
+
+    /// Each runner's ticks and its tick at the clip's start, as lined up now.
+    pub(super) fn lined_tracks(&self) -> Vec<(Track, f64)> {
+        self.tracks.iter().enumerate().map(|(k, (t, at))| (t.clone(), at + self.moved(k))).collect()
+    }
+
+    /// Where each runner's trail may start (one replay: its timer's start, None).
+    pub(super) fn trail_starts(&self) -> Vec<Option<f64>> {
+        let lined = self.lined.borrow();
+        if lined.is_empty() {
+            vec![None]
+        } else {
+            lined.iter().map(|r| Some(r.timer)).collect()
+        }
+    }
+
+    /// The race lined up as the app has it now: the plugin's command, None when it is as before (or no race).
+    pub(super) fn line_up(&self, race: &[RunnerStart]) -> Option<String> {
+        let mut lined = self.lined.borrow_mut();
+        if lined.is_empty() || race.len() != lined.len() || *lined == race {
+            return None;
+        }
+        *lined = race.to_vec();
+        let ticks: Vec<f64> = race.iter().map(|r| r.tick).collect();
+        Some(crate::replay::race::line_up_ticks(&ticks))
     }
 
     pub(super) fn rate(&self) -> f64 {
@@ -108,7 +137,11 @@ pub(super) fn prepare(s: &mut Session, job_file: &Path) -> Result<Clip> {
         Plan::Momentum(_) => return Err(bad("the live camera doesn't work in Momentum Mod yet".into())),
     };
     let length = plan.seconds();
-    Ok(Clip { plan, settings, length, tracks, entity })
+    let lined = match &plan {
+        Plan::Replay(p) => p.race.iter().map(|r| RunnerStart { tick: r.start, timer: r.timer }).collect(),
+        _ => vec![],
+    };
+    Ok(Clip { plan, settings, length, tracks, entity, lined: RefCell::new(lined) })
 }
 
 impl Clip {

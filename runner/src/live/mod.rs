@@ -14,6 +14,7 @@ use crate::game::launch::Game;
 use crate::game::rcon;
 use crate::session::{Lab, Session};
 use crate::Plan;
+pub use clip::RunnerStart;
 use clip::{prepare, write_files, Clip};
 pub use clock::GameKey;
 use clock::{mono_now, Clock, Frame, Heard};
@@ -76,9 +77,9 @@ pub enum Command {
     },
     /// The look effects' settings (depth of field, haze, light shafts, bounced light, ambient occlusion): the game shows them at once.
     Look(crate::settings::Look),
-    /// A race's runners lined up again with these offsets (ms, in the job's order, the followed first),
-    /// shown at the paused moment.
-    LineUp(Vec<f64>),
+    /// A race's runners lined up again (the job's order, the followed first: a lane dragged, or the race's start
+    /// changed), shown at the paused moment.
+    LineUp(Vec<RunnerStart>),
     /// Path trails and name tags as the settings `trails` and `overlays.tags` (replays): drawn at once.
     Trails {
         trails: Option<crate::trails::Trails>,
@@ -416,15 +417,12 @@ fn command(
         (st.shown.trails, st.shown.tags) = (trails, tags);
         return send_trails(s, clip, clock, st, None);
     }
-    if let Command::LineUp(offsets) = &c {
-        if let Plan::Replay(p) = &clip.plan {
-            if !p.race.is_empty() {
-                rcon(s, &[&crate::replay::race::line_up_command(&p.race, offsets)])?;
-                st.shown.offsets = offsets.clone();
-                send_trails(s, clip, clock, st, None)?;
-                if st.preview.is_none() {
-                    seek(s, clip, clock, st, st.at)?;
-                }
+    if let Command::LineUp(race) = &c {
+        if let Some(line_up) = clip.line_up(race) {
+            rcon(s, &[&line_up])?;
+            send_trails(s, clip, clock, st, None)?;
+            if st.preview.is_none() {
+                seek(s, clip, clock, st, st.at)?;
             }
         }
         return Ok(());

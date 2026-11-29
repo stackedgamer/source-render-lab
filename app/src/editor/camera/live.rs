@@ -7,6 +7,7 @@ use crate::queue::APP;
 use crate::AppWindow;
 use slint::{ComponentHandle, Weak};
 use srl_runner::camera::{Camera, CameraKey, Hold, Speed};
+use srl_runner::live::RunnerStart;
 use std::cell::RefCell;
 
 /// What the game shows: the shots as they render, a camera of its own (flown or left where it was), or the recording's view.
@@ -178,7 +179,15 @@ fn open_game(ui: &AppWindow) {
         let worn = crate::runner::worn(&batch[0].1, &batch[0].2);
         let look = crate::runner::look_of(&batch[0].2);
         let trails = crate::runner::trails_of(&batch[0].1, &batch[0].2);
-        let job = crate::runner::job_json(&batch, false);
+        let mut job = crate::runner::job_json(&batch, false);
+        // Tests see the game window through the layer's pictures (the game gets only its job's variables).
+        if std::env::var_os("SRL_APP_TEST").is_some() {
+            for k in ["SRL_CAPTURE_VIEWFINDER_SNAP", "SRL_CAPTURE_VIEWFINDER_SNAP_EVERY"] {
+                if let Ok(v) = std::env::var(k) {
+                    job["jobs"][0]["env"][k] = v.into();
+                }
+            }
+        }
         let file = crate::out_dir().join("live-job.json");
         let _ = std::fs::create_dir_all(crate::out_dir());
         if let Err(e) = std::fs::write(&file, serde_json::to_vec_pretty(&job).unwrap_or_default()) {
@@ -382,16 +391,26 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
     }
 }
 
-/// A race's runner nudged: the game lines them up again at the paused moment.
+/// A race's runner nudged, or the race lined up again (its start changed): the game lines them up as the
+/// lanes show at the paused moment (it skips one that changes nothing).
 pub(super) fn line_up(ui: &AppWindow) {
     if !ready() {
         return;
     }
     let Some(item) = PAGE.with(|p| p.borrow().as_ref().map(|p| p.item)) else { return };
-    let offsets =
-        APP.with(|a| a.borrow().items.iter().find(|it| it.id == item).filter(|it| it.is_race()).map(|it| it.offsets()));
-    if let Some(o) = offsets {
-        send(ui, Cmd::LineUp(o));
+    let race = APP.with(|a| {
+        let a = a.borrow();
+        let it = a.items.iter().find(|it| it.id == item).filter(|it| it.is_race())?;
+        it.job_order()
+            .into_iter()
+            .map(|k| {
+                let r = &it.race[k];
+                r.lined.as_ref().map(|l| RunnerStart { tick: l.offset_by(r.offset_ms), timer: l.timer })
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    if let Some(race) = race {
+        send(ui, Cmd::LineUp(race));
     }
 }
 
