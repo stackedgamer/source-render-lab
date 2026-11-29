@@ -5,6 +5,7 @@ pub mod draw;
 pub mod feed;
 mod fonts;
 pub mod gap;
+pub mod jumps;
 pub mod paint;
 mod prims;
 pub mod race;
@@ -300,6 +301,11 @@ impl Overlays {
     /// Any flat overlay (name tags are drawn in the world, not by the overlay feed).
     pub fn any(&self) -> bool {
         Which::ALL.iter().any(|w| w.flat() && self.get(*w).is_some())
+    }
+
+    /// Whether the speed overlay shows the gain (which needs the jumps).
+    pub fn shows_gain(&self) -> bool {
+        self.speed.as_ref().is_some_and(|s| Which::Speed.styles().get(s.style) == Some(&"gain"))
     }
 
     /// Whether they can be drawn here (their fonts are installed).

@@ -181,7 +181,7 @@ mod tests {
             first: 0,
             pos: Some(pos),
             buttons: None,
-            flags: None,
+            take_offs: None,
             clock: Clock::Run { start: 0, end: n as i64 - 1, time: (n - 1) as f64 / 100.0 },
             clip_start: 0,
             smooth: false,

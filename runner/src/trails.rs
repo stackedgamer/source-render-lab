@@ -329,7 +329,7 @@ mod tests {
             first: 0,
             pos: Some(pos),
             buttons: None,
-            flags: None,
+            take_offs: None,
             clock: Clock::Run { start: 10, end: 60, time: 0.5 },
             clip_start: 15,
             smooth: false,
