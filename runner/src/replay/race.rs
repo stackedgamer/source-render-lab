@@ -7,8 +7,21 @@ use crate::replay::race_start::{heading, pass_by, pose_at, yaw_dir, zone_exit, R
 use crate::replay::render::ReplayPlan;
 use std::path::{Path, PathBuf};
 
-/// Up to this many replays play together (the plugin's MAX_RUNNERS).
-pub const MAX_RUNNERS: usize = 8;
+/// Up to this many replays play together (the plugin's MAX_RUNNERS, the clock's CAM_RUNNERS): CS:S has 64 player
+/// slots, one of them the player watching.
+pub const MAX_RUNNERS: usize = 63;
+
+/// The game's arguments for a race of `runners`: every player slot, for a bot each (a single replay: none, as before).
+pub fn slot_args(runners: usize) -> Vec<String> {
+    if runners > 1 {
+        vec!["+maxplayers".into(), (MAX_RUNNERS + 1).to_string()]
+    } else {
+        vec![]
+    }
+}
+
+/// Runners lined up per command: Source cuts a command line at 512 characters.
+const LINE_UP_PER_COMMAND: usize = 24;
 
 /// How see-through the others are drawn (255 solid).
 pub const GHOST_ALPHA: u8 = 100;
@@ -16,7 +29,7 @@ pub const GHOST_ALPHA: u8 = 100;
 /// The others' colours, in order. The game multiplies the model's texture by
 /// them, so on CS:S's tan player models warm colours read best and blue worst:
 /// blue comes last.
-pub const GHOST_COLOURS: [[u8; 3]; MAX_RUNNERS - 1] = [
+pub const GHOST_COLOURS: [[u8; 3]; 7] = [
     [255, 70, 70],  // red
     [80, 230, 100], // green
     [220, 90, 255], // violet
@@ -285,17 +298,22 @@ pub fn line_up(mut plan: ReplayPlan, runners: &[Runner], alpha: u8, start: &Race
     Ok(plan)
 }
 
-/// The plugin's line-up for these offsets (ms, one per runner in the race's order).
-pub fn line_up_command(race: &[Lined], offsets_ms: &[f64]) -> String {
-    let ticks: Vec<f64> =
-        race.iter().enumerate().map(|(k, r)| offsets_ms.get(k).map_or(r.start, |&ms| r.offset_by(ms))).collect();
-    line_up_ticks(&ticks)
+/// The plugin's line-up as checked (each runner's `start`, its offset taken in).
+pub fn line_up_commands(race: &[Lined]) -> Vec<String> {
+    line_up_ticks(&race.iter().map(|r| r.start).collect::<Vec<_>>())
 }
 
-/// The plugin's line-up from each runner's tick, the job's order.
-pub fn line_up_ticks(ticks: &[f64]) -> String {
-    let ticks: Vec<String> = ticks.iter().map(|t| format!("{t:.4}")).collect();
-    format!("srl_replay_line_up {}", ticks.join(" "))
+/// The plugin's line-up from each runner's tick, the job's order: one command, or for a long race several, each
+/// from a runner on (`srl_replay_line_up_at`).
+pub fn line_up_ticks(ticks: &[f64]) -> Vec<String> {
+    let text: Vec<String> = ticks.iter().map(|t| format!("{t:.4}")).collect();
+    if text.len() <= LINE_UP_PER_COMMAND {
+        return vec![format!("srl_replay_line_up {}", text.join(" "))];
+    }
+    text.chunks(LINE_UP_PER_COMMAND)
+        .enumerate()
+        .map(|(i, part)| format!("srl_replay_line_up_at {} {}", i * LINE_UP_PER_COMMAND + 1, part.join(" ")))
+        .collect()
 }
 
 /// The plugin's commands for the race, after `srl_replay_load`: where each
@@ -305,7 +323,7 @@ pub(crate) fn commands(plan: &ReplayPlan, camera: &crate::camera::Camera) -> Vec
     if plan.race.is_empty() {
         return Vec::new();
     }
-    let mut c = vec![line_up_command(&plan.race, &[])];
+    let mut c = line_up_commands(&plan.race);
     let first = if camera.follows_others() { 0 } else { 1 };
     for (k, r) in plan.race.iter().enumerate().skip(first) {
         let [red, green, blue] = r.colour;
@@ -339,7 +357,14 @@ mod tests {
         assert!((race[1].start - 7.0).abs() < 1e-9);
         assert!((on_followed(&race, 1, race[1].timer) - 2.0).abs() < 1e-9);
         assert!((on_followed(&race, 0, race[0].timer) - 1.5).abs() < 1e-9);
-        assert_eq!(line_up_command(&race, &[0.0, 0.0]), "srl_replay_line_up 150.0000 40.0000");
+        // The nudged start, as checked.
+        assert_eq!(line_up_commands(&race), ["srl_replay_line_up 150.0000 7.0000"]);
+        // A long race: in parts of 24, each from its first runner, every line under Source's 512 characters.
+        let ticks: Vec<f64> = (0..63).map(|k| 123456.1234 + k as f64).collect();
+        let parts = line_up_ticks(&ticks);
+        assert_eq!(parts.len(), 3);
+        assert!(parts[1].starts_with("srl_replay_line_up_at 25 123480.1234 "), "{}", parts[1]);
+        assert!(parts.iter().all(|p| p.len() < 512));
     }
 }
 

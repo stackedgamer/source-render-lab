@@ -70,7 +70,8 @@ public Plugin myinfo = {
 
 #define FRAME_CELLS 10        // position x3, angles x2, buttons, flags, move type, mouse, keys
 #define TELEPORT_DISTANCE 64.0 // farther than this from the recorded position: teleport instead
-#define MAX_RUNNERS 8          // replays played together: the followed one and the others (srl_replay_ghosts.sp)
+#define MAX_RUNNERS 63         // replays played together: the followed one and the others (srl_replay_ghosts.sp); 64 player slots, one the player's
+char g_LoadPaths[MAX_RUNNERS][PLATFORM_MAX_PATH];  // the files srl_replay_load reads, the followed one first
 
 ArrayList g_Frames;
 char g_Map[PLATFORM_MAX_PATH];
@@ -156,7 +157,8 @@ public void OnPluginStart()
 {
 	HookEvent("round_start", OnRoundStart, EventHookMode_PostNoCopy);
 	RegServerCmd("srl_replay_rounds", Cmd_Rounds, "srl_replay_rounds: how many rounds have started since the plugin loaded");
-	RegServerCmd("srl_replay_load", Cmd_Load, "srl_replay_load <file>: read a shavit replay (format 12)");
+	RegServerCmd("srl_replay_load", Cmd_Load, "srl_replay_load <file> [file ...]: read shavit replays (format 12), the first followed");
+	RegServerCmd("srl_replay_load_race", Cmd_LoadRace, "srl_replay_load_race <n>: srl_replay_load of the n files the runner copied (data/render.replay, render2.replay, ...), for races too long for one command line");
 	RegServerCmd("srl_replay_prepare", Cmd_Prepare, "srl_replay_prepare [frame]: hold the bot on a frame, ready to start");
 	RegServerCmd("srl_replay_start", Cmd_Start, "srl_replay_start [frame]: play the loaded replay on the bot");
 	RegServerCmd("srl_replay_arm", Cmd_Arm, "srl_replay_arm <tick> [command]: on that server tick, start the held replay and run the command (e.g. startmovie) in the same frame");
@@ -164,7 +166,8 @@ public void OnPluginStart()
 	RegServerCmd("srl_replay_status", Cmd_Status, "srl_replay_status: playback progress against game time");
 	RegServerCmd("srl_replay_bot_team", Cmd_BotTeam, "srl_replay_bot_team: make the bots join a team this map has spawn points for (run before they're added)");
 	RegServerCmd("srl_replay_line_up", Cmd_LineUp, "srl_replay_line_up <tick> [tick ...]: each runner's recorded tick at the race's start (after srl_replay_load)");
-	RegServerCmd("srl_replay_ghost_look", Cmd_GhostLook, "srl_replay_ghost_look <runner 1-8> <r> <g> <b> <alpha>: how a runner is drawn see-through (1: the followed one)");
+	RegServerCmd("srl_replay_line_up_at", Cmd_LineUpAt, "srl_replay_line_up_at <runner> <tick> [tick ...]: srl_replay_line_up from that runner on (1: the followed one), for races too long for one command line");
+	RegServerCmd("srl_replay_ghost_look", Cmd_GhostLook, "srl_replay_ghost_look <runner 1-63> <r> <g> <b> <alpha>: how a runner is drawn see-through (1: the followed one)");
 	RegServerCmd("srl_replay_observe", Cmd_Observe, "srl_replay_observe [<tick> <runner> ...]: from these recorded ticks of the followed run, the player watches that runner");
 	g_MovieDelay = CreateConVar("srl_replay_movie_delay", "0", "Server ticks after an armed playback starts that its command (the movie) runs", _, true, 0.0);
 	g_Weapon = CreateConVar("srl_replay_weapon", "", "Empty: the bot never attacks or reloads (no weapon sounds). A weapon (usp, deagle, knife, ...): the bot holds it");
@@ -232,13 +235,45 @@ Action Cmd_Load(int args)
 		PrintToServer("[srl_replay] usage: srl_replay_load <file> [file ...] (up to %d; the first is followed)", MAX_RUNNERS);
 		return Plugin_Handled;
 	}
-	char path[PLATFORM_MAX_PATH];
-	GetCmdArg(1, path, sizeof(path));
+	for (int i = 0; i < args; i++)
+	{
+		GetCmdArg(i + 1, g_LoadPaths[i], sizeof(g_LoadPaths[]));
+	}
+	LoadRunners(args);
+	return Plugin_Handled;
+}
+
+Action Cmd_LoadRace(int args)
+{
+	int n = args == 1 ? GetCmdArgInt(1) : 0;
+	if (n < 1 || n > MAX_RUNNERS)
+	{
+		PrintToServer("[srl_replay] usage: srl_replay_load_race <n> (1-%d)", MAX_RUNNERS);
+		return Plugin_Handled;
+	}
+	for (int i = 0; i < n; i++)
+	{
+		if (i == 0)
+		{
+			strcopy(g_LoadPaths[i], sizeof(g_LoadPaths[]), "data/render.replay");
+		}
+		else
+		{
+			FormatEx(g_LoadPaths[i], sizeof(g_LoadPaths[]), "data/render%d.replay", i + 1);
+		}
+	}
+	LoadRunners(n);
+	return Plugin_Handled;
+}
+
+// The n files in g_LoadPaths: the first followed, the others the race's ghosts.
+void LoadRunners(int n)
+{
 	float time;
-	ArrayList frames = ReadReplay(path, g_Map, sizeof(g_Map), g_PreFrames, g_RunFrames, g_PostFrames, g_Tickrate, g_TimerStart, time);
+	ArrayList frames = ReadReplay(g_LoadPaths[0], g_Map, sizeof(g_Map), g_PreFrames, g_RunFrames, g_PostFrames, g_Tickrate, g_TimerStart, time);
 	if (frames == null)
 	{
-		return Plugin_Handled;
+		return;
 	}
 	delete g_Frames;
 	g_Frames = frames;
@@ -247,8 +282,7 @@ Action Cmd_Load(int args)
 	ResetSteps();
 	delete g_Steps;
 	g_Steps = BuildSteps(g_Frames, g_Tickrate);
-	LoadGhosts(args);
-	return Plugin_Handled;
+	LoadGhosts(n);
 }
 
 // Reads a shavit replay (format 12): its frames (null if it can't be read),

@@ -80,8 +80,8 @@ impl Clip {
             .collect()
     }
 
-    /// The race lined up as the app has it now: the plugin's command, None when it is as before (or no race).
-    pub(super) fn line_up(&self, race: &[RunnerStart]) -> Option<String> {
+    /// The race lined up as the app has it now: the plugin's commands, None when it is as before (or no race).
+    pub(super) fn line_up(&self, race: &[RunnerStart]) -> Option<Vec<String>> {
         let mut lined = self.lined.borrow_mut();
         if lined.is_empty() || race.len() != lined.len() || *lined == race {
             return None;

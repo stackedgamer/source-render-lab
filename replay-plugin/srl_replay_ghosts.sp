@@ -43,7 +43,8 @@ int g_Observes;
 #define GHOST_SEED 100003  // sets each runner's random footstep picks apart
 
 // srl_replay_load's other files (arguments 2 on), after the followed one.
-void LoadGhosts(int args)
+// The others: g_LoadPaths[1] to [n - 1].
+void LoadGhosts(int n)
 {
 	for (int g = 0; g < g_Ghosts; g++)
 	{
@@ -54,10 +55,10 @@ void LoadGhosts(int args)
 	g_Ghosts = 0;
 	g_FirstPainted = false;
 	g_Observes = 0;
-	for (int arg = 2; arg <= args; arg++)
+	for (int i = 1; i < n; i++)
 	{
 		char path[PLATFORM_MAX_PATH], map[PLATFORM_MAX_PATH];
-		GetCmdArg(arg, path, sizeof(path));
+		strcopy(path, sizeof(path), g_LoadPaths[i]);
 		int pre, run, post;
 		float tickrate, start, time;
 		ArrayList frames = ReadReplay(path, map, sizeof(map), pre, run, post, tickrate, start, time);
@@ -107,6 +108,30 @@ Action Cmd_LineUp(int args)
 		g_GhostStart[g] = GetCmdArgFloat(g + 2);
 	}
 	PrintToServer("[srl_replay] lined up: the followed run on recorded tick %.3f at the start", g_TimerStart);
+	return Plugin_Handled;
+}
+
+Action Cmd_LineUpAt(int args)
+{
+	int first = args >= 2 ? GetCmdArgInt(1) : 0;
+	if (first < 1 || first + args - 2 > g_Ghosts + 1)
+	{
+		PrintToServer("[srl_replay] usage: srl_replay_line_up_at <runner 1-%d> <tick> [tick ...], up to the last runner", g_Ghosts + 1);
+		return Plugin_Handled;
+	}
+	for (int a = 2; a <= args; a++)
+	{
+		int k = first + a - 2;  // 1: the followed one
+		if (k == 1)
+		{
+			g_TimerStart = GetCmdArgFloat(a);
+		}
+		else
+		{
+			g_GhostStart[k - 2] = GetCmdArgFloat(a);
+		}
+	}
+	PrintToServer("[srl_replay] lined up runners %d-%d", first, first + args - 2);
 	return Plugin_Handled;
 }
 

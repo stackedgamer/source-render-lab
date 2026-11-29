@@ -23,7 +23,7 @@ A line through the map along each runner's path, drawn into the video as part of
 
 ## In the app
 - Settings, TRAILS (CS:S replays and races, and My defaults): Path trails (a switch), then Colour (Runner, Speed), Behind (0-10 s, All) and Ahead (0-5 s, All), each with a box to type seconds past the slider (to 3600; All kept as -1), Width, Glow, Fade behind, Jump markers, and a ? card. One field bit (38) covers the section; saved as the job file's `trails`.
-- The preview's test scene shows a stand-in: a line down the corridor in the chosen colours, width, glow and fade, rings for jump markers. The live viewfinder draws them as they render, paused, scrubbing and previewing, and a change shows at once.
+- The preview's test scene shows none (a flat stand-in over the moving scene looked stale); the live viewfinder draws them as they render, paused, scrubbing and previewing, and a change shows at once.
 - Test steps: `set trails`, `set trails_speed`, `set trails_jumps`, `set trails_behind <s>`.
 
 ## Checked (2026-11-28, clips `out/race/slice5/`)

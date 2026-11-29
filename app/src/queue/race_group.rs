@@ -85,11 +85,7 @@ fn race_group(weak: &Weak<AppWindow>, i: usize) {
             }
             match race::read_runner(&path, race::COLOURS[0]) {
                 Some((_, mut r)) => {
-                    r.colour = race::COLOURS
-                        .iter()
-                        .find(|c| !runners.iter().any(|o| o.colour == **c))
-                        .copied()
-                        .unwrap_or(race::COLOURS[0]);
+                    r.colour = race::least_used(runners.iter().map(|o| o.colour));
                     runners.push(r);
                     if k != target {
                         taken.push(k);

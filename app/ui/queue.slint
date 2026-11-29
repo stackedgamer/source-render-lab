@@ -275,7 +275,7 @@ export component QueueColumn inherits Rectangle {
                                         remove => { AppState.race-remove(i, k); }
                                         rename(name) => { AppState.race-rename(i, k, name); }
                                     }
-                                    if !AppState.rendering && row.runners.length < 8: HorizontalLayout {
+                                    if !AppState.rendering && row.runners.length < 63: HorizontalLayout {  // the runner's MAX_RUNNERS
                                         alignment: start;
                                         spacing: 6px;
                                         Link { text: "+ Add a run…"; clicked => { AppState.race-add(i); } }

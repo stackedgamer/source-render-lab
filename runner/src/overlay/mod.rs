@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(gap.gap.as_ref().map(|g| (g.against, g.style)), Some((2, 1)));
         assert_eq!(Overlays::from_json(&gap.to_json()).unwrap(), gap);
         assert_eq!(Overlays::from_json(&json!({"gap": true})).unwrap().gap.unwrap().against, 0);
-        assert!(Overlays::from_json(&json!({"gap": {"against": 9}})).unwrap_err().contains("leader"));
+        assert!(Overlays::from_json(&json!({"gap": {"against": 64}})).unwrap_err().contains("leader"));
         assert!(Overlays::from_json(&json!({"timer": {"against": 2}})).is_err());
         let tags =
             Overlays::from_json(&json!({"tags": {"style": "place", "places": ["#ff0000", "#00ff00", "#0000ff"]}}))

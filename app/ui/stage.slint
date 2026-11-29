@@ -123,39 +123,6 @@ export component Stage inherits Rectangle {
         // everything drawn on top, in a square clip (no cached layer)
         Rectangle {
         clip: true;
-        // ---- a stand-in for the path trails (the layer draws them in the
-        // map while recording; here a line down the scene, its near end the
-        // oldest: faded, and coloured by speed blue to red)
-        if AppState.settings.trails: Rectangle {
-            property <float> fade: AppState.settings.trails-fade ? 0 : 1;
-            property <brush> line: AppState.settings.trails-speed
-                ? @linear-gradient(0deg, #0a1aff.transparentize(1 - self.fade) 0%, #00ccff 30%, #10ff20 55%, #ffd800 78%, #ff0a05 100%)
-                : @linear-gradient(0deg, #ffffff.transparentize(1 - self.fade) 0%, #ffffff 60%);
-            property <string> way: "M 520 720 C 700 600 460 520 600 440 S 700 380 650 350";
-            if AppState.settings.trails-glow > 0: Path {
-                width: 100%; height: 100%;
-                viewbox-width: 1280; viewbox-height: 720;
-                commands: parent.way;
-                stroke: parent.line;
-                stroke-width: AppState.settings.trails-width * 4px * stage.k;
-                opacity: AppState.settings.trails-glow * 0.35;
-            }
-            Path {
-                width: 100%; height: 100%;
-                viewbox-width: 1280; viewbox-height: 720;
-                commands: parent.way;
-                stroke: parent.line;
-                stroke-width: AppState.settings.trails-width * 1.2px * stage.k;
-            }
-            if AppState.settings.trails-jumps: Path {
-                width: 100%; height: 100%;
-                viewbox-width: 1280; viewbox-height: 720;
-                commands: "M 560 610 a 34 9 0 1 0 0.1 0 M 588 478 a 20 5 0 1 0 0.1 0";
-                stroke: white;
-                stroke-width: 1.5px * stage.k;
-                opacity: 0.8;
-            }
-        }
         // ---- stand-ins for a race's name tags: the other runners ahead down the corridor (each tag is drawn at
         // its pixel size in the video, however far away its runner is)
         if AppState.race-row && AppState.settings.tags.on: Rectangle {

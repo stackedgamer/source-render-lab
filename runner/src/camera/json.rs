@@ -175,7 +175,7 @@ mod tests {
         let c = Camera::from_json(&follows).unwrap();
         assert_eq!((c.keys[0].follow, c.keys[1].runner(), c.follows_others()), (Some(1), 0, true));
         assert_eq!(c.to_json(), follows);
-        assert!(Camera::from_json(&json!([{"t": 0, "preset": "chase", "follow": 0}])).unwrap_err().contains("1-8"));
+        assert!(Camera::from_json(&json!([{"t": 0, "preset": "chase", "follow": 0}])).unwrap_err().contains("1-63"));
     }
 
     #[test]

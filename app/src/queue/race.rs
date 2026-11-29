@@ -7,8 +7,8 @@ use slint::{ComponentHandle, Weak};
 use srl_runner::replay::race::{Lined, LinedBy, Runner, GHOST_COLOURS, MAX_RUNNERS};
 use std::path::{Path, PathBuf};
 
-/// The colours a runner can be given, in order (the runner's, then white).
-pub(crate) const COLOURS: [[u8; 3]; MAX_RUNNERS] = [
+/// The colours a runner can be given, in order (the runner's, then white); a long race's repeat.
+pub(crate) const COLOURS: [[u8; 3]; 8] = [
     GHOST_COLOURS[0],
     GHOST_COLOURS[1],
     GHOST_COLOURS[2],
@@ -18,6 +18,11 @@ pub(crate) const COLOURS: [[u8; 3]; MAX_RUNNERS] = [
     GHOST_COLOURS[6],
     [235, 235, 235],
 ];
+
+/// The colour fewest runners have (the first of those): each once, then each again.
+pub(crate) fn least_used(taken: impl Iterator<Item = [u8; 3]> + Clone) -> [u8; 3] {
+    *COLOURS.iter().min_by_key(|c| taken.clone().filter(|t| t == *c).count()).unwrap_or(&COLOURS[0])
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct RaceRunner {
@@ -356,8 +361,7 @@ pub(crate) fn add_runs(weak: &Weak<AppWindow>, i: usize, paths: Vec<PathBuf>) {
                 said.push(format!("Up to {MAX_RUNNERS} runs race together"));
                 break;
             } else if !it.race.iter().any(|o| o.path == *p) {
-                r.colour =
-                    COLOURS.iter().find(|c| !it.race.iter().any(|o| o.colour == **c)).copied().unwrap_or(COLOURS[0]);
+                r.colour = least_used(it.race.iter().map(|o| o.colour));
                 it.race.push(r);
             }
         }

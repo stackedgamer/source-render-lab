@@ -211,6 +211,7 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
         args: ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
             .iter()
             .map(|a| a.to_string())
+            .chain(crate::replay::race::slot_args(plan.race.len()))
             .chain(["+map".to_string(), plan.map.clone()])
             .collect(),
         log: Some(log),
@@ -415,7 +416,8 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
         c.push(format!("srl_replay_ghost_sound {}", settings.ghost_sound));
         c.push(format!("srl_replay_ghost_vanish {}", settings.ghost_vanish as u8));
     }
-    c.push(format!("srl_replay_load {}", replay_files(plan).join(" ")));
+    // By count: a long race's file names don't fit one command line.
+    c.push(format!("srl_replay_load_race {}", replay_files(plan).len()));
     c.extend(crate::replay::race::commands(plan, &settings.camera));
     let observed = crate::camera::whom::observed(
         &settings.camera.with_freezes(&settings.speed),

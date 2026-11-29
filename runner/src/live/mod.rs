@@ -421,7 +421,7 @@ fn command(
     }
     if let Command::LineUp(race) = &c {
         if let Some(line_up) = clip.line_up(race) {
-            rcon(s, &[&line_up])?;
+            rcon(s, &line_up.iter().map(String::as_str).collect::<Vec<_>>())?;
             send_trails(s, clip, clock, st, None)?;
             if st.preview.is_none() {
                 seek(s, clip, clock, st, st.at)?;

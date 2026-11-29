@@ -103,6 +103,7 @@ pub(super) fn replay(
     let args = ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
         .iter()
         .map(|a| a.to_string())
+        .chain(crate::replay::race::slot_args(plan.race.len()))
         .chain(["+map".to_string(), plan.map.clone()])
         .collect();
     let mut l = launch(s, &CSS, &plan.map, placed(args, place), log, clock, settings);

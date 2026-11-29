@@ -45,7 +45,7 @@ static float g_cam_focus_height = -1.0f;  // `focus H`; below 0: none
 static float g_cam_focus[FOV_RING];       // per frame, as the view's ring
 static int g_cam_n;
 static float (*g_cam)[16]; // t x y z pitch yaw roll fov own world aim lpitch lyaw a b m
-#define CAM_RUNNERS 8
+#define CAM_RUNNERS 64  // a race's runners: at most the game's player slots
 static int g_cam_runners;                 // a race's runners (`runners`), or 0
 static int g_cam_runner_ent[CAM_RUNNERS];  // their entities
 static float g_cam_runner_at[CAM_RUNNERS][3];  // where each was last drawn
