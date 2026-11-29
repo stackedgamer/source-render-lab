@@ -42,7 +42,8 @@ pub(super) fn bar(item: u64, no: u32, video: f64) -> (String, bool, bool, String
             ("Rendering…".into(), false, true, format!("Rendering camera path #{no} in the game… {:.0} %", f * 100.0))
         }
         _ if part.is_none() => {
-            ("Render".into(), false, false, "Put a shot or slow motion on the timeline: only that part renders.".into())
+            // The timeline says "Nothing renders yet".
+            ("Render".into(), false, false, String::new())
         }
         Rendering::Failed(e) => {
             (format!("Render {}", len.unwrap_or_default()), true, false, format!("The render failed: {e}"))

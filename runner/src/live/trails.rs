@@ -19,6 +19,8 @@ pub(super) fn file(s: &Session) -> PathBuf {
 pub(super) struct Shown {
     pub(super) trails: Option<crate::trails::Trails>,
     pub(super) tags: Option<Style>,
+    /// A race's names and colours as the app has them now (empty: the job's).
+    pub(super) runners: Vec<(String, [u8; 3])>,
     written: Option<String>,
     /// The clock's `trails` number: 0 none, else one more each time the file changes.
     generation: u32,
@@ -27,14 +29,19 @@ pub(super) struct Shown {
 impl Shown {
     pub(super) fn of(clip: &Clip) -> Shown {
         let s = &clip.settings;
-        Shown { trails: s.trails.clone(), tags: s.overlays.tags.clone(), written: None, generation: 0 }
+        Shown { trails: s.trails.clone(), tags: s.overlays.tags.clone(), runners: vec![], written: None, generation: 0 }
     }
 
     /// Writes the file for these settings on `timeline` (a preview's `times`) and tells the clock, if it changed;
     /// with nothing to draw, removes it and tells the clock there is none.
     pub(super) fn send(&mut self, s: &Session, clip: &Clip, clock: &Clock, timeline: &Timeline) -> Result<()> {
         let Plan::Replay(_) = &clip.plan else { return Ok(()) };
-        let (race, tracks) = (clip.lined_race(), clip.lined_tracks());
+        let (mut race, tracks) = (clip.lined_race(), clip.lined_tracks());
+        if self.runners.len() == race.len() {
+            for (r, (name, colour)) in race.iter_mut().zip(&self.runners) {
+                (r.name, r.colour) = (name.clone(), *colour);
+            }
+        }
         let (w, h) = super::WINDOW;
         let tags = crate::name_tags::for_race(self.tags.as_ref(), &race, &tracks, clip.length, w, h)
             .map_err(|e| RenderError::new(Kind::BadJob, e))?;

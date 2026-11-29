@@ -75,7 +75,12 @@ fn current() -> Saved {
                 race: it
                     .race
                     .iter()
-                    .map(|r| format::SavedRunner { file: r.path.clone(), offset_ms: r.offset_ms, colour: r.colour })
+                    .map(|r| format::SavedRunner {
+                        file: r.path.clone(),
+                        offset_ms: r.offset_ms,
+                        colour: r.colour,
+                        name: r.renamed.then(|| r.name.clone()),
+                    })
                     .collect(),
                 followed: it.followed,
             })
@@ -176,6 +181,9 @@ fn restore(ui: &AppWindow, saved: Saved) {
                             .map(|(_, r)| r)
                             .unwrap_or_else(|| crate::queue::race::RaceRunner::missing(&r.file));
                         (runner.colour, runner.offset_ms) = (r.colour, r.offset_ms);
+                        if let Some(n) = &r.name {
+                            (runner.name, runner.renamed) = (n.clone(), true);
+                        }
                         runner
                     })
                     .collect();

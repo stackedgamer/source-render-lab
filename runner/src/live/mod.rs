@@ -80,10 +80,12 @@ pub enum Command {
     /// A race's runners lined up again (the job's order, the followed first: a lane dragged, or the race's start
     /// changed), shown at the paused moment.
     LineUp(Vec<RunnerStart>),
-    /// Path trails and name tags as the settings `trails` and `overlays.tags` (replays): drawn at once.
+    /// Path trails and name tags as the settings `trails` and `overlays.tags` (replays), and a race's runners'
+    /// names and colours (the job's order; empty: as the job had them): drawn at once.
     Trails {
         trails: Option<crate::trails::Trails>,
         tags: Option<crate::overlay::Style>,
+        runners: Vec<(String, [u8; 3])>,
     },
 }
 
@@ -413,8 +415,8 @@ fn command(
         };
         return look::write(s, game, &clip.track_map(), l);
     }
-    if let Command::Trails { trails, tags } = c {
-        (st.shown.trails, st.shown.tags) = (trails, tags);
+    if let Command::Trails { trails, tags, runners } = c {
+        (st.shown.trails, st.shown.tags, st.shown.runners) = (trails, tags, runners);
         return send_trails(s, clip, clock, st, None);
     }
     if let Command::LineUp(race) = &c {

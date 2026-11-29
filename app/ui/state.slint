@@ -223,6 +223,7 @@ export global AppState {
     callback race-follow(int, int);           // row, runner: the camera follows that runner
     callback race-remove(int, int);           // row, runner: out of the race
     callback race-colour(int, int);           // row, runner: the next colour
+    callback race-rename(int, int, string);   // row, runner: its name (their tag)
     callback race-add(int);                   // row: a replay of its map into the race (a file dialog)
     callback race-group(int);                 // row: race the runs under its heading
     callback race-split(int);                 // row: its race back into a row per run

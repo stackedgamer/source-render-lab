@@ -37,10 +37,8 @@ struct Open {
     /// The look effects the game shows (`runner::look_of`).
     look: srl_runner::settings::Look,
     /// The trails and name tags it draws (`runner::trails_of`).
-    trails: Trails,
+    trails: crate::runner::TrailsOf,
 }
-
-type Trails = (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>);
 
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
@@ -381,7 +379,7 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
     if OPEN
         .with(|o| o.borrow_mut().as_mut().is_some_and(|o| std::mem::replace(&mut o.trails, trails.clone()) != trails))
     {
-        send(ui, Cmd::Trails { trails: trails.0, tags: trails.1 });
+        send(ui, Cmd::Trails { trails: trails.0, tags: trails.1, runners: trails.2 });
     }
     if OPEN.with(|o| o.borrow_mut().as_mut().is_some_and(|o| std::mem::replace(&mut o.look, look.clone()) != look)) {
         send(ui, Cmd::Look(look));

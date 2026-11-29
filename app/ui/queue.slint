@@ -1,6 +1,6 @@
 // The queue column: the files to render, adding files and runs (SourceJump, Momentum), Render all.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot } from "widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot, KeyFocus } from "widgets.slint";
 import { InfoText } from "info_text.slint";
 import { AppState, Overlay, CamPathRow, RaceRunnerRow } from "state.slint";
 import { Link } from "editor/side_page.slint";
@@ -44,6 +44,8 @@ component RunnerRow inherits VerticalLayout {
     callback colour();
     callback follow();
     callback remove();
+    callback rename(string);
+    property <bool> naming;
     spacing: 0px;
     padding-bottom: 3px;
     HorizontalLayout {
@@ -61,7 +63,40 @@ component RunnerRow inherits VerticalLayout {
                 dot-touch := TouchArea { mouse-cursor: pointer; enabled: !root.busy; clicked => { root.colour(); } }
             }
         }
-        Text { text: root.runner.name; font-size: 12px; color: Theme.text; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+        // The name: their tag in the video; a click types another.
+        if !root.naming: Text {
+            text: root.runner.name;
+            font-size: 12px;
+            color: name-touch.has-hover && !root.busy ? Theme.accent : Theme.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            name-touch := TouchArea { mouse-cursor: root.busy ? default : text; enabled: !root.busy; clicked => { root.naming = true; } }
+        }
+        if root.naming: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: Theme.accent;
+            background: Theme.bg;
+            TextInput {
+                x: 4px;
+                width: parent.width - 8px;
+                text: root.runner.name;
+                font-size: 12px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                init => { self.focus(); self.select-all(); }
+                accepted => {
+                    // The field goes away with the keyboard in it: hand the keys back.
+                    if root.naming { root.naming = false; root.rename(self.text); KeyFocus.back += 1; }
+                }
+                changed has-focus => {
+                    if !self.has-focus && root.naming { root.naming = false; root.rename(self.text); }
+                }
+            }
+        }
         if root.runner.followed: Text { text: "Followed"; font-size: 11.5px; color: Theme.accent; vertical-alignment: center; }
         if !root.runner.followed && !root.busy: Link { text: "Follow"; clicked => { root.follow(); } }
         if !root.busy: Link { text: "✕"; symbol: true; clicked => { root.remove(); } }
@@ -238,6 +273,7 @@ export component QueueColumn inherits Rectangle {
                                         colour => { AppState.race-colour(i, k); }
                                         follow => { AppState.race-follow(i, k); }
                                         remove => { AppState.race-remove(i, k); }
+                                        rename(name) => { AppState.race-rename(i, k, name); }
                                     }
                                     if !AppState.rendering && row.runners.length < 8: HorizontalLayout {
                                         alignment: start;

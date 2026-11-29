@@ -25,21 +25,32 @@ pub(crate) struct RaceRunner {
     pub(crate) colour: [u8; 3],
     /// Nudged by hand on the Camera page: later (positive) or sooner than the automatic line-up, ms.
     pub(crate) offset_ms: f64,
+    /// The player's name (the info file's: a SourceJump run's, or the demo's player), else the file's; their tag.
     pub(crate) name: String,
-    /// "22.530 s · SourceJump"
+    /// Renamed by hand (kept in the saved queue).
+    pub(crate) renamed: bool,
+    /// "22.530 s · SourceJump run 2763"
     pub(crate) line: String,
     /// How the runner lined it up (None until read, or when it couldn't be).
     pub(crate) lined: Option<Lined>,
+}
+
+/// A runner's name as a job takes it: one line, trimmed, at most 64 characters.
+pub(crate) fn clean_name(name: &str) -> String {
+    let one_line: String = name.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    one_line.trim().chars().take(64).collect::<String>().trim_end().to_string()
 }
 
 /// What a replay's header says, for grouping and listing: its map and a runner made of it.
 pub(crate) fn read_runner(path: &Path, colour: [u8; 3]) -> Option<(String, RaceRunner)> {
     let h = srl_runner::replay::file::read_replay(path).ok()?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let (name, source) = match crate::sourcejump::describe(path) {
-        Some((name, _)) => (name, "SourceJump"),
-        None if h.converted => (stem, "from a demo"),
-        None => (stem, "replay"),
+    let name = srl_runner::demo::to_replay::player_name(path).map(|n| clean_name(&n)).filter(|n| !n.is_empty());
+    let name = name.unwrap_or_else(|| clean_name(&stem));
+    let source = match crate::sourcejump::run_of(path) {
+        Some(id) => format!("SourceJump run {id}"),
+        None if h.converted => "from a demo".into(),
+        None => "replay".into(),
     };
     let t = h.time as f64;
     let time = if t >= 60.0 { format!("{}:{:06.3}", (t / 60.0) as u64, t % 60.0) } else { format!("{t:.3} s") };
@@ -48,6 +59,7 @@ pub(crate) fn read_runner(path: &Path, colour: [u8; 3]) -> Option<(String, RaceR
         colour,
         offset_ms: 0.0,
         name,
+        renamed: false,
         line: format!("{time} · {source}"),
         lined: None,
     };
@@ -63,6 +75,7 @@ impl RaceRunner {
             colour: COLOURS[0],
             offset_ms: 0.0,
             name,
+            renamed: false,
             line: "can't read it".into(),
             lined: None,
         }
@@ -295,6 +308,21 @@ pub(crate) fn wire(ui: &AppWindow) {
             }
         }
     });
+    ui.state().on_race_rename({
+        let weak = weak.clone();
+        move |i, k, name| {
+            let name = clean_name(&name);
+            let changed = APP.with(|a| {
+                let mut a = a.borrow_mut();
+                let r = a.items.get_mut(i as usize).and_then(|it| it.race.get_mut(k as usize))?;
+                (!name.is_empty() && r.name != name).then(|| (r.name, r.renamed) = (name, true))
+            });
+            if let (Some(()), Some(ui)) = (changed, weak.upgrade()) {
+                refresh(&ui);
+                crate::editor::camera::race_changed(&ui);
+            }
+        }
+    });
     ui.state().on_race_add({
         let weak = weak.clone();
         move |i| {
@@ -363,6 +391,7 @@ mod tests {
             colour: COLOURS[0],
             offset_ms,
             name: name.into(),
+            renamed: false,
             line: String::new(),
             lined: None,
         }

@@ -161,6 +161,7 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
             match w.first().copied() {
                 Some("follow") => ui.state().invoke_race_follow(n(1), n(2)),
                 Some("colour") => ui.state().invoke_race_colour(n(1), n(2)),
+                Some("rename") => ui.state().invoke_race_rename(n(1), n(2), w[3..].join(" ").into()),
                 Some("remove") => ui.state().invoke_race_remove(n(1), n(2)),
                 Some("add") => crate::queue::race::add_runs(
                     &ui.as_weak(),
@@ -172,7 +173,7 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 Some("start-file") => ui.state().invoke_race_start_file(),
                 Some("start-reset") => ui.state().invoke_race_start_reset(),
                 _ => eprintln!(
-                    "test: race follow|colour|remove <row> <runner>, race add <row> <paths>, race group|split <row>, race start-reset"
+                    "test: race follow|colour|remove <row> <runner>, race rename <row> <runner> <name>, race add <row> <paths>, race group|split <row>, race start-reset"
                 ),
             }
         }

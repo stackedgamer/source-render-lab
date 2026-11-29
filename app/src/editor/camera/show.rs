@@ -65,12 +65,6 @@ pub(super) fn push(ui: &AppWindow) {
             let a = a.borrow();
             let Some(it) = a.items.iter().find(|it| it.id == p.item) else { return Default::default() };
             let note = format!("{} · the run's {} – {}", it.map, secs(it.secs(it.start)), secs(it.secs(it.end)));
-            // Whose view is a shot's choice: say where it is, since nothing shows it until a shot is selected.
-            let note = if it.is_race() {
-                format!("{note}\n\nWhose view: add a shot (At the playhead) and click it on the timeline; Follow picks the runner, Player shows their own view.")
-            } else {
-                note
-            };
             let path = it.paths.iter().find(|x| x.no == p.no);
             let part = path.and_then(|x| x.part(it.clip_secs(), it.kind == crate::queue::Kind::SourceTv));
             (format!("Camera path #{} · {}", p.no, it.name), note, part)

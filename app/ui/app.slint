@@ -133,10 +133,19 @@ export component AppWindow inherits Window {
                         options: ["Render", "Edit"];
                         current: AppState.mode;
                         picked(i) => {
-                            // Leaving the Camera page opened from the queue closes it (and its game), else Edit would show it.
-                            if CameraState.open && CameraState.from-queue { CameraState.close-page(); }
+                            // The switch leaves the Camera page (and closes its game): it has no back button of its own.
+                            if CameraState.open { CameraState.close-page(); }
                             AppState.mode = i;
                         }
+                    }
+                    // On the Camera page: what it is on.
+                    if CameraState.open: Text {
+                        text: CameraState.title + " · " + CameraState.note;
+                        font-size: 12.5px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if AppState.update-version != "": Rectangle {

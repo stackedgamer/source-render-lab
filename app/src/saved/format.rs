@@ -40,6 +40,8 @@ pub(crate) struct SavedRunner {
     pub(crate) file: PathBuf,
     pub(crate) offset_ms: f64,
     pub(crate) colour: [u8; 3],
+    /// Renamed by hand.
+    pub(crate) name: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -82,7 +84,11 @@ pub(crate) fn write(saved: &Saved) -> Value {
                     .iter()
                     .map(|r| {
                         let [red, green, blue] = r.colour;
-                        json!({ "file": r.file, "offset": r.offset_ms, "colour": format!("#{red:02x}{green:02x}{blue:02x}") })
+                        let mut v = json!({ "file": r.file, "offset": r.offset_ms, "colour": format!("#{red:02x}{green:02x}{blue:02x}") });
+                        if let Some(n) = &r.name {
+                            v["name"] = n.as_str().into();
+                        }
+                        v
                     })
                     .collect();
                 m.insert("replays".into(), list.into());
@@ -231,6 +237,11 @@ fn read_job(j: &Value, defaults: &Settings, problems: &mut Vec<String>) -> Optio
                 file: f.into(),
                 offset_ms: r.get("offset").and_then(Value::as_f64).unwrap_or(0.0).clamp(-60_000.0, 60_000.0),
                 colour: c,
+                name: r
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(crate::queue::race::clean_name)
+                    .filter(|n| !n.is_empty()),
             }),
             _ => problems.push(format!("its race's runner {} has no file or colour", n + 1)),
         }
@@ -332,8 +343,13 @@ mod tests {
             over: d.clone(),
             mask: 0,
             race: vec![
-                SavedRunner { file: "/data/a.replay".into(), offset_ms: -40.5, colour: [255, 70, 70] },
-                SavedRunner { file: "/data/b.replay".into(), offset_ms: 0.0, colour: [80, 230, 100] },
+                SavedRunner { file: "/data/a.replay".into(), offset_ms: -40.5, colour: [255, 70, 70], name: None },
+                SavedRunner {
+                    file: "/data/b.replay".into(),
+                    offset_ms: 0.0,
+                    colour: [80, 230, 100],
+                    name: Some("shift".into()),
+                },
             ],
             followed: 1,
         };

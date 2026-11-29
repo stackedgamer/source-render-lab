@@ -95,12 +95,22 @@ pub fn fetch(lab: &Path, id: u64) -> Result<Fetched, String> {
 /// fetch_replays.py): (title, a line about the run).
 pub fn describe(replay: &Path) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_slice(&std::fs::read(replay.with_extension("json")).ok()?).ok()?;
-    let id = v["id"].as_u64().or(v["run_id"].as_u64())?;
+    let id = run_id(&v)?;
     let player = v["player"]["name"].as_str().unwrap_or("?");
     let style = v["style"].as_str().unwrap_or("");
     let t = v["time"].as_f64().unwrap_or(0.0);
     let time = if t >= 60.0 { format!("{}:{:06.3}", (t / 60.0) as u64, t % 60.0) } else { format!("{t:.3} s") };
     Some((format!("Run {id} · {player}"), format!("SourceJump run · {style} · {time}")))
+}
+
+/// A SourceJump run's ID in its info file.
+fn run_id(v: &serde_json::Value) -> Option<u64> {
+    v["id"].as_u64().or(v["run_id"].as_u64())
+}
+
+/// The SourceJump run a replay is, by its info file.
+pub(crate) fn run_of(replay: &Path) -> Option<u64> {
+    run_id(&serde_json::from_slice(&std::fs::read(replay.with_extension("json")).ok()?).ok()?)
 }
 
 /// The run box: a run by ID or link, fetched into data/beta/, then queued.

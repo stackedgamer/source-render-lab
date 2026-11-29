@@ -138,15 +138,17 @@ pub(crate) fn look_of(s: &Settings) -> srl_runner::settings::Look {
 }
 
 /// The path trails (CS:S replays) and name tags (a race's only, drawn in the world, not by the overlay feed)
-/// as the runner's `trails` and `overlays.tags`.
-pub(crate) fn trails_of(
-    it: &Item,
-    s: &Settings,
-) -> (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>) {
+/// as the runner's `trails` and `overlays.tags`, and a race's names and colours in the job's order.
+pub(crate) fn trails_of(it: &Item, s: &Settings) -> TrailsOf {
     let trails = crate::trails::runner(s).filter(|_| it.holds_weapon());
     let tags = job_overlays(s, it.kind == Kind::SourceTv).tags.filter(|_| it.is_race());
-    (trails, tags)
+    let runners =
+        it.job_order().into_iter().filter_map(|k| it.race.get(k)).map(|r| (r.name.clone(), r.colour)).collect();
+    (trails, tags, runners)
 }
+
+pub(crate) type TrailsOf =
+    (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>, Vec<(String, [u8; 3])>);
 
 /// The followed player's model and weapon as the runner's `player_model` and
 /// `weapon` ("" each: as recorded), where the file can take them.
