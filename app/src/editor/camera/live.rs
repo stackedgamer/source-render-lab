@@ -35,7 +35,11 @@ struct Open {
     worn: (String, &'static str),
     /// The look effects the game shows (`runner::look_of`).
     look: srl_runner::settings::Look,
+    /// The trails and name tags it draws (`runner::trails_of`).
+    trails: Trails,
 }
+
+type Trails = (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>);
 
 thread_local! {
     static OPEN: RefCell<Option<Open>> = const { RefCell::new(None) };
@@ -173,6 +177,7 @@ fn open_game(ui: &AppWindow) {
         let Some(batch) = batch else { return };
         let worn = crate::runner::worn(&batch[0].1, &batch[0].2);
         let look = crate::runner::look_of(&batch[0].2);
+        let trails = crate::runner::trails_of(&batch[0].1, &batch[0].2);
         let job = crate::runner::job_json(&batch, false);
         let file = crate::out_dir().join("live-job.json");
         let _ = std::fs::create_dir_all(crate::out_dir());
@@ -199,6 +204,7 @@ fn open_game(ui: &AppWindow) {
                 note: vec![],
                 worn,
                 look,
+                trails,
             })
         });
         let s = ui.camera();
@@ -349,8 +355,8 @@ pub(super) fn seek(ui: &AppWindow) {
     }
 }
 
-/// A setting changed: the game shows another Player model, Weapon or look
-/// effect at once (the rest apply when it opens again or in the render).
+/// A setting changed: the game shows another Player model, Weapon, look
+/// effect, trails or name tags at once (the rest apply when it opens again or in the render).
 pub(crate) fn settings_changed(ui: &AppWindow) {
     if !ready() {
         return;
@@ -360,9 +366,14 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
         let a = a.borrow();
         let it = a.items.iter().find(|it| it.id == item)?;
         let s = crate::settings::effective(&a.defaults, &it.over, it.mask);
-        Some((crate::runner::worn(it, &s), crate::runner::look_of(&s)))
+        Some((crate::runner::worn(it, &s), crate::runner::look_of(&s), crate::runner::trails_of(it, &s)))
     });
-    let Some((worn, look)) = now else { return };
+    let Some((worn, look, trails)) = now else { return };
+    if OPEN
+        .with(|o| o.borrow_mut().as_mut().is_some_and(|o| std::mem::replace(&mut o.trails, trails.clone()) != trails))
+    {
+        send(ui, Cmd::Trails { trails: trails.0, tags: trails.1 });
+    }
     if OPEN.with(|o| o.borrow_mut().as_mut().is_some_and(|o| std::mem::replace(&mut o.look, look.clone()) != look)) {
         send(ui, Cmd::Look(look));
     }

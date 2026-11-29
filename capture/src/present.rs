@@ -213,8 +213,12 @@ pub(crate) unsafe fn convert(
     if CONFIG.viewfinder && VIEWFINDER_OFF.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    // No look effect on: the window shows the game's own picture, with no work and no wait here.
-    if CONFIG.viewfinder && !*VIEWFINDER_SNAP && !crate::depth::look::now().any() {
+    // No look effect, trail or name tag on: the window shows the game's own picture, with no work and no wait here.
+    if CONFIG.viewfinder
+        && !*VIEWFINDER_SNAP
+        && !crate::depth::look::now().any()
+        && crate::clock_link::live_moment().1 == 0
+    {
         return Ok(None);
     }
     let sc_key = (*pi.p_swapchains).as_raw();

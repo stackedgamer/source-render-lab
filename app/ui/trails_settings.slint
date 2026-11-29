@@ -33,7 +33,7 @@ export component TrailsSection inherits VerticalLayout {
     }
     SettingRow {
         label: "Path trails";
-        help: AppState.settings.trails ? "In the video only, not in the open game" : "A line along each run, hidden behind walls";
+        help: AppState.settings.trails ? "In the video and the open game" : "A line along each run, hidden behind walls";
         changed: AppState.ch(38); reset => { AppState.reset-field(38); }
         Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.trails; toggled => { AppState.settings.trails = !AppState.settings.trails; AppState.edited(); } }
     }

@@ -87,7 +87,7 @@ pub struct Capture {
     times: crate::stage_time::StageTimes,
     /// Tests of the viewfinder (SRL_CAPTURE_VIEWFINDER_SNAP): each slot's picture copied where it can be read.
     snaps: Option<Arc<Vec<Slot>>>,
-    /// Path trails drawn into each blended frame (trails.rs; recordings only).
+    /// Path trails and name tags drawn into each blended frame (trails.rs).
     trails: Option<crate::trails::Trails>,
 }
 
@@ -241,7 +241,7 @@ impl Capture {
             submitting: Duration::ZERO,
             times: crate::stage_time::StageTimes::create(dd)?,
             snaps,
-            trails: if cfg.viewfinder { None } else { crate::trails::Trails::start(dd, extent) },
+            trails: crate::trails::Trails::start(dd, extent),
         })
     }
 
@@ -348,13 +348,18 @@ impl Capture {
             self.times.begin(d, cmd, slot_index);
         }
         // This game frame's trails, at its moment of the video: video frames
-        // so far plus the shutter's steps into this one.
+        // so far plus the shutter's steps into this one; the viewfinder's from the clock.
         let frame = ((self.presented - 1) / self.cycle()) as f64;
         let trails = match self.trails.as_mut() {
+            Some(t) if cfg.viewfinder => match t.live(dd) {
+                Some(game) => t.record(d, cmd, game, view)?,
+                None => false,
+            },
             Some(t) => {
                 let n = cfg.blur_mult.max(1) as f64;
                 let fps: f64 = cfg.fps.parse().unwrap_or(60.0);
-                t.record(d, cmd, (frame * n + phase as f64) / (fps * n), view)?
+                let game = t.game_at((frame * n + phase as f64) / (fps * n));
+                t.record(d, cmd, game, view)?
             }
             None => false,
         };

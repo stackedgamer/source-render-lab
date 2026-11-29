@@ -4,8 +4,10 @@ mod clip;
 mod clock;
 mod look;
 mod open;
+mod trails;
 pub use open::WINDOW;
 
+use crate::camera::speed::Timeline;
 use crate::camera::{change_hold, key_from_view, Camera, CameraKey, Hold, Speed};
 use crate::error::{Kind, RenderError, Result};
 use crate::game::launch::Game;
@@ -77,6 +79,11 @@ pub enum Command {
     /// A race's runners lined up again with these offsets (ms, in the job's order, the followed first),
     /// shown at the paused moment.
     LineUp(Vec<f64>),
+    /// Path trails and name tags as the settings `trails` and `overlays.tags` (replays): drawn at once.
+    Trails {
+        trails: Option<crate::trails::Trails>,
+        tags: Option<crate::overlay::Style>,
+    },
 }
 
 /// What the open game tells the app.
@@ -234,6 +241,8 @@ struct State {
     counted: Instant,
     fps: f64,
     told: Instant,
+    /// The trails and name tags the game draws.
+    shown: trails::Shown,
 }
 
 fn live(
@@ -262,8 +271,10 @@ fn live(
         counted: Instant::now(),
         fps: 0.0,
         told: Instant::now(),
+        shown: trails::Shown::of(clip),
     };
     seek(s, clip, clock, &mut st, 0.0)?;
+    send_trails(s, clip, clock, &mut st, None)?;
     if let Some(p) = clip.demo() {
         // Until the demo sits on the clip's start (a long demo takes a while the first time).
         let end = Instant::now() + Duration::from_secs(120);
@@ -306,6 +317,8 @@ fn seek(s: &mut Session, clip: &Clip, clock: &mut Clock, st: &mut State, t: f64)
     match clip.plan {
         Plan::Replay(_) => {
             rcon(s, &[&format!("srl_replay_prepare {tick}")])?;
+            // The paused moment for the layer's trails and tags: the tick the bot is put on.
+            clock.send(&format!("moment {:.6}", (tick - clip.tick(0.0)) as f64 / clip.rate()));
         }
         _ => {
             clock.send(&format!("cmd demo_gototick {tick} 0 1"));
@@ -350,6 +363,25 @@ fn observe(s: &mut Session, clip: &Clip, camera: &Camera, speed: &Speed) -> Resu
     Ok(())
 }
 
+/// The trails file for what the game shows (`timeline`: a preview's; else the shots' slow motion, if any).
+fn send_trails(
+    s: &mut Session,
+    clip: &Clip,
+    clock: &mut Clock,
+    st: &mut State,
+    timeline: Option<&Timeline>,
+) -> Result<()> {
+    let own;
+    let timeline = match (timeline, &st.shots) {
+        (Some(t), _) | (None, Some((_, t))) => t,
+        (None, None) => {
+            own = Speed::default().timeline(clip.length);
+            &own
+        }
+    };
+    st.shown.send(s, clip, clock, timeline)
+}
+
 /// The shots held at the paused moment, if they are what is shown.
 fn show_shots(clock: &mut Clock, st: &State) {
     if let Some((file, timeline)) = &st.shots {
@@ -380,10 +412,16 @@ fn command(
         };
         return look::write(s, game, &clip.track_map(), l);
     }
+    if let Command::Trails { trails, tags } = c {
+        (st.shown.trails, st.shown.tags) = (trails, tags);
+        return send_trails(s, clip, clock, st, None);
+    }
     if let Command::LineUp(offsets) = &c {
         if let Plan::Replay(p) = &clip.plan {
             if !p.race.is_empty() {
                 rcon(s, &[&crate::replay::race::line_up_command(&p.race, offsets)])?;
+                st.shown.offsets = offsets.clone();
+                send_trails(s, clip, clock, st, None)?;
                 if st.preview.is_none() {
                     seek(s, clip, clock, st, st.at)?;
                 }
@@ -442,6 +480,8 @@ fn command(
                 s.sleep(Duration::from_millis(10))?;
             }
             let (cam, spd, timeline) = write_files(clip, files, &camera, &speed)?;
+            // The trails' game time from the preview's video time: its slow motion.
+            send_trails(s, clip, clock, st, Some(&timeline))?;
             let v0 = timeline.video_at(from.clamp(0.0, clip.length));
             match clip.plan {
                 Plan::Replay(_) => {
@@ -460,7 +500,8 @@ fn command(
         | Command::Input(..)
         | Command::Wear { .. }
         | Command::Look(_)
-        | Command::LineUp(_) => {}
+        | Command::LineUp(_)
+        | Command::Trails { .. } => {}
         Command::MakeKey { hold, at, runner } => {
             if let Some(f) = st.last {
                 let [x, y, z, pitch, yaw, roll, fov] = f.cam;

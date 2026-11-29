@@ -1,6 +1,7 @@
 // Path trails (docs/trails.md) and name tags (docs/name-tags.md): each runner's path drawn through the world in every blended game frame, and its name over its head, hidden by the game's depth; the runner's file of paths (`SRL_CAPTURE_TRAILS`) and what each frame draws of them. draw.rs holds the GPU side.
 
 mod draw;
+mod live;
 
 use crate::depth::look::View;
 pub(crate) use draw::Trails;
@@ -157,6 +158,13 @@ pub(crate) fn parse(text: &str) -> Result<Paths, String> {
 }
 
 impl Paths {
+    /// Nothing to draw (the viewfinder before its first file).
+    pub(crate) fn none() -> Paths {
+        let style =
+            Style { radius: 0.0, glow: 0.0, behind: 0.0, ahead: 0.0, flags: 8, slow: 0.0, fast: 1.0, ring: 0.0 };
+        Paths { style, step: 1.0, times: vec![0.0], runners: vec![] }
+    }
+
     /// Game seconds since the clip's start at `video` seconds of video.
     pub(crate) fn game_at(&self, video: f64) -> f64 {
         let x = (video / self.step).max(0.0);

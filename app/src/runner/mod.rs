@@ -63,7 +63,7 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                     j["ghost_sound"] = s.ghost_sound.into();
                     j["ghost_after_end"] = (if s.ghost_vanish { "vanish" } else { "stand" }).into();
                 }
-                if let Some(t) = crate::trails::runner(s).filter(|_| it.holds_weapon()) {
+                if let Some(t) = trails_of(it, s).0 {
                     j["trails"] = t.to_json();
                 }
                 let (model, weapon) = worn(it, s);
@@ -103,8 +103,7 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                     .gap
                     .filter(|_| it.is_race())
                     .map(|g| srl_runner::overlay::Style { against: it.job_against(g.against), ..g });
-                // Name tags: a race's only, drawn in the world (not by the overlay feed).
-                overlays.tags = overlays.tags.filter(|_| it.is_race());
+                overlays.tags = trails_of(it, s).1;
                 if overlays.any() || overlays.tags.is_some() {
                     j["overlays"] = overlays.to_json();
                 }
@@ -136,6 +135,17 @@ pub(crate) fn look_of(s: &Settings) -> srl_runner::settings::Look {
         let _ = r.set(k, &v);
     }
     r.look
+}
+
+/// The path trails (CS:S replays) and name tags (a race's only, drawn in the world, not by the overlay feed)
+/// as the runner's `trails` and `overlays.tags`.
+pub(crate) fn trails_of(
+    it: &Item,
+    s: &Settings,
+) -> (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>) {
+    let trails = crate::trails::runner(s).filter(|_| it.holds_weapon());
+    let tags = job_overlays(s, it.kind == Kind::SourceTv).tags.filter(|_| it.is_race());
+    (trails, tags)
 }
 
 /// The followed player's model and weapon as the runner's `player_model` and

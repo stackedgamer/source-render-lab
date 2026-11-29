@@ -105,7 +105,11 @@ pub(super) fn replay(
         .map(|a| a.to_string())
         .chain(["+map".to_string(), plan.map.clone()])
         .collect();
-    let l = launch(s, &CSS, &plan.map, placed(args, place), log, clock, settings);
+    let mut l = launch(s, &CSS, &plan.map, placed(args, place), log, clock, settings);
+    // Trails and name tags: the file the layer loads each time the clock says it changed (live/trails.rs).
+    if let Some(env) = l.env.as_mut() {
+        env.insert("SRL_CAPTURE_TRAILS".into(), super::trails::file(s).display().to_string());
+    }
     let mut game = run_game(s, l)?;
     let set_up = hold_bot(s, plan, settings, Instant::now()).and_then(|_| {
         // Real time from here: the game's own frame time, the followed body hidden in the player's view.

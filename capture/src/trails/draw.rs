@@ -33,6 +33,8 @@ pub(crate) struct Trails {
     set: Option<(u64, vk::ImageView, vk::DescriptorSet)>,
     extent: vk::Extent2D,
     pub drawn: u64,
+    /// The viewfinder: the clock's number of the file loaded (live.rs).
+    pub(super) loaded: u32,
 }
 
 unsafe impl Send for Trails {}
@@ -52,9 +54,13 @@ unsafe fn memory(
 
 impl Trails {
     /// From `SRL_CAPTURE_TRAILS` (the runner's file); None without it. A file
-    /// that can't be read is logged and leaves the trails out.
+    /// that can't be read is logged and leaves the trails out. The viewfinder
+    /// starts with none and loads the file when the clock says (live.rs).
     pub(crate) unsafe fn start(dd: &DeviceData, extent: vk::Extent2D) -> Option<Trails> {
         let path = std::env::var("SRL_CAPTURE_TRAILS").ok().filter(|p| !p.is_empty())?;
+        if crate::config::CONFIG.viewfinder {
+            return Trails::create(dd, extent, Paths::none()).map_err(|e| log!("trails: left out: {e}")).ok();
+        }
         let made = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| parse(&t)).and_then(|p| {
             let n: usize = p.runners.iter().map(|r| r.points.len()).sum();
             log!("trails: {} runners, {n} points, {:?} (from {path})", p.runners.len(), p.style);
@@ -65,41 +71,7 @@ impl Trails {
 
     unsafe fn create(dd: &DeviceData, extent: vk::Extent2D, paths: Paths) -> Result<Trails, String> {
         let d = &dd.d;
-        // The buffer: every runner's points, then its jumps (two vec4s each), then its tag's texels.
-        let mut words: Vec<[f32; 4]> = vec![];
-        let mut bases = vec![];
-        for r in &paths.runners {
-            let p = words.len() as u32;
-            words.extend(&r.points);
-            let j = words.len() as u32;
-            for k in &r.jumps {
-                words.push([k[0], k[1], k[2], k[3]]);
-                words.push([k[4], 0.0, 0.0, 0.0]);
-            }
-            let t = words.len() as u32;
-            if let Some(tag) = &r.tag {
-                words.extend(&tag.texels);
-            }
-            bases.push((p, j, t));
-        }
-        words.push([0.0; 4]);
-        let size = (words.len() * 16) as u64;
-        let buf = d
-            .create_buffer(
-                &vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::STORAGE_BUFFER),
-                None,
-            )
-            .map_err(err)?;
-        let mem = memory(
-            dd,
-            d.get_buffer_memory_requirements(buf),
-            vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-        )?;
-        d.bind_buffer_memory(buf, mem, 0).map_err(err)?;
-        let ptr = d.map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(err)? as *mut [f32; 4];
-        std::ptr::copy_nonoverlapping(words.as_ptr(), ptr, words.len());
-        d.unmap_memory(mem);
-
+        let ((buf, mem), bases) = upload(dd, &paths)?;
         let image = d
             .create_image(
                 &vk::ImageCreateInfo::default()
@@ -237,7 +209,28 @@ impl Trails {
             set: None,
             extent,
             drawn: 0,
+            loaded: 0,
         })
+    }
+
+    /// Other paths in place of these (the viewfinder's file written again); the picture stays, so the blend's
+    /// sets reading it stay good. The device must be idle.
+    pub(super) unsafe fn replace(&mut self, dd: &DeviceData, paths: Paths) -> Result<(), String> {
+        let (buffer, bases) = upload(dd, &paths)?;
+        let d = &dd.d;
+        if let Some((_, view, set)) = self.set.take() {
+            let _ = d.free_descriptor_sets(self.desc_pool, &[set]);
+            d.destroy_image_view(view, None);
+        }
+        d.destroy_buffer(self.buffer.0, None);
+        d.free_memory(self.buffer.1, None);
+        (self.buffer, self.bases, self.paths) = (buffer, bases, paths);
+        Ok(())
+    }
+
+    /// Video seconds to the clip's game seconds, as the file's `times` say.
+    pub(crate) fn game_at(&self, video: f64) -> f64 {
+        self.paths.game_at(video)
     }
 
     /// The set reading `depth` (a view made for it) and the paths.
@@ -293,17 +286,20 @@ impl Trails {
         Ok(set)
     }
 
-    /// Records the trails of the game frame at `video` seconds into the
-    /// picture, in `cmd` before the blend reads it. False (nothing recorded)
-    /// while the game's depth hasn't been copied or the camera isn't known:
-    /// the frame then goes without.
+    /// Records the trails of the game frame at `game` seconds since the clip's
+    /// start into the picture, in `cmd` before the blend reads it. False
+    /// (nothing recorded) with no runners, while the game's depth hasn't been
+    /// copied or the camera isn't known: the frame then goes without.
     pub(crate) unsafe fn record(
         &mut self,
         d: &ash::Device,
         cmd: vk::CommandBuffer,
-        video: f64,
+        game: f64,
         view: &View,
     ) -> Result<bool, String> {
+        if self.paths.runners.is_empty() {
+            return Ok(false);
+        }
         let Some(depth) = crate::depth::snapshot_depth()
             .filter(|s| s.layout == vk::ImageLayout::DEPTH_STENCIL_READ_ONLY_OPTIMAL && s.extent == self.extent)
         else {
@@ -341,7 +337,6 @@ impl Trails {
         d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::GRAPHICS, self.layout, 0, &[set], &[]);
         let cam = camera(view, self.extent.width, self.extent.height);
         let s = self.paths.style;
-        let game = self.paths.game_at(video);
         let lines = s.flags & 8 == 0;
         for (r, &(points, jumps, _)) in self.paths.runners.iter().zip(&self.bases).filter(|_| lines) {
             let head = r.head0 + game * r.rate as f64;
@@ -455,6 +450,46 @@ impl Trails {
         d.destroy_buffer(self.buffer.0, None);
         d.free_memory(self.buffer.1, None);
     }
+}
+
+/// The buffer: every runner's points, then its jumps (two vec4s each), then its tag's texels; where each starts.
+#[allow(clippy::type_complexity)]
+unsafe fn upload(
+    dd: &DeviceData,
+    paths: &Paths,
+) -> Result<((vk::Buffer, vk::DeviceMemory), Vec<(u32, u32, u32)>), String> {
+    let d = &dd.d;
+    let mut words: Vec<[f32; 4]> = vec![];
+    let mut bases = vec![];
+    for r in &paths.runners {
+        let p = words.len() as u32;
+        words.extend(&r.points);
+        let j = words.len() as u32;
+        for k in &r.jumps {
+            words.push([k[0], k[1], k[2], k[3]]);
+            words.push([k[4], 0.0, 0.0, 0.0]);
+        }
+        let t = words.len() as u32;
+        if let Some(tag) = &r.tag {
+            words.extend(&tag.texels);
+        }
+        bases.push((p, j, t));
+    }
+    words.push([0.0; 4]);
+    let size = (words.len() * 16) as u64;
+    let buf = d
+        .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None)
+        .map_err(err)?;
+    let mem = memory(
+        dd,
+        d.get_buffer_memory_requirements(buf),
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )?;
+    d.bind_buffer_memory(buf, mem, 0).map_err(err)?;
+    let ptr = d.map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(err)? as *mut [f32; 4];
+    std::ptr::copy_nonoverlapping(words.as_ptr(), ptr, words.len());
+    d.unmap_memory(mem);
+    Ok(((buf, mem), bases))
 }
 
 /// Where a runner is at point index `head` (with its fraction), held at the ends.

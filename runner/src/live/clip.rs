@@ -41,6 +41,26 @@ impl Clip {
         Ok([0, 1, 2].map(|c| f.pos[i][c] + (f.pos[j][c] - f.pos[i][c]) * u))
     }
 
+    /// Each runner's ticks and its tick at the clip's start, a race lined up with these offsets (ms, the job's
+    /// order; none: as the check lined it up), as `srl_replay_line_up` moves them.
+    pub(super) fn lined_tracks(&self, offsets_ms: &[f64]) -> Vec<(Track, f64)> {
+        let race = match &self.plan {
+            Plan::Replay(p) => &p.race[..],
+            _ => &[],
+        };
+        self.tracks
+            .iter()
+            .enumerate()
+            .map(|(k, (t, at))| {
+                let moved = match (race.get(k), offsets_ms.get(k)) {
+                    (Some(r), Some(&ms)) => r.offset_by(ms) - r.start,
+                    _ => 0.0,
+                };
+                (t.clone(), at + moved)
+            })
+            .collect()
+    }
+
     pub(super) fn rate(&self) -> f64 {
         self.tracks[0].0.tickrate
     }

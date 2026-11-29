@@ -17,7 +17,7 @@ A race's runners each with their name over their head, in the world: walls hide 
 - A runner's points before their start are in the file for the tag (a runner standing in the zone has one) but no line is drawn through them (`trails.md`).
 
 ## In the app
-- OVERLAYS, under Gap (races and My defaults): **Name tags**, a switch and **Edit ›**: Style (White, Their colour), font, size, colour, opacity, outline, background, darkness; no position. Field bit 39. The names are the race rows' (`replays` with `name`). Not shown in the preview or the live viewfinder: a short render shows them.
+- OVERLAYS, under Gap (races and My defaults): **Name tags**, a switch and **Edit ›**: Style (White, Their colour), font, size, colour, opacity, outline, background, darkness; no position. Field bit 39. The names are the race rows' (`replays` with `name`). Not shown in the preview; the live viewfinder draws them as they render, with the trails (`trails.md`).
 - Test step: `set tags`.
 
 ## Checked (2026-11-29, `out/race-help/tags.mkv`)
