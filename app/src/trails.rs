@@ -1,9 +1,9 @@
-// Path trails in the app (docs/trails.md): the settings' Trails fields (ui/trails_settings.slint) to the runner's `trails` and back, for the job and the saved queue.
+// Path trails in the app (docs/trails.md): the settings' Trails fields (ui/trails_page.slint) to the runner's `trails` and back, for the job and the saved queue.
 
 use crate::Settings;
 use srl_runner::trails::{Colour, Trails};
 
-/// Behind or Ahead as all of it (the sliders' last step, trails_settings.slint); else seconds, typed up to `MOST`.
+/// Behind or Ahead as all of it (the sliders' last step, trails_page.slint); else seconds, typed up to `MOST`.
 pub(crate) const ALL: f32 = -1.0;
 const MOST: f64 = 3600.0;
 

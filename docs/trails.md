@@ -1,7 +1,7 @@
 # Path trails
 A line through the map along each runner's path, drawn into the video as part of the world: walls, props and players in front hide it, the motion blur streaks it like the rest. For a race (`race.md`) and for one replay. A race's name tags come in the same file: `name-tags.md`. Why the capture layer draws them, not the game: `decisions/0033`.
 
-**Key files:** `runner/src/trails.rs` (the job's `trails`, the file of paths), `runner/src/live/trails.rs` (the viewfinder's file), `capture/src/trails.rs` (reading it, each frame's moment), `trails/draw.rs` (the GPU side) and `trails/live.rs` (the viewfinder's), `capture/shaders/trail.wgsl` (the drawing), `nv12.wgsl` (`add_trails`); the app: `app/src/trails.rs`, `app/ui/trails_settings.slint`.
+**Key files:** `runner/src/trails.rs` (the job's `trails`, the file of paths), `runner/src/live/trails.rs` (the viewfinder's file), `capture/src/trails.rs` (reading it, each frame's moment), `trails/draw.rs` (the GPU side) and `trails/live.rs` (the viewfinder's), `capture/shaders/trail.wgsl` (the drawing), `nv12.wgsl` (`add_trails`); the app: `app/src/trails.rs`, `app/ui/trails_page.slint`.
 
 ## The job file
 ```json
@@ -22,7 +22,7 @@ A line through the map along each runner's path, drawn into the video as part of
 - Clip space in WGSL has y up: naga flips it into Vulkan's (the first build drew every trail upside down).
 
 ## In the app
-- Settings, TRAILS (CS:S replays and races, and My defaults): Path trails (a switch), then Colour (Runner, Speed), Behind (0-10 s, All) and Ahead (0-5 s, All), each with a box to type seconds past the slider (to 3600; All kept as -1), Width, Glow, Fade behind, Jump markers, and a ? card. One field bit (38) covers the section; saved as the job file's `trails`.
+- Settings, Look → **Path trails** (CS:S replays and races, and My defaults; locked for other files): a switch and **Edit ›**, its own page (page 13): the switch again, then Colour (Runner, Speed), Behind (0-10 s, All) and Ahead (0-5 s, All), each with a box to type seconds past the slider (to 3600; All kept as -1), Width, Glow, Fade behind, Jump markers, and a ? card. One field bit (38) covers the row and its page; saved as the job file's `trails`.
 - The preview's test scene shows none (a flat stand-in over the moving scene looked stale); the live viewfinder draws them as they render, paused, scrubbing and previewing, and a change shows at once.
 - Test steps: `set trails`, `set trails_speed`, `set trails_jumps`, `set trails_behind <s>`.
 

@@ -11,7 +11,7 @@ import { LookPage } from "look_page.slint";
 import { SizePage } from "size_page.slint";
 import { ModelPage } from "model_page.slint";
 import { Picker } from "editor/colour.slint";
-import { TrailsSection } from "trails_settings.slint";
+import { TrailsPage } from "trails_page.slint";
 
 export component SettingsColumn inherits Rectangle {
     width: 340px;
@@ -263,6 +263,14 @@ export component SettingsColumn inherits Rectangle {
                         Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.ao; toggled => { AppState.settings.ao = !AppState.settings.ao; AppState.edited(); } }
                     }
                     DepthEffects { }
+                    // Its settings on its own page (trails_page.slint); the dot and reset cover them (one bit).
+                    SettingRow {
+                        label: "Path trails";
+                        help: !AppState.css-replay ? "CS:S replays only" : AppState.settings.trails ? "In the video and the open game" : "A line along each run, hidden behind walls";
+                        changed: AppState.ch(38); reset => { AppState.reset-field(38); }
+                        EditLink { clicked => { AppState.page = 13; } }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.css-replay; on: AppState.settings.trails && AppState.css-replay; toggled => { AppState.settings.trails = !AppState.settings.trails; AppState.edited(); } }
+                    }
                     SettingRow {
                         label: "Custom";
                         help: AppState.custom-count == 0 ? "Your own console commands" : AppState.custom-count == 1 ? "1 command of your own" : AppState.custom-count + " commands of your own";
@@ -358,9 +366,6 @@ export component SettingsColumn inherits Rectangle {
                     }
                 }
                 if AppState.race-row: Rectangle { height: 1px; background: Theme.line; }
-                // ---- path trails (CS:S replays)
-                if AppState.css-replay: TrailsSection { }
-                if AppState.css-replay: Rectangle { height: 1px; background: Theme.line; }
                 // ---- output
                 VerticalLayout {
                     padding-top: 14px;
@@ -432,6 +437,14 @@ export component SettingsColumn inherits Rectangle {
             width: parent.width;
             height: parent.height;
             opacity: AppState.page >= 5 && AppState.page <= 8 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Path trails
+        TrailsPage {
+            x: AppState.page == 13 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 13 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- Output's Video size
