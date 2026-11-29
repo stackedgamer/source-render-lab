@@ -20,6 +20,7 @@ mod overview;
 mod player_models;
 mod preview;
 mod queue;
+mod race_start;
 mod runner;
 mod saved;
 mod settings;
@@ -27,6 +28,7 @@ mod sourcejump;
 mod speed_estimate;
 mod test_script;
 mod toast;
+mod trails;
 mod update;
 
 use slint::ComponentHandle;
@@ -62,6 +64,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     preview::start(&ui);
     queue::wire(&ui);
+    race_start::wire(&ui);
     sourcejump::wire(&ui);
     momentum::wire(&ui);
     overview::wire(&ui);

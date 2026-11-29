@@ -1,11 +1,11 @@
 // srl_replay's footsteps and fall-damage sounds: when and where steps fall, the sample each plays, and the file the runner mixes in.
 
-void PlayStep(int client, int f)
+void PlayStep(int client, ArrayList steps, int f, int &side, float scale = 1.0, int seed = 0)
 {
 	char sample[PLATFORM_MAX_PATH];
 	float volume;
 	int level, pitch;
-	if (!StepSample(client, f, g_StepSide, sample, sizeof(sample), volume, level, pitch))
+	if (!StepSample(client, steps, f, side, sample, sizeof(sample), volume, level, pitch, seed))
 	{
 		return;
 	}
@@ -15,22 +15,23 @@ void PlayStep(int client, int f)
 	}
 	// As CBasePlayer::PlayStepSound: the game sound's sample, level and pitch,
 	// the movement code's volume, on the body channel.
-	EmitSoundToAll(sample, client, SNDCHAN_BODY, level, SND_NOFLAGS, volume, pitch);
+	EmitSoundToAll(sample, client, SNDCHAN_BODY, level, SND_NOFLAGS, volume * scale, pitch);
 }
 
-// The footstep on frame f, if there is one: its sample, volume, level and
-// pitch. `side` is the foot, flipped for every step. On a landing that hurts,
+// The footstep on frame f of a runner's steps (BuildSteps), if there is one:
+// its sample, volume, level and pitch. `side` is the foot, flipped for every
+// step; `seed` sets the runners' random picks apart. On a landing that hurts,
 // the fall-damage sound instead: the game plays both on the player's body
 // channel, the footstep from the player's own game first, so the player hears
 // the fall-damage sound only. Not with srl_replay_fall_damage 0: bhop servers
 // block fall damage (shavit's godmode), so it never played on them.
-bool StepSample(int client, int f, int &side, char[] sample, int maxlen, float &volume, int &level, int &pitch)
+bool StepSample(int client, ArrayList steps, int f, int &side, char[] sample, int maxlen, float &volume, int &level, int &pitch, int seed = 0)
 {
-	if (g_Steps == null || f >= g_Steps.Length)
+	if (steps == null || f < 0 || f >= steps.Length)
 	{
 		return false;
 	}
-	int surface = g_Steps.Get(f, STEP_SURFACE);
+	int surface = steps.Get(f, STEP_SURFACE);
 	if (surface < 0)
 	{
 		return false;
@@ -41,12 +42,12 @@ bool StepSample(int client, int f, int &side, char[] sample, int maxlen, float &
 	side ^= 1;
 	// Game sounds pick one of their samples at random; seeded from the frame,
 	// so the pick varies from sound to sound but is the same in every render.
-	int seed = RANDOM_SEED + 2 + f;
-	volume = g_Steps.Get(f, STEP_VOLUME);
-	if (g_Steps.Get(f, STEP_FALL_DAMAGE) && g_FallDamage.BoolValue)
+	int pick = RANDOM_SEED + 2 + f + seed;
+	volume = steps.Get(f, STEP_VOLUME);
+	if (steps.Get(f, STEP_FALL_DAMAGE) && g_FallDamage.BoolValue)
 	{
 		strcopy(gameSound, sizeof(gameSound), FALL_DAMAGE_SOUND);
-		seed = RANDOM_SEED - 2 - f;
+		pick = RANDOM_SEED - 2 - f - seed;
 		volume = 1.0;
 	}
 	else if (!StepSound(sounds, name, gameSound, sizeof(gameSound)))
@@ -55,7 +56,7 @@ bool StepSample(int client, int f, int &side, char[] sample, int maxlen, float &
 	}
 	int channel;
 	float soundVolume;
-	SetRandomSeed(seed);
+	SetRandomSeed(pick);
 	return GetGameSoundParams(gameSound, channel, level, soundVolume, pitch, sample, maxlen, client);
 }
 
@@ -83,12 +84,13 @@ void WriteSteps()
 	int level, pitch, side = 0, n = 0;  // the first step is the left foot, as MarkStart()
 	for (int f = g_ArmFrame + 1; f < g_Steps.Length; f++)
 	{
-		if (StepSample(g_Bot, f, side, sample, sizeof(sample), volume, level, pitch))
+		if (StepSample(g_Bot, g_Steps, f, side, sample, sizeof(sample), volume, level, pitch))
 		{
 			out.WriteLine("%d\t%s\t%.3f\t%d\t%d", f, sample, volume, pitch, level);
 			n++;
 		}
 	}
+	n += WriteGhostSteps(out, g_ArmFrame);
 	delete out;
 	g_StepsWritten = true;
 	PrintToServer("[srl_replay] wrote %d footsteps to %s", n, path);
@@ -100,18 +102,18 @@ void WriteSteps()
 // gravity), and the median stands. Crouching or standing up in the air moves
 // the feet 18 units in a tick, which read alone was a fall of 1,000 u/s or
 // more: a fall-damage sound on an ordinary landing.
-float LandingSpeed(int f, float gravityHalfTick)
+float LandingSpeed(ArrayList frames, float tickrate, int f, float gravityHalfTick)
 {
 	float speeds[5];
 	int n;
 	for (int k = f - 1; k >= 1 && n < sizeof(speeds); k--)
 	{
-		if (g_Frames.Get(k - 1, 6) & FL_ONGROUND)
+		if (frames.Get(k - 1, 6) & FL_ONGROUND)
 		{
 			break;
 		}
-		float lost = view_as<float>(g_Frames.Get(k - 1, 2)) - view_as<float>(g_Frames.Get(k, 2));
-		speeds[n++] = lost * g_Tickrate + gravityHalfTick * float(2 * (f - 1 - k) + 1);
+		float lost = view_as<float>(frames.Get(k - 1, 2)) - view_as<float>(frames.Get(k, 2));
+		speeds[n++] = lost * tickrate + gravityHalfTick * float(2 * (f - 1 - k) + 1);
 	}
 	if (n == 0)
 	{
@@ -121,27 +123,33 @@ float LandingSpeed(int f, float gravityHalfTick)
 	return n % 2 ? speeds[n / 2] : (speeds[n / 2 - 1] + speeds[n / 2]) * 0.5;
 }
 
-void BuildSteps()
+// The surfaces' step sounds, read again for a new load (the runners' steps
+// share the list of surfaces they stand on).
+void ResetSteps()
 {
 	LoadSurfaces();
-	delete g_Steps;
 	delete g_StepSurfaces;
-	int total = g_Frames.Length;
-	g_Steps = new ArrayList(3, total);
 	g_StepSurfaces = new ArrayList(ByteCountToCells(64));
+}
+
+// One runner's footsteps, per recorded frame (STEP_SURFACE ...).
+ArrayList BuildSteps(ArrayList frames, float tickrate)
+{
+	int total = frames.Length;
+	ArrayList steps = new ArrayList(3, total);
 	for (int f = 0; f < total; f++)
 	{
-		g_Steps.Set(f, -1, STEP_SURFACE);
-		g_Steps.Set(f, 0.0, STEP_VOLUME);
-		g_Steps.Set(f, 0, STEP_FALL_DAMAGE);
+		steps.Set(f, -1, STEP_SURFACE);
+		steps.Set(f, 0.0, STEP_VOLUME);
+		steps.Set(f, 0, STEP_FALL_DAMAGE);
 	}
 	// The recorded positions give the speed over a tick in the air; the game's
 	// fall speed is the speed at its end, half a tick of gravity more.
-	float gravityHalfTick = FindConVar("sv_gravity").FloatValue / (2.0 * g_Tickrate);
+	float gravityHalfTick = FindConVar("sv_gravity").FloatValue / (2.0 * tickrate);
 	int jumps, landings, hurts, counts[64];
 	for (int f = 1; f < total; f++)
 	{
-		int prev = g_Frames.Get(f - 1, 6), flags = g_Frames.Get(f, 6);
+		int prev = frames.Get(f - 1, 6), flags = frames.Get(f, 6);
 		if (!((prev ^ flags) & FL_ONGROUND))
 		{
 			continue;
@@ -151,7 +159,7 @@ void BuildSteps()
 		bool hurt = false;
 		if (landing)
 		{
-			float fall = LandingSpeed(f, gravityHalfTick);
+			float fall = LandingSpeed(frames, tickrate, f, gravityHalfTick);
 			if (fall < FALL_PUNCH_THRESHOLD)
 			{
 				continue;
@@ -163,9 +171,9 @@ void BuildSteps()
 		// one before the jump.
 		int ground = landing ? f : f - 1;
 		float pos[3];
-		pos[0] = view_as<float>(g_Frames.Get(ground, 0));
-		pos[1] = view_as<float>(g_Frames.Get(ground, 1));
-		pos[2] = view_as<float>(g_Frames.Get(ground, 2));
+		pos[0] = view_as<float>(frames.Get(ground, 0));
+		pos[1] = view_as<float>(frames.Get(ground, 1));
+		pos[2] = view_as<float>(frames.Get(ground, 2));
 		char surface[64];
 		GroundSurface(pos, surface, sizeof(surface));
 		int index = g_StepSurfaces.FindString(surface);
@@ -182,9 +190,9 @@ void BuildSteps()
 				PrecacheScriptSound(gameSound);
 			}
 		}
-		g_Steps.Set(f, index, STEP_SURFACE);
-		g_Steps.Set(f, volume, STEP_VOLUME);
-		g_Steps.Set(f, hurt ? 1 : 0, STEP_FALL_DAMAGE);
+		steps.Set(f, index, STEP_SURFACE);
+		steps.Set(f, volume, STEP_VOLUME);
+		steps.Set(f, hurt ? 1 : 0, STEP_FALL_DAMAGE);
 		if (hurt)
 		{
 			hurts++;
@@ -214,6 +222,7 @@ void BuildSteps()
 		PrecacheScriptSound(FALL_DAMAGE_SOUND);
 	}
 	PrintToServer("[srl_replay] footsteps: %d jumps, %d landings (%d with the fall-damage sound); surfaces: %s", jumps, landings, hurts, list);
+	return steps;
 }
 
 // The step sound (stepleft or stepright, by `side`) of a surface, following

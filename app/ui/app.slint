@@ -8,7 +8,7 @@ import "../fonts/DejaVuSansMono.ttf";
 import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, KeyFocus, Info, InfoCard } from "widgets.slint";
 export { Theme }
 
-import { AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane } from "state.slint";
+import { AppState, Overlay, Settings, QueueRow, CamPathRow, RaceRunnerRow, TagStandIn, MomRow, Clip, Span, Lane } from "state.slint";
 import { QueueColumn } from "queue.slint";
 import { PreviewColumn } from "preview.slint";
 import { SettingsColumn } from "settings.slint";
@@ -16,8 +16,8 @@ import { EditorScreen } from "editor/editor.slint";
 import { CameraScreen } from "editor/camera_screen.slint";
 import { LaunchScreen } from "launch.slint";
 import { EditorState, TlClip, BinItem } from "editor/state.slint";
-import { CameraState, CamShot, CamSection } from "editor/camera_state.slint";
-export { Info, AppState, Overlay, Settings, QueueRow, CamPathRow, MomRow, Clip, Span, Lane, EditorState, TlClip, BinItem, CameraState, CamShot, CamSection }
+import { CameraState, CamShot, CamSection, CamRunner } from "editor/camera_state.slint";
+export { Info, AppState, Overlay, Settings, QueueRow, CamPathRow, RaceRunnerRow, TagStandIn, CamRunner, MomRow, Clip, Span, Lane, EditorState, TlClip, BinItem, CameraState, CamShot, CamSection }
 export component AppWindow inherits Window {
     title: "Source Render Lab";
     icon: @image-url("../../branding/icon-256.png");
@@ -133,10 +133,19 @@ export component AppWindow inherits Window {
                         options: ["Render", "Edit"];
                         current: AppState.mode;
                         picked(i) => {
-                            // Leaving the Camera page opened from the queue closes it (and its game), else Edit would show it.
-                            if CameraState.open && CameraState.from-queue { CameraState.close-page(); }
+                            // The switch leaves the Camera page (and closes its game): it has no back button of its own.
+                            if CameraState.open { CameraState.close-page(); }
                             AppState.mode = i;
                         }
+                    }
+                    // On the Camera page: what it is on.
+                    if CameraState.open: Text {
+                        text: CameraState.title + " · " + CameraState.note;
+                        font-size: 12.5px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if AppState.update-version != "": Rectangle {

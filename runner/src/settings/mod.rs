@@ -74,6 +74,16 @@ pub struct Settings {
     /// Landings fast enough to hurt play the fall-damage sound (servers
     /// without godmode; bhop servers block the damage, so it never played).
     pub fall_damage_sound: bool,
+    /// A race: the others' footsteps, as a share of the followed one's volume (0: silent).
+    pub ghost_sound: f64,
+    /// A race: another runner vanishes once finished, instead of standing on their last frame.
+    pub ghost_vanish: bool,
+    /// Lines through the world along each runner's path (`trails.rs`); None: none.
+    pub trails: Option<crate::trails::Trails>,
+    /// A race: how solid the others are drawn, 0-255 (a runner's own `alpha` wins).
+    pub ghost_alpha: u8,
+    /// A race: what runs made from a demo are lined up on (`race_start.rs`).
+    pub race_start: crate::replay::race_start::RaceStart,
     /// The server tick playback starts on.
     pub start_tick: u32,
     /// The movie starts this many server ticks after playback.
@@ -131,6 +141,11 @@ impl Default for Settings {
             steps_in_game: false,
             map_sound: true,
             fall_damage_sound: true,
+            ghost_sound: 0.0,
+            ghost_vanish: false,
+            trails: None,
+            ghost_alpha: crate::replay::race::GHOST_ALPHA,
+            race_start: Default::default(),
             start_tick: 1200,
             movie_delay_ticks: 0,
             demo_commands: vec![],
@@ -146,6 +161,9 @@ impl Default for Settings {
 }
 
 /// Every setting's name and a line of help (srl-render's help lists them).
+/// `ghost_sound: true`: the others' footsteps at this share of the followed one's volume.
+pub const GHOST_SOUND: f64 = 0.4;
+
 pub const SETTINGS: &[(&str, &str)] = &[
     ("width", "video width, 16-7680 (1920)"),
     ("height", "video height, 16-4320 (1080)"),
@@ -187,6 +205,14 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("steps_in_game", "replays: the game plays the footsteps instead of mixing them in (false)"),
     ("fall_damage_sound", "replays: landings fast enough to hurt play the fall-damage sound, as on servers without godmode (true; false: as on bhop servers, which block the damage)"),
     ("map_sound", "replays: the game's own sound, the map's music and ambience, under the footsteps; false: the footsteps and fall damage alone (true)"),
+    ("ghost_sound", "a race: the other runners' footsteps, true (0.4 of the followed one's volume) or a share 0-1 (false: silent)"),
+    ("ghost_alpha", "a race: how solid the other runners are drawn, 0-255 (100: see-through); a runner's own \"alpha\" wins"),
+    ("race_start", "a race: what runs made from a demo are lined up on: {\"zone\": [[x, y, z], [x, y, z]]} (the start zone's corners: where they leave it) or {\"line\": {\"at\": [x, y, z], \"yaw\": degrees}} (where they cross it); null: by place against a shavit run (null)"),
+    ("ghost_after_end", "a race: a runner who has finished stands on their last frame (\"stand\") or vanishes (\"vanish\")"),
+    (
+        "trails",
+        "replays: a line through the world along each runner's path, hidden behind walls: true, or {\"colour\": \"runner\"|\"speed\"|\"#rrggbb\", \"behind\": 3|\"all\", \"ahead\": 0|\"all\", \"width\": 3, \"glow\": 0.5, \"fade\": true, \"jumps\": false, \"height\": 24, \"speed_range\": [250, 1000]} (false)",
+    ),
     ("start_tick", "replays: the server tick playback starts on, 300-100000 (1200)"),
     ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (0)"),
     ("demo_commands", "demos: console commands just before the start ([])"),
@@ -327,6 +353,23 @@ impl Settings {
             "steps_in_game" => self.steps_in_game = boolean()?,
             "map_sound" => self.map_sound = boolean()?,
             "fall_damage_sound" => self.fall_damage_sound = boolean()?,
+            "ghost_sound" => {
+                self.ghost_sound = match v {
+                    Value::Bool(b) => f64::from(u8::from(*b)) * GHOST_SOUND,
+                    Value::Number(n) if n.as_f64().is_some_and(|x| (0.0..=1.0).contains(&x)) => n.as_f64().unwrap(),
+                    _ => return Err(bad("true, false or a share 0-1")),
+                }
+            }
+            "ghost_alpha" => self.ghost_alpha = int(0, 255)? as u8,
+            "race_start" => self.race_start = crate::replay::race_start::RaceStart::from_json(v)?,
+            "ghost_after_end" => {
+                self.ghost_vanish = match text()?.as_str() {
+                    "stand" => false,
+                    "vanish" => true,
+                    o => return Err(format!("\"ghost_after_end\" must be \"stand\" or \"vanish\" (got \"{o}\")")),
+                }
+            }
+            "trails" => self.trails = crate::trails::Trails::from_json(v).map_err(|e| e.to_string())?,
             "start_tick" => self.start_tick = int(300, 100000)? as u32,
             "movie_delay_ticks" => self.movie_delay_ticks = int(0, 1000)? as u32,
             "demo_commands" => self.demo_commands = commands()?,

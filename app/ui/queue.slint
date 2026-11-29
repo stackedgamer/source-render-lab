@@ -1,8 +1,8 @@
 // The queue column: the files to render, adding files and runs (SourceJump, Momentum), Render all.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot } from "widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot, KeyFocus } from "widgets.slint";
 import { InfoText } from "info_text.slint";
-import { AppState, Overlay, CamPathRow } from "state.slint";
+import { AppState, Overlay, CamPathRow, RaceRunnerRow } from "state.slint";
 import { Link } from "editor/side_page.slint";
 import { MomentumBoard } from "momentum_board.slint";
 
@@ -34,6 +34,106 @@ component PathRow inherits VerticalLayout {
         font-size: 11.5px;
         color: root.path.state == 2 ? Theme.ok : root.path.state == 4 ? Theme.err : Theme.muted;
     }
+}
+
+// A race row's runner: its colour (a click: the next one), name and time, who the camera follows (Follow on the
+// others), ✕ to take it out of the race.
+component RunnerRow inherits VerticalLayout {
+    in property <RaceRunnerRow> runner;
+    in property <bool> busy;
+    callback colour();
+    callback follow();
+    callback remove();
+    callback rename(string);
+    property <bool> naming;
+    spacing: 0px;
+    padding-bottom: 3px;
+    HorizontalLayout {
+        height: 18px;
+        spacing: 7px;
+        Rectangle {
+            width: 12px;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: root.runner.colour;
+                border-width: dot-touch.has-hover ? 2px : 0px;
+                border-color: Theme.text;
+                dot-touch := TouchArea { mouse-cursor: pointer; enabled: !root.busy; clicked => { root.colour(); } }
+            }
+        }
+        // The name: their tag in the video; a click types another.
+        if !root.naming: Text {
+            text: root.runner.name;
+            font-size: 12px;
+            color: name-touch.has-hover && !root.busy ? Theme.accent : Theme.text;
+            overflow: elide;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            name-touch := TouchArea { mouse-cursor: root.busy ? default : text; enabled: !root.busy; clicked => { root.naming = true; } }
+        }
+        if root.naming: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: Theme.accent;
+            background: Theme.bg;
+            TextInput {
+                x: 4px;
+                width: parent.width - 8px;
+                text: root.runner.name;
+                font-size: 12px;
+                color: Theme.text;
+                vertical-alignment: center;
+                single-line: true;
+                init => { self.focus(); self.select-all(); }
+                accepted => {
+                    // The field goes away with the keyboard in it: hand the keys back.
+                    if root.naming { root.naming = false; root.rename(self.text); KeyFocus.back += 1; }
+                }
+                changed has-focus => {
+                    if !self.has-focus && root.naming { root.naming = false; root.rename(self.text); }
+                }
+            }
+        }
+        if root.runner.followed: Text { text: "Followed"; font-size: 11.5px; color: Theme.accent; vertical-alignment: center; }
+        if !root.runner.followed && !root.busy: Link { text: "Follow"; clicked => { root.follow(); } }
+        if !root.busy: Link { text: "✕"; symbol: true; clicked => { root.remove(); } }
+    }
+    HorizontalLayout {
+        padding-left: 19px;
+        Text {
+            text: root.runner.line + (root.runner.nudged ? " · lined up by hand" : "");
+            font-size: 11px;
+            color: Theme.muted;
+            overflow: elide;
+        }
+    }
+    if root.runner.lined != "": HorizontalLayout {
+        padding-left: 19px;
+        Text {
+            text: root.runner.lined;
+            font-size: 11px;
+            color: root.runner.lined-warn ? Theme.err : Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+// Over runs of one map that could race: the map and how many, and Race these.
+component GroupHead inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> button;
+    in property <bool> busy;
+    callback clicked();
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 6px;
+    spacing: 8px;
+    Text { text: root.text; font-size: 11.5px; color: Theme.muted; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+    if !root.busy: Button { small: true; text: root.button; clicked => { root.clicked(); } }
+    Rectangle { width: 18px; InfoDot { title: InfoText.race-title; body: InfoText.race; } }
 }
 
 export component KindBadge inherits Rectangle {
@@ -81,7 +181,16 @@ export component QueueColumn inherits Rectangle {
                 padding-left: 8px;
                 padding-right: 8px;
                 spacing: 4px;
-                for row[i] in AppState.queue: item := Rectangle {
+                for row[i] in AppState.queue: VerticalLayout {
+                spacing: 4px;
+                // Runs of one map that could race: over the first of them (race_group.rs).
+                if row.group-head != "": GroupHead {
+                    text: row.group-head;
+                    button: row.group-button;
+                    busy: AppState.rendering;
+                    clicked => { AppState.race-group(i); }
+                }
+                item := Rectangle {
                     height: content.preferred-height;
                     border-radius: 10px;
                     background: i == AppState.selected || item-touch.has-hover ? Theme.panel-2 : transparent;
@@ -152,6 +261,26 @@ export component QueueColumn inherits Rectangle {
                                         small: true;
                                         text: "Edit";
                                         clicked => { AppState.open-in-editor(i); }
+                                    }
+                                }
+                                // A race: its runners, and adding one.
+                                if row.runners.length > 0: VerticalLayout {
+                                    spacing: 0px;
+                                    padding-top: 4px;
+                                    for r[k] in row.runners: RunnerRow {
+                                        runner: r;
+                                        busy: AppState.rendering;
+                                        colour => { AppState.race-colour(i, k); }
+                                        follow => { AppState.race-follow(i, k); }
+                                        remove => { AppState.race-remove(i, k); }
+                                        rename(name) => { AppState.race-rename(i, k, name); }
+                                    }
+                                    if !AppState.rendering && row.runners.length < 63: HorizontalLayout {  // the runner's MAX_RUNNERS
+                                        alignment: start;
+                                        spacing: 6px;
+                                        Link { text: "+ Add a run…"; clicked => { AppState.race-add(i); } }
+                                        Link { text: "Split"; clicked => { AppState.race-split(i); } }
+                                        Rectangle { width: 18px; InfoDot { title: InfoText.race-title; body: InfoText.race; } }
                                     }
                                 }
                                 // Its camera paths: a line about them, and selected, each one (Edit ›, ✕) and a new one.
@@ -264,6 +393,7 @@ export component QueueColumn inherits Rectangle {
                             }
                         }
                     }
+                }
                 }
             }
         }

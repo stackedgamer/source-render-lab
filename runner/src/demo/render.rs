@@ -11,7 +11,7 @@ use crate::game::launch::{game_env, run_game, wait_for_capture, Launch};
 use crate::game::mux::mux;
 use crate::game::profile::Profile;
 use crate::game::video::display_commands;
-use crate::overlay::data::Track;
+use crate::overlay::data::{one_follow, one_track, Track};
 use crate::overlay::feed::Feeds;
 use crate::session::Session;
 use crate::settings::Settings;
@@ -345,8 +345,8 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     s.say(plan.summary.clone());
     let (args, encoder) = capture_args(s, settings, &stem)?;
     let track = || Track::from_demo(&Demo::open(&plan.input)?, start, end, plan.follow_entity);
-    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
-    let track = || Track::from_demo(&Demo::open(&plan.input)?, start, end, plan.follow_entity);
+    let (feeds, args) = Feeds::start(s, settings, one_track(track), plan.frames, &stem, args)?;
+    let track = || Ok(vec![one_follow(Track::from_demo(&Demo::open(&plan.input)?, start, end, plan.follow_entity)?)]);
     let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, track, plan.camera_entity)
         .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
     wait_for_no_game(s)?;

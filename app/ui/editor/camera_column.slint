@@ -35,20 +35,55 @@ export component CameraRow inherits VerticalLayout {
     }
 }
 
+// A race: whom the selected shot follows (its camera, overlays and solid body; the others ghosts).
+component FollowPick inherits VerticalLayout {
+    spacing: 2px;
+    padding-bottom: 4px;
+    Text { text: "Follow"; font-size: 12px; color: Theme.muted; }
+    for r[i] in CameraState.runners: Rectangle {
+        height: 24px;
+        border-radius: 5px;
+        background: CameraState.sel-follow == i ? Theme.panel-2 : pick.has-hover ? Theme.panel-2.transparentize(0.5) : transparent;
+        pick := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                KeyFocus.back += 1;
+                CameraState.set-follow(i);
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            spacing: 8px;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: r.colour;
+            }
+            Text {
+                text: r.name;
+                font-size: 12.5px;
+                color: CameraState.sel-follow == i ? Theme.text : Theme.muted;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
 // The Camera page's top: the run, and the selected shot's or slow motion's settings (how to use the page: the ? by its title).
 export component CameraShotPanel inherits VerticalLayout {
     alignment: start;
     spacing: 6px;
     padding: 16px;
-    padding-top: 8px;
-    Text { text: CameraState.title; font-size: 14px; font-weight: 600; overflow: elide; }
-    // The run's line only while nothing is selected: the selection's settings need the room.
-    if CameraState.sel-what < 0: Text { text: CameraState.note; font-size: 12px; color: Theme.muted; wrap: word-wrap; }
     // A shot by hand: the key nearest the playhead.
     if CameraState.sel-what == 0 && CameraState.sel-kind == 4: VerticalLayout {
         spacing: 6px;
         padding-top: 8px;
         SectionTitle { text: CameraState.sel-title; }
+        if CameraState.runners.length > 0: FollowPick { }
         HorizontalLayout {
             alignment: start;
             Seg {
@@ -120,6 +155,7 @@ export component CameraShotPanel inherits VerticalLayout {
         spacing: 6px;
         padding-top: 8px;
         SectionTitle { text: CameraState.sel-title; }
+        if CameraState.runners.length > 0: FollowPick { }
         Seg {
             options: ["Player", "Chase", "Orbit", "Side-on"];
             current: CameraState.sel-kind;

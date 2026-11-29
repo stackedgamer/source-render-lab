@@ -6,7 +6,8 @@ fn main() {
     // motion blur passes, depth of field's two, the light shafts' three and bounced light's three; the depth reads and the
     // effects worked out from it.
     // A module may be several files, joined in order (bounce.wgsl uses nv12.wgsl's bindings).
-    let shaders: [(&[&str], &[&str]); 2] = [
+    // Path trails are drawn (trail.wgsl: a vertex and two fragment stages).
+    let shaders: [(&[&str], &[&str]); 3] = [
         (
             &["shaders/nv12.wgsl", "shaders/bounce.wgsl"],
             &[
@@ -24,6 +25,7 @@ fn main() {
             ],
         ),
         (&["shaders/depth.wgsl"], &["depth_ms", "depth_one", "follow", "look_at"]),
+        (&["shaders/trail.wgsl", "shaders/tag.wgsl"], &["vs", "fs_ms", "fs_one", "vs_tag", "fs_tag_ms", "fs_tag_one"]),
     ];
     for (paths, entries) in shaders {
         let mut src = String::new();
@@ -37,10 +39,8 @@ fn main() {
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&src)));
         for entry in entries {
-            let pipeline = naga::back::spv::PipelineOptions {
-                shader_stage: naga::ShaderStage::Compute,
-                entry_point: (*entry).into(),
-            };
+            let stage = module.entry_points.iter().find(|e| e.name == *entry).map(|e| e.stage).unwrap();
+            let pipeline = naga::back::spv::PipelineOptions { shader_stage: stage, entry_point: (*entry).into() };
             let words =
                 naga::back::spv::write_vec(&module, &info, &naga::back::spv::Options::default(), Some(&pipeline))
                     .unwrap();

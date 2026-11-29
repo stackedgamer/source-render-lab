@@ -1,7 +1,9 @@
 // The settings column: this video or my defaults, motion blur, look, overlays, output, and each overlay's page.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, EditLink } from "widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, EditLink, InfoDot } from "widgets.slint";
+import { InfoText } from "info_text.slint";
 import { AppState, Overlay } from "state.slint";
+import { Link } from "editor/side_page.slint";
 import { OverlayPage } from "overlay_page.slint";
 import { CustomPage } from "custom_page.slint";
 import { DepthEffects } from "depth_effects.slint";
@@ -9,6 +11,7 @@ import { LookPage } from "look_page.slint";
 import { SizePage } from "size_page.slint";
 import { ModelPage } from "model_page.slint";
 import { Picker } from "editor/colour.slint";
+import { TrailsPage } from "trails_page.slint";
 
 export component SettingsColumn inherits Rectangle {
     width: 340px;
@@ -260,6 +263,14 @@ export component SettingsColumn inherits Rectangle {
                         Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.ao; toggled => { AppState.settings.ao = !AppState.settings.ao; AppState.edited(); } }
                     }
                     DepthEffects { }
+                    // Its settings on its own page (trails_page.slint); the dot and reset cover them (one bit).
+                    SettingRow {
+                        label: "Path trails";
+                        help: !AppState.css-replay ? "CS:S replays only" : AppState.settings.trails ? "In the video and the open game" : "A line along each run, hidden behind walls";
+                        changed: AppState.ch(38); reset => { AppState.reset-field(38); }
+                        EditLink { clicked => { AppState.page = 13; } }
+                        Toggle { y: (Theme.row-h - self.height) / 2; locked: !AppState.css-replay; on: AppState.settings.trails && AppState.css-replay; toggled => { AppState.settings.trails = !AppState.settings.trails; AppState.edited(); } }
+                    }
                     SettingRow {
                         label: "Custom";
                         help: AppState.custom-count == 0 ? "Your own console commands" : AppState.custom-count == 1 ? "1 command of your own" : AppState.custom-count + " commands of your own";
@@ -278,17 +289,21 @@ export component SettingsColumn inherits Rectangle {
                     for o[i] in [
                         { name: "Speed", help: "" },
                         { name: "Keys", help: AppState.clip-info.kind == 2 ? "SourceTV demos don’t record keys" : "" },
-                        { name: "Timer", help: AppState.clip-info.kind == 0 ? "Run time from the replay" : "Time since the clip started" }]: SettingRow {
+                        { name: "Timer", help: AppState.clip-info.kind == 0 ? "Run time from the replay" : "Time since the clip started" },
+                        { name: "Gap", help: "Behind the leader at the same place" },
+                        { name: "Name tags", help: "Each runner's name over their head" }]: SettingRow {
+                        visible: i < 3 || AppState.race-row;
+                        height: i < 3 || AppState.race-row ? self.preferred-height : 0px;
                         label: o.name;
                         help: o.help;
-                        changed: AppState.ch(10 + i);
-                        reset => { AppState.reset-field(10 + i); }
-                        EditLink { clicked => { AppState.page = i + 1; } }
+                        changed: AppState.ch(i == 3 ? 37 : i == 4 ? 39 : 10 + i);
+                        reset => { AppState.reset-field(i == 3 ? 37 : i == 4 ? 39 : 10 + i); }
+                        EditLink { clicked => { AppState.page = i == 3 ? 11 : i == 4 ? 12 : i + 1; } }
                         Toggle {
                             y: (Theme.row-h - self.height) / 2;
                             enabled: i != 1 || AppState.clip-info.kind != 2;
-                            on: i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on;
-                            toggled => { AppState.ov-set(i, "on", (i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : AppState.settings.timer.on) ? 0 : 1, true); }
+                            on: i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : i == 3 ? AppState.settings.gap.on : i == 4 ? AppState.settings.tags.on : AppState.settings.timer.on;
+                            toggled => { AppState.ov-set(i, "on", (i == 0 ? AppState.settings.speed.on : i == 1 ? AppState.settings.keys.on : i == 3 ? AppState.settings.gap.on : i == 4 ? AppState.settings.tags.on : AppState.settings.timer.on) ? 0 : 1, true); }
                         }
                     }
                     HorizontalLayout {
@@ -298,6 +313,59 @@ export component SettingsColumn inherits Rectangle {
                     }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
+                // ---- a race's other runners (the ghosts)
+                if AppState.race-row: VerticalLayout {
+                    padding-top: 14px;
+                    padding-bottom: 8px;
+                    padding-left: 6px;
+                    padding-right: 22px;
+                    HorizontalLayout {
+                        padding-left: 13px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+                        SectionTitle { text: "RACE"; vertical-alignment: center; }
+                        InfoDot { title: InfoText.ghosts-title; body: InfoText.ghosts; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    // The map's start (not a setting of the video): what lines up runs made from a demo.
+                    if AppState.race-start != "": VerticalLayout {
+                        padding-left: 13px;
+                        padding-bottom: 6px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Lined up on"; font-size: 13px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                            Link { text: "Zones file…"; clicked => { AppState.race-start-file(); } }
+                            if AppState.race-start-mine: Link { text: "Reset"; clicked => { AppState.race-start-reset(); } }
+                        }
+                        Text { text: AppState.race-start; font-size: 11.5px; color: Theme.muted; overflow: elide; }
+                    }
+                    SettingRow {
+                        label: "How solid";
+                        help: "The other runners: lower is more see-through";
+                        changed: AppState.ch(34); reset => { AppState.reset-field(34); }
+                        Slider {
+                            y: (Theme.row-h - self.height) / 2;
+                            minimum: 10; maximum: 100; step: 5;
+                            value: AppState.settings.ghost-alpha / 2.55;
+                            changed(v) => { AppState.settings.ghost-alpha = Math.round(v * 2.55); AppState.edited(); }
+                        }
+                        Text { width: 40px; text: Math.round(AppState.settings.ghost-alpha / 2.55) + " %"; font-size: 12.5px; color: Theme.muted; vertical-alignment: center; horizontal-alignment: right; }
+                    }
+                    SettingRow {
+                        label: "Their footsteps";
+                        help: AppState.settings.ghost-sound ? "The others' steps too, quieter" : "Only the followed runner's steps";
+                        changed: AppState.ch(35); reset => { AppState.reset-field(35); }
+                        Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.ghost-sound; toggled => { AppState.settings.ghost-sound = !AppState.settings.ghost-sound; AppState.edited(); } }
+                    }
+                    SettingRow {
+                        label: "At the finish";
+                        help: AppState.settings.ghost-vanish ? "A runner who is done disappears" : "A runner who is done stands where they finished";
+                        changed: AppState.ch(36); reset => { AppState.reset-field(36); }
+                        Seg { y: (Theme.row-h - self.height) / 2; options: ["Stand", "Vanish"]; current: AppState.settings.ghost-vanish ? 1 : 0; picked(i) => { AppState.settings.ghost-vanish = i == 1; AppState.edited(); } }
+                    }
+                }
+                if AppState.race-row: Rectangle { height: 1px; background: Theme.line; }
                 // ---- output
                 VerticalLayout {
                     padding-top: 14px;
@@ -357,10 +425,10 @@ export component SettingsColumn inherits Rectangle {
         }
         // ---- an overlay's own page
         OverlayPage {
-            x: AppState.page >= 1 && AppState.page <= 3 ? 0 : parent.width;
+            x: (AppState.page >= 1 && AppState.page <= 3) || AppState.page == 11 || AppState.page == 12 ? 0 : parent.width;
             width: parent.width;
             height: parent.height;
-            opacity: AppState.page >= 1 && AppState.page <= 3 ? 1 : 0;
+            opacity: (AppState.page >= 1 && AppState.page <= 3) || AppState.page == 11 || AppState.page == 12 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- a Look effect's own page
@@ -369,6 +437,14 @@ export component SettingsColumn inherits Rectangle {
             width: parent.width;
             height: parent.height;
             opacity: AppState.page >= 5 && AppState.page <= 8 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Path trails
+        TrailsPage {
+            x: AppState.page == 13 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 13 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- Output's Video size

@@ -72,6 +72,17 @@ fn current() -> Saved {
                 skip: it.skip,
                 over: it.over.clone(),
                 mask: it.mask,
+                race: it
+                    .race
+                    .iter()
+                    .map(|r| format::SavedRunner {
+                        file: r.path.clone(),
+                        offset_ms: r.offset_ms,
+                        colour: r.colour,
+                        name: r.renamed.then(|| r.name.clone()),
+                    })
+                    .collect(),
+                followed: it.followed,
             })
             .collect();
         Saved { defaults: a.defaults.clone(), jobs, selected: a.sel }
@@ -161,6 +172,24 @@ fn restore(ui: &AppWindow, saved: Saved) {
             it.output = j.done;
             it.paths = j.paths;
             it.skip = j.skip;
+            if !j.race.is_empty() {
+                it.race = j
+                    .race
+                    .iter()
+                    .map(|r| {
+                        let mut runner = crate::queue::race::read_runner(&r.file, r.colour)
+                            .map(|(_, r)| r)
+                            .unwrap_or_else(|| crate::queue::race::RaceRunner::missing(&r.file));
+                        (runner.colour, runner.offset_ms) = (r.colour, r.offset_ms);
+                        if let Some(n) = &r.name {
+                            (runner.name, runner.renamed) = (n.clone(), true);
+                        }
+                        runner
+                    })
+                    .collect();
+                it.followed = j.followed;
+                it.path = it.race[it.followed.min(it.race.len() - 1)].path.clone();
+            }
             it.restored = Some(j.range.unwrap_or_default());
             if it.path.exists() {
                 ids.push(it.id);

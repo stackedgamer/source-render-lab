@@ -41,9 +41,13 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
             let ext = ["mkv", "mp4", "mov"][s.format.clamp(0, 2) as usize];
             let (w, h) = (s.width, s.height);
             let out = crate::out_folder::render_dir(s).join(format!("{}-{}.{}", n + 1, sanitize(&it.name), ext));
-            let mut j = serde_json::json!({
-                "name": it.name, "input": it.path, "output": out,
-            });
+            let mut j = serde_json::json!({ "name": it.name, "output": out });
+            if it.is_race() {
+                j["replays"] = it.replays_json();
+                j["race_start"] = crate::race_start::job_value(&it.map);
+            } else {
+                j["input"] = it.path.to_string_lossy().into();
+            }
             if !check_only {
                 j["blur_samples"] = (if s.blur_on { s.samples } else { 1 }).into();
                 j["exposure"] = ((s.exposure as f64 * 1000.0).round() / 1000.0).into();
@@ -54,6 +58,14 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 j["hdr"] = s.hdr.into();
                 j["map_sound"] = s.map_sound.into();
                 j["fall_damage_sound"] = s.fall_damage.into();
+                if it.is_race() {
+                    j["ghost_alpha"] = s.ghost_alpha.clamp(0, 255).into();
+                    j["ghost_sound"] = s.ghost_sound.into();
+                    j["ghost_after_end"] = (if s.ghost_vanish { "vanish" } else { "stand" }).into();
+                }
+                if let Some(t) = trails_of(it, s).0 {
+                    j["trails"] = t.to_json();
+                }
                 let (model, weapon) = worn(it, s);
                 if !weapon.is_empty() {
                     j["weapon"] = weapon.into();
@@ -85,9 +97,17 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 if !commands.is_empty() {
                     j["commands"] = commands.into();
                 }
-                let overlays = job_overlays(s, it.kind == Kind::SourceTv);
-                if overlays.any() {
+                let mut overlays = job_overlays(s, it.kind == Kind::SourceTv);
+                // The gap: a race's only, against a runner by the job's place.
+                overlays.gap = overlays
+                    .gap
+                    .filter(|_| it.is_race())
+                    .map(|g| srl_runner::overlay::Style { against: it.job_against(g.against), ..g });
+                overlays.tags = trails_of(it, s).1;
+                if overlays.any() || overlays.tags.is_some() {
                     j["overlays"] = overlays.to_json();
+                }
+                if overlays.any() {
                     j["overlay_output"] = Output::NAMES[s.overlay_output.clamp(0, 2) as usize].into();
                 }
                 if it.ticks {
@@ -117,6 +137,19 @@ pub(crate) fn look_of(s: &Settings) -> srl_runner::settings::Look {
     r.look
 }
 
+/// The path trails (CS:S replays) and name tags (a race's only, drawn in the world, not by the overlay feed)
+/// as the runner's `trails` and `overlays.tags`, and a race's names and colours in the job's order.
+pub(crate) fn trails_of(it: &Item, s: &Settings) -> TrailsOf {
+    let trails = crate::trails::runner(s).filter(|_| it.holds_weapon());
+    let tags = job_overlays(s, it.kind == Kind::SourceTv).tags.filter(|_| it.is_race());
+    let runners =
+        it.job_order().into_iter().filter_map(|k| it.race.get(k)).map(|r| (r.name.clone(), r.colour)).collect();
+    (trails, tags, runners)
+}
+
+pub(crate) type TrailsOf =
+    (Option<srl_runner::trails::Trails>, Option<srl_runner::overlay::Style>, Vec<(String, [u8; 3])>);
+
 /// The followed player's model and weapon as the runner's `player_model` and
 /// `weapon` ("" each: as recorded), where the file can take them.
 pub(crate) fn worn(it: &Item, s: &Settings) -> (String, &'static str) {
@@ -137,7 +170,7 @@ pub(crate) fn path_job(n: usize, it: &Item, s: &Settings, path: &CameraPath) -> 
     let mut j = job_json(&[(n, on_part, s.clone())], false)["jobs"][0].take();
     let keys = path.job_keys(part);
     if keys.camera.is_on() {
-        j["camera"] = keys.camera.to_json();
+        j["camera"] = it.job_camera(&keys.camera).to_json();
     }
     if keys.speed.is_on() {
         j["speed"] = keys.speed.to_json();

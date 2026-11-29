@@ -12,7 +12,7 @@ const ANTIALIAS: [i64; 3] = [0, 4, 8];
 /// The runner's detail names, in the app's order.
 const DETAIL: [&str; 2] = srl_runner::game::video::Detail::NAMES;
 /// A job's own words; everything else in a job is a setting it changed.
-pub(super) const JOB_KEYS: [&str; 12] = [
+pub(super) const JOB_KEYS: [&str; 14] = [
     "input",
     "name",
     "map",
@@ -25,6 +25,8 @@ pub(super) const JOB_KEYS: [&str; 12] = [
     "speed",
     "camera_paths",
     "skip",
+    "replays",
+    "followed",
 ];
 
 /// A saved video size the runner and the encoders take: even, within the runner's limits.
@@ -77,7 +79,14 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
         put("overlay_output", pick(&Output::NAMES.map(Value::from), s.overlay_output));
     }
     let mut ov = Map::new();
-    for (bit, w, o) in [(10, Which::Speed, &s.speed), (11, Which::Keys, &s.keys), (12, Which::Timer, &s.timer)] {
+    for (w, o) in [
+        (Which::Speed, &s.speed),
+        (Which::Keys, &s.keys),
+        (Which::Timer, &s.timer),
+        (Which::Gap, &s.gap),
+        (Which::Tags, &s.tags),
+    ] {
+        let bit = crate::overlays::overlay_bit(w);
         if has(bit) {
             let mut v = style_of(o).to_json(w);
             v["on"] = o.on.into();
@@ -110,6 +119,18 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
     }
     if has(33) {
         put("fall_damage_sound", s.fall_damage.into());
+    }
+    if has(34) {
+        put("ghost_alpha", s.ghost_alpha.into());
+    }
+    if has(35) {
+        put("ghost_sound", s.ghost_sound.into());
+    }
+    if has(36) {
+        put("ghost_after_end", (if s.ghost_vanish { "vanish" } else { "stand" }).into());
+    }
+    if has(38) {
+        put("trails", crate::trails::json(s));
     }
     if has(18) {
         put("ambient_occlusion", (if s.ao { crate::runner::AO_STRENGTH } else { 0.0 }).into());
@@ -210,7 +231,7 @@ pub(super) fn read_settings(m: &Map<String, Value>, base: &Settings, problems: &
                         match read_overlay(w, x) {
                             Ok(ov) => {
                                 *crate::overlays::overlay_mut(&mut s, w as i32) = ov;
-                                bits |= 1 << (10 + w as u32);
+                                bits |= 1u64 << crate::overlays::overlay_bit(w);
                             }
                             Err(e) => problems.push(e),
                         }
@@ -284,6 +305,26 @@ pub(super) fn read_settings(m: &Map<String, Value>, base: &Settings, problems: &
                 "fall_damage_sound" => {
                     s.fall_damage = boolean()?;
                     33
+                }
+                "ghost_alpha" => {
+                    s.ghost_alpha = v.as_i64().filter(|a| (0..=255).contains(a)).ok_or("a number 0-255")? as i32;
+                    34
+                }
+                "ghost_sound" => {
+                    s.ghost_sound = boolean()?;
+                    35
+                }
+                "ghost_after_end" => {
+                    s.ghost_vanish = match v.as_str() {
+                        Some("stand") => false,
+                        Some("vanish") => true,
+                        _ => return Err("\"stand\" or \"vanish\"".into()),
+                    };
+                    36
+                }
+                "trails" => {
+                    crate::trails::read(&mut s, v)?;
+                    38
                 }
                 "output_folder" => {
                     s.out_folder = v.as_str().ok_or("a folder")?.into();

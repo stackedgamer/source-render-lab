@@ -323,6 +323,7 @@ mod tests {
             first: 0,
             pos: Some(pos),
             buttons: None,
+            flags: None,
             clock: crate::overlay::data::Clock::Clip,
             clip_start: 0,
             smooth: false,

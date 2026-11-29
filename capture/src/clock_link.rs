@@ -111,3 +111,32 @@ pub(crate) fn note_boxes(w: u32, h: u32) -> [u32; 6] {
     }
     out
 }
+
+/// The live viewfinder's moment for the trails and name tags (`srl_present_moment`, srl_clock_live.h).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Moment {
+    /// Game seconds since the clip's start: paused there.
+    Game(f64),
+    /// A preview's video time (the trails file's `times` turn it into game time).
+    Video(f64),
+    Unknown,
+}
+
+type MomentFn = unsafe extern "C" fn(*mut f64, *mut u32) -> i32;
+static MOMENT: LazyLock<Option<MomentFn>> = LazyLock::new(|| unsafe {
+    let f = find_symbol(c"srl_present_moment");
+    (!f.is_null()).then(|| transmute::<*mut c_void, MomentFn>(f))
+});
+
+/// The moment of the frame the game set up last, and the trails file's number (0: nothing to draw).
+pub(crate) fn live_moment() -> (Moment, u32) {
+    let Some(f) = *MOMENT else { return (Moment::Unknown, 0) };
+    let (mut at, mut file) = (0.0f64, 0u32);
+    let kind = unsafe { f(&mut at, &mut file) };
+    let m = match kind {
+        1 if at.is_finite() => Moment::Game(at),
+        2 if at.is_finite() => Moment::Video(at),
+        _ => Moment::Unknown,
+    };
+    (m, file)
+}

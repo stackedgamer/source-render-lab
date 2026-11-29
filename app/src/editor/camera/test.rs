@@ -24,10 +24,22 @@ pub(crate) fn step(ui: &AppWindow, arg: &str) {
         }
         "value" => s.invoke_set_value(at(0) as i32, at(1), true),
         "kind" => s.invoke_set_kind(at(0) as i32),
+        "follow" => s.invoke_set_follow(at(0) as i32),
         "delete" => s.invoke_delete(),
         "delete-key" => s.invoke_delete_key(),
         "clear" => s.invoke_clear_all(),
         "undo" => s.invoke_undo(),
+        "reset-runner" => s.invoke_runner_reset(at(0) as i32),
+        "start-here" => s.invoke_start_line_here(),
+        "runners" => {
+            use slint::Model;
+            for (k, r) in s.get_runners().iter().enumerate() {
+                eprintln!(
+                    "test: runner {k}: {} | {:.3} – {:.3} | {} | followed {} | known {}",
+                    r.name, r.from, r.to, r.label, r.followed, r.known
+                );
+            }
+        }
         "render" => s.invoke_render(),
         "stop" => s.invoke_stop_render(),
         // Queue row n's camera path m (none: a new one); the live viewfinder: the game, a key (hold 0-2),

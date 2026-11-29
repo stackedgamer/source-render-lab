@@ -1,8 +1,7 @@
-// The Camera page's right side, one column: the run and the selected shot on top, the video's render settings (the Render screen's column) under them
-// while nothing is selected, Render always at the bottom.
+// The Camera page's right side, one column: the selected shot, or while nothing is selected the video's render settings (the Render screen's
+// column), Render always at the bottom. What the page is on is in the window's top bar (app.slint).
 import { ScrollView } from "std-widgets.slint";
-import { Theme, KeyFocus, InfoDot } from "../widgets.slint";
-import { InfoText } from "../info_text.slint";
+import { Theme } from "../widgets.slint";
 import { CameraState } from "camera_state.slint";
 import { CameraShotPanel, CameraRenderBar } from "camera_column.slint";
 import { SettingsColumn } from "../settings.slint";
@@ -12,31 +11,8 @@ export component CameraSide inherits Rectangle {
     background: Theme.panel;
     Rectangle { x: 0; width: 1px; background: Theme.line; }
     VerticalLayout {
-        HorizontalLayout {
-            padding: 16px;
-            padding-bottom: 0px;
-            spacing: 8px;
-            Rectangle {
-                width: back.preferred-width + 16px;
-                height: 30px;
-                border-radius: 7px;
-                background: back-touch.has-hover ? Theme.panel-2 : transparent;
-                back := Text { text: CameraState.from-queue ? "‹ Queue" : "‹ Edit"; font-size: 13px; color: Theme.muted; }
-                back-touch := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { CameraState.close-page(); }
-                    pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
-                }
-            }
-            Text { text: "Camera path"; font-size: 15px; font-weight: 650; vertical-alignment: center; }
-            Rectangle {
-                width: 18px;
-                InfoDot { title: InfoText.camera-title; body: InfoText.camera; }
-            }
-            Rectangle { horizontal-stretch: 1; }
-        }
         // Something selected: its settings get the whole column (a freeze's Into it was cut off on a
-        // short window). Nothing selected: the run's line, then the render settings.
+        // short window). Nothing selected: the render settings.
         if CameraState.sel-what >= 0: ScrollView {
             vertical-stretch: 1;
             CameraShotPanel { width: parent.width; }
@@ -49,7 +25,6 @@ export component CameraSide inherits Rectangle {
             height: 28px;
             vertical-alignment: center;
         }
-        if CameraState.sel-what < 0: CameraShotPanel { }
         if CameraState.sel-what < 0: SettingsColumn { vertical-stretch: 1; }
         Rectangle { height: 1px; background: Theme.line; }
         CameraRenderBar { }

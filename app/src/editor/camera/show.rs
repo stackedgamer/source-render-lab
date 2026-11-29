@@ -49,6 +49,18 @@ pub(super) fn push(ui: &AppWindow) {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return };
         let s = ui.camera();
+        // A race: each runner's colour (the list's order) and whom a shot follows without a pick of its own.
+        let (colours, followed) = APP.with(|a| {
+            let a = a.borrow();
+            let it = a.items.iter().find(|it| it.id == p.item).filter(|it| it.is_race());
+            let colours: Vec<slint::Color> = it
+                .map(|it| {
+                    it.race.iter().map(|r| slint::Color::from_rgb_u8(r.colour[0], r.colour[1], r.colour[2])).collect()
+                })
+                .unwrap_or_default();
+            (colours, it.map_or(0, |it| it.followed))
+        });
+        let follows = |x: &Shot| x.a.follow.unwrap_or(followed);
         let (title, note, part) = APP.with(|a| {
             let a = a.borrow();
             let Some(it) = a.items.iter().find(|it| it.id == p.item) else { return Default::default() };
@@ -80,6 +92,7 @@ pub(super) fn push(ui: &AppWindow) {
                 selected: p.sel == Some(Sel::Shot(i)),
                 // What fills the rest at either end (the player's view): the background, not rendered for itself.
                 background: x.kind() == p.around && (x.from <= 1e-6 || x.to >= p.lane_len() - 1e-6),
+                runner: colours.get(follows(x)).copied().unwrap_or(slint::Color::from_argb_u8(0, 0, 0, 0)),
                 marks: ModelRc::new(VecModel::from(if x.kind() == Kind::Free {
                     free::times(x).iter().map(|t| *t as f32).collect::<Vec<_>>()
                 } else {
@@ -143,9 +156,15 @@ pub(super) fn push(ui: &AppWindow) {
         s.set_freeze_len(floats(frozen.iter().map(|f| f.1 as f32).collect()));
         s.set_freeze_u(floats(starts));
         s.set_lane_len(p.lane_len() as f32);
+        super::runners::push(ui, p);
         s.set_can_undo(!p.undo.is_empty());
         s.set_can_redo(!p.redo.is_empty());
         let mut values = [160.0, 56.0, 0.0, 0.0, 90.0, 0.5, 50.0, 0.5, 0.5, 0.0, 2.5];
+        if let Some(Sel::Shot(i)) = p.sel {
+            if let Some(x) = p.shots.get(i) {
+                s.set_sel_follow(follows(x) as i32);
+            }
+        }
         let (what, title) = match p.sel {
             Some(Sel::Shot(i)) if i < p.shots.len() && p.shots[i].kind() == Kind::Free => {
                 // By hand: the key nearest the playhead.

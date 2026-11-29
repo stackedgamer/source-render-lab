@@ -1,4 +1,4 @@
-// srl_replay's bot body as a chase or orbit camera sees it: the jump animation and standing on the ground.
+// srl_replay's bot bodies as a chase or orbit camera sees them: the jump animation and standing on the ground, for every runner.
 
 // Noclip never runs the game's jump code, so the model would never jump: at
 // each recorded jump (the first tick off the ground, with the jump button
@@ -11,16 +11,16 @@
 // duck code runs in noclip on the recorded duck button and sets FL_DUCKING.
 #define PLAYERANIMEVENT_JUMP 3
 
-bool IsJump(int f)
+bool IsJump(ArrayList frames, int f)
 {
-	return f >= 1 && f < g_Frames.Length
-		&& (g_Frames.Get(f - 1, 6) & FL_ONGROUND) && !(g_Frames.Get(f, 6) & FL_ONGROUND)
-		&& (g_Frames.Get(f, 5) & IN_JUMP);
+	return f >= 1 && f < frames.Length
+		&& (frames.Get(f - 1, 6) & FL_ONGROUND) && !(frames.Get(f, 6) & FL_ONGROUND)
+		&& (frames.Get(f, 5) & IN_JUMP);
 }
 
-void PlayJump(int client, int f)
+void PlayJump(int client, ArrayList frames, int f)
 {
-	if (!IsJump(f))
+	if (!IsJump(frames, f))
 	{
 		return;
 	}
@@ -38,20 +38,25 @@ int EntityHandle(int entity)
 	return EntIndexToEntRef(entity) & ~(1 << 31);
 }
 
-// After the bot's movement, so the snapshot carries the recorded ground flag.
+// After the bots' movement, so the snapshot carries the recorded ground flag.
 public void OnPlayerRunCmdPost(int client, int buttons, int impulse, const float vel[3], const float angles[3], int weapon, int subtype, int cmdnum, int tickcount, int seed, const int mouse[2])
 {
+	if (g_Playing && client != g_Bot)
+	{
+		GhostGround(client);
+		return;
+	}
 	if (g_Frame < 0 || client != g_Bot || g_Frame >= g_Frames.Length)
 	{
 		return;
 	}
-	ShowGround(client, g_Frame);
+	ShowGround(client, g_Frames, g_Frame);
 }
 
-void ShowGround(int client, int f)
+void ShowGround(int client, ArrayList frames, int f)
 {
 	int flags = GetEntityFlags(client);
-	int recorded = g_Frames.Get(f, 6) & FL_ONGROUND;
+	int recorded = frames.Get(f, 6) & FL_ONGROUND;
 	if ((flags & FL_ONGROUND) != recorded)
 	{
 		SetEntityFlags(client, (flags & ~FL_ONGROUND) | recorded);

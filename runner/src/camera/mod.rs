@@ -6,6 +6,7 @@ mod json;
 pub mod path;
 mod place;
 pub mod speed;
+pub mod whom;
 
 pub use place::{change_hold, key_from_view};
 pub use speed::Speed;
@@ -88,6 +89,9 @@ pub struct CameraKey {
     pub roll: f64,
     /// Free, Tripod and Still: the camera's place in the map.
     pub pos: [f64; 3],
+    /// A race: whom the camera follows, by place in the job's `replays` (0, or None: the first, the race's
+    /// clock). The app keeps its race list's places here and turns them into the job's on writing it.
+    pub follow: Option<usize>,
 }
 
 impl CameraKey {
@@ -109,7 +113,13 @@ impl CameraKey {
             pitch: 0.0,
             roll: 0.0,
             pos: [0.0; 3],
+            follow: None,
         }
+    }
+
+    /// The runner it follows, by place in the job's `replays`.
+    pub fn runner(&self) -> usize {
+        self.follow.unwrap_or(0)
     }
 
     /// A free key placed in the map (a tripod or a still camera).
@@ -135,6 +145,11 @@ impl Camera {
     /// Whether any key shows the recording's own view.
     pub fn uses_own_view(&self) -> bool {
         self.keys.iter().any(|k| k.preset == Preset::FirstPerson)
+    }
+
+    /// Whether any key follows another runner than the race's first (the camera file then says whom, per line).
+    pub fn follows_others(&self) -> bool {
+        self.keys.iter().any(|k| k.runner() > 0)
     }
 }
 
@@ -163,14 +178,15 @@ pub fn player_model(name: &str) -> Result<String, String> {
 
 /// The files the clock follows for a render with camera or speed keys
 /// (`<out>.camera.txt`, `<out>.speed.txt`) and the variables that point at
-/// them, and the followed player's model if one is chosen. `frames`: the video's; `game_len`: the clip's game seconds; `track`:
-/// the followed player's ticks; `entity`: where the game draws them.
+/// them, and the followed player's model if one is chosen. `frames`: the video's; `game_len`: the clip's game seconds; `tracks`:
+/// the followed player's ticks (a race: each runner's, the job's order, and the tick each is on at the clip's start);
+/// `entity`: where the game draws the first (a race's others: the next entities).
 pub fn clock_files(
     settings: &crate::settings::Settings,
     stem: &std::path::Path,
     frames: u64,
     game_len: f64,
-    track: impl FnOnce() -> Result<crate::overlay::data::Track, String>,
+    tracks: impl FnOnce() -> Result<Vec<(crate::overlay::data::Track, f64)>, String>,
     entity: Option<usize>,
 ) -> Result<Vec<(String, String)>, String> {
     let speed = &settings.speed;
@@ -202,11 +218,17 @@ pub fn clock_files(
     }
     if camera.is_on() {
         let entity = entity.ok_or("the camera keys need a player to follow")?;
-        let track = track()?;
-        let pos = track.pos.as_ref().ok_or("the camera keys need the followed player's positions")?;
-        let follow = path::Follow { pos, first: track.first, clip_start: track.clip_start, tickrate: track.tickrate };
+        let tracks = tracks()?;
+        let mut follows = vec![];
+        for (track, clip_start) in &tracks {
+            let pos = track.pos.as_ref().ok_or("the camera keys need the followed player's positions")?;
+            follows.push(path::Follow { pos, first: track.first, clip_start: *clip_start, tickrate: track.tickrate });
+        }
+        if let Some(k) = camera.keys.iter().map(CameraKey::runner).find(|&k| k >= follows.len()) {
+            return Err(format!("a camera key follows runner {}, of {}", k + 1, follows.len()));
+        }
         let f = file(".camera.txt");
-        write(&f, path::path_file(camera, &timeline, &follow, entity, video_len))?;
+        write(&f, path::path_file(camera, &timeline, &follows, entity, video_len))?;
         out.push(("SRL_CLOCK_CAMERA".to_string(), f.display().to_string()));
         if !settings.player_model.is_empty() {
             out.push(("SRL_CLOCK_BODY_MODEL".to_string(), settings.player_model.clone()));

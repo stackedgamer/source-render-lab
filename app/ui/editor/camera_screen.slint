@@ -7,7 +7,9 @@ import { CameraSide } from "camera_side.slint";
 import { LivePanel } from "camera_live.slint";
 
 export component CameraScreen inherits Rectangle {
-    property <length> tl-h: Math.min(300px, Math.max(220px, root.height - 380px));
+    // A race's runners each add a lane.
+    property <length> race-h: CameraState.runners.length > 0 ? CameraState.runners.length * 22px + 8px : 0px;
+    property <length> tl-h: Math.min(300px + self.race-h, Math.max(220px + self.race-h, root.height - 380px));
     HorizontalLayout {
         y: 0;
         height: root.height - root.tl-h - 1px;

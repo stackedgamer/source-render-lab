@@ -50,7 +50,7 @@ fn parse(line: &str) -> Result<Option<Command>, String> {
                 Some("still") => Hold::Still,
                 _ => Hold::Player,
             };
-            Command::MakeKey { hold, at: num(2)? }
+            Command::MakeKey { hold, at: num(2)?, runner: if w.len() > 3 { num(3)? as usize } else { 0 } }
         }
         _ => return Ok(None),
     }))

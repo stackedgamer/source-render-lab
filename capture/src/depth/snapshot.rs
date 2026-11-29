@@ -183,7 +183,7 @@ pub(crate) unsafe fn snapshot(dd: &DeviceData, cmd: vk::CommandBuffer, src: &Dep
 }
 
 /// The snapshot to read at the present, if the scene's depth has been copied.
-pub(super) fn snapshot_depth() -> Option<DepthImage> {
+pub(crate) fn snapshot_depth() -> Option<DepthImage> {
     SNAPSHOT.lock().unwrap().as_ref().map(|s| s.depth)
 }
 

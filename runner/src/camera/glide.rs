@@ -3,9 +3,9 @@
 use super::path::{turn, Key};
 use super::{CameraKey, Preset};
 
-/// Keys a glide runs through: free, held the same way (riding, tripod or still).
+/// Keys a glide runs through: free, held the same way (riding, tripod or still), on the same runner.
 pub(super) fn joins(a: &CameraKey, b: &CameraKey) -> bool {
-    a.preset == Preset::Free && b.preset == Preset::Free && a.hold == b.hold
+    a.preset == Preset::Free && b.preset == Preset::Free && a.hold == b.hold && a.runner() == b.runner()
 }
 
 /// The values that glide, angles (indexes 0 and 5) unwrapped by the caller.

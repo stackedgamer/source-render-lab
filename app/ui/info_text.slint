@@ -12,6 +12,26 @@ export global InfoText {
         + "•  Other players, and moving parts of the map such as doors.\n"
         + "•  The demo's own sound. Footsteps are added back.\n"
         + "•  For SourceTV and watched players, the keys overlay shows only jump and duck.";
+    out property <string> race-title: "A race";
+    out property <string> race: "Several runs of one map in one video, side by side, as if raced together. Everyone starts together on one start: where they leave the map's start zone.\n\n"
+        + "•  Followed: the camera follows that runner, and the overlays (speed, keys, timer) are theirs. Follow on another runner switches.\n"
+        + "•  The others run beside them as see-through ghosts, each in its own colour (click a colour dot for the next one). How see-through, whether they make footsteps and what they do at the finish are under RACE in the settings.\n"
+        + "•  The start zone comes from SourceJump by the map's name. Without one, SourceJump runs start where their timers started and runs from a demo where they pass that spot (by place). Each runner's line says which.\n"
+        + "•  No zone, or the wrong one? Under RACE in the settings, load a zones file. Or open a camera path, put the playhead where the followed runner sets off and click start here on their lane: everyone then starts where they cross that spot, on every race of the map. Dragging a lane nudges one runner by hand.\n"
+        + "•  Up to 8 runs, all of the same map. Runs of one map sit together in the queue: Race these makes them one video, Split makes them videos of their own again.";
+    out property <string> ghosts-title: "The other runners";
+    out property <string> ghosts: "In a race, everyone but the followed runner is drawn as a ghost.\n\n"
+        + "•  See-through: how solid they are, from almost invisible to solid. Their colour tints the player model (each runner's dot in the queue); warm colours show best on CS:S's models.\n"
+        + "•  Their footsteps: off, the video has only the followed runner's steps; on, the others' too, quieter.\n"
+        + "•  At the finish: a runner who is done stands where they finished until the video ends, or vanishes.";
+    out property <string> trails-title: "Path trails";
+    out property <string> trails: "A line through the map along each run, drawn into the video as if it were part of the world: walls and players in front of it hide it, and the motion blur streaks it like everything else.\n\n"
+        + "•  Colour: each runner's own (a race's colours; one run is white), or by speed, blue when slow through green and yellow to red when fast.\n"
+        + "•  Behind: how many seconds of the way they came, up to All (from the run's start). Ahead: the way they are about to go, dimmer.\n"
+        + "•  Width, Glow: how thick the line is and how much light it gives off. Fade behind: it fades out toward its end.\n"
+        + "•  Jump markers: a ring on the ground where each jump left it.\n"
+        + "•  In the player's own view the way behind is behind the camera: show Ahead instead.\n\n"
+        + "The trails are drawn into the game's picture, so they show in the video and in the open game (the viewfinder) as they will render, not in the preview here. They cost no render time to speak of.";
     out property <string> camera-title: "Camera path";
     out property <string> camera: "Move the camera during the run: chase the player, circle them, follow from the side, or put the camera anywhere you like, and slow time down for the best moments.\n\n"
         + "•  Shots: each one says where the camera is from that moment on. Pick one with the buttons above the timeline, or click one on the timeline to change it.\n"
