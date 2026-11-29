@@ -11,6 +11,8 @@ use srl_runner::game::profile::{Profile, CSS, MOMENTUM};
 use std::cell::RefCell;
 use std::sync::mpsc;
 
+pub(crate) mod race;
+mod race_group;
 mod shown;
 mod to_replay;
 pub(crate) use shown::refresh;
@@ -78,12 +80,20 @@ pub(crate) struct Item {
     pub(crate) restored: Option<(f64, f64)>,
     /// Being made into a replay (to_replay.rs).
     pub(crate) converting: bool,
+    /// A race (race.rs): its runners, two or more (empty: one replay, `path`), and which is followed (`path` is
+    /// its file).
+    pub(crate) race: Vec<race::RaceRunner>,
+    pub(crate) followed: usize,
 }
 
 impl Item {
     /// A CS:S replay: its bot can be given a weapon (Momentum's replays and demos show what was held).
     pub(crate) fn holds_weapon(&self) -> bool {
         self.kind == Kind::Replay && self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay"))
+    }
+    /// The row plays this file: its own, or one of its race's.
+    pub(crate) fn holds_file(&self, p: &std::path::Path) -> bool {
+        self.path == p || self.race.iter().any(|r| r.path == p)
     }
     /// Camera paths work in its game: they need the clock and srl_tickrate, which Momentum (Strata) lacks.
     pub(crate) fn takes_camera(&self) -> bool {
@@ -179,6 +189,8 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         run_line: None,
         restored: None,
         converting: false,
+        race: vec![],
+        followed: 0,
     }
 }
 
@@ -191,11 +203,11 @@ pub(crate) fn add_paths(weak: Weak<AppWindow>, paths: Vec<PathBuf>) {
     let paths: Vec<PathBuf> = paths.into_iter().map(|p| srl_runner::session::full_path(&p).unwrap_or(p)).collect();
     // A file already in the queue is selected, not added again (a second row of the same run; Windows test, 2026-11-26).
     let (paths, already): (Vec<PathBuf>, Vec<PathBuf>) =
-        paths.into_iter().partition(|p| APP.with(|a| !a.borrow().items.iter().any(|it| &it.path == p)));
+        paths.into_iter().partition(|p| APP.with(|a| !a.borrow().items.iter().any(|it| it.holds_file(p))));
     if let Some(p) = already.first() {
         APP.with(|a| {
             let mut a = a.borrow_mut();
-            a.sel = a.items.iter().position(|it| &it.path == p);
+            a.sel = a.items.iter().position(|it| it.holds_file(p));
         });
         if let Some(ui) = weak.upgrade() {
             let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -208,7 +220,6 @@ pub(crate) fn add_paths(weak: Weak<AppWindow>, paths: Vec<PathBuf>) {
     }
     let ids = APP.with(|a| {
         let mut a = a.borrow_mut();
-        let first = a.items.len();
         let mut ids = vec![];
         for p in &paths {
             let d = a.defaults.clone();
@@ -220,10 +231,15 @@ pub(crate) fn add_paths(weak: Weak<AppWindow>, paths: Vec<PathBuf>) {
                 it.name = name;
                 it.run_line = Some(line);
             }
-            a.items.push(it);
+            // Beside the rows of its map, so runs that could race sit together (race_group.rs).
+            let at = race_group::place_for(&a.items, p);
+            a.items.insert(at, it);
+            if let Some(s) = a.sel.filter(|&s| s >= at) {
+                a.sel = Some(s + 1);
+            }
         }
         if a.sel.is_none() {
-            a.sel = Some(first);
+            a.sel = a.items.iter().position(|it| it.id == ids[0]);
         }
         ids
     });
@@ -232,6 +248,8 @@ pub(crate) fn add_paths(weak: Weak<AppWindow>, paths: Vec<PathBuf>) {
 
 /// Connects this part's callbacks in ui/state.slint.
 pub(crate) fn wire(ui: &AppWindow) {
+    race::wire(ui);
+    race_group::wire(ui);
     let weak = ui.as_weak();
     ui.state().on_clip_label({
         move |v| {
@@ -253,7 +271,11 @@ pub(crate) fn wire(ui: &AppWindow) {
                     .set_directory(lab_dir().join("data"))
                     .pick_files()
                     .unwrap_or_default();
-                let _ = slint::invoke_from_event_loop(move || add_paths(weak, picked));
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        add_paths(ui.as_weak(), picked);
+                    }
+                });
             });
         }
     });

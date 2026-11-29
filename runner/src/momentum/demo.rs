@@ -106,7 +106,7 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     std::fs::write(&map_cfg, map).map_err(io("writing the render config"))?;
     let (args, encoder) = capture_args(s, settings, &stem)?;
     let track = || Track::from_demo(&Demo::open(&plan.input)?, plan.start, plan.end, plan.follow_entity);
-    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
+    let (feeds, args) = Feeds::start(s, settings, crate::overlay::data::one_track(track), plan.frames, &stem, args)?;
     let video = PathBuf::from(format!("{}.video.mkv", stem.display()));
     let wav = PathBuf::from(format!("{}.wav", stem.display()));
     let _ = std::fs::remove_file(&wav);

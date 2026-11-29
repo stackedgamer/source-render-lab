@@ -64,6 +64,7 @@ struct Params {
     note_w23: u32,
     note_w45: u32,
     note_w67: u32,
+    trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
 }
 
 var<immediate> p: Params;
@@ -78,6 +79,17 @@ var<immediate> p: Params;
 // blurred frame with how much of it to show; the light shafts' two passes;
 // bounced light's: the blended frame, the light gathered, the same smoothed.
 @group(0) @binding(4) var<storage, read_write> dof: array<vec4<f32>>;
+// Path trails (trail.wgsl), linear and premultiplied.
+@group(0) @binding(5) var trail: texture_2d<f32>;
+
+// The trails over a game frame's pixel, in linear light.
+fn add_trails(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
+    if (p.trails == 0u) {
+        return c;
+    }
+    let t = textureLoad(trail, vec2<i32>(i32(x), i32(y)), 0);
+    return c * (1.0 - t.a) + t.rgb;
+}
 
 fn half_w() -> u32 {
     return (p.width + 1u) / 2u;
@@ -240,8 +252,8 @@ fn pixel(x: u32, y: u32, blended: bool) -> vec3<f32> {
     if (p.srgb != 0u) {
         c = to_srgb(c);
     }
-    if ((p.look & 7u) != 0u) {
-        c = to_srgb(apply_look(to_linear(c), x, y));
+    if ((p.look & 7u) != 0u || p.trails != 0u) {
+        c = to_srgb(add_trails(apply_look(to_linear(c), x, y), x, y));
     }
     return c;
 }
@@ -332,6 +344,7 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     } else {
         c = apply_look(c, id.x, id.y);
     }
+    c = add_trails(c, id.x, id.y);
     var sum = c * p.weight;
     if (p.first == 0u) {
         sum += acc[i].rgb;

@@ -9,6 +9,18 @@ use crate::overlay::{Overlays, Style, Which};
 const GAIN_UP: [u8; 4] = [0x5f, 0xc4, 0x8a, 0xff];
 const GAIN_DOWN: [u8; 4] = [0xef, 0x6b, 0x5f, 0xff];
 
+/// What a recording has to show: keys (recorded buttons), speed (a player to follow), a gap (a race).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Has {
+    pub keys: bool,
+    pub speed: bool,
+    pub gap: bool,
+}
+
+impl Has {
+    pub const ALL: Has = Has { keys: true, speed: true, gap: true };
+}
+
 pub struct Painter {
     width: u32,
     height: u32,
@@ -22,8 +34,8 @@ pub struct Painter {
 
 impl Painter {
     /// The overlays to draw on a width x height video; keys only if the
-    /// recording has them, speed only if it has a player to follow.
-    pub fn new(o: &Overlays, width: u32, height: u32, keys: bool, speed: bool) -> Result<Painter, String> {
+    /// recording has them, speed only if it has a player to follow, the gap only in a race.
+    pub fn new(o: &Overlays, width: u32, height: u32, has: Has) -> Result<Painter, String> {
         let mut fonts: Vec<Font> = vec![];
         let mut loaded: Vec<(String, bool)> = vec![];
         let mut font = |name: &str, bold: bool| -> Result<usize, String> {
@@ -35,9 +47,9 @@ impl Painter {
             Ok(fonts.len() - 1)
         };
         let mut overlays = vec![];
-        for w in Which::ALL {
+        for w in Which::ALL.into_iter().filter(|w| w.flat()) {
             let Some(st) = o.get(w) else { continue };
-            if (w == Which::Keys && !keys) || (w == Which::Speed && !speed) {
+            if (w == Which::Keys && !has.keys) || (w == Which::Speed && !has.speed) || (w == Which::Gap && !has.gap) {
                 continue;
             }
             overlays.push((w, st.clone(), font(&st.font, false)?, font(&st.font, true)?));
@@ -57,6 +69,10 @@ impl Painter {
         let mut out = vec![];
         for i in 0..self.overlays.len() {
             let (which, st, regular, bold) = self.overlays[i].clone();
+            // No gap to show (before the start): nothing drawn.
+            if which == Which::Gap && v.gap.is_none() {
+                continue;
+            }
             let s = st.size;
             let outline = |a: f32, w: f32| st.outline.then_some(([0, 0, 0, (a * 255.0) as u8], w));
             // The content: text lines, then the speed bar or the keys.
@@ -109,6 +125,24 @@ impl Painter {
                     color: with_alpha(st.color, 1.0),
                     stroke: outline(0xb0 as f32 / 255.0, 1.5 * k * s),
                 }),
+                Which::Gap => {
+                    let g = v.gap.unwrap_or(0.0);
+                    let color = match (st.style, gap_text(g).starts_with('+')) {
+                        (0, true) => GAIN_DOWN,
+                        (0, false) => GAIN_UP,
+                        _ => with_alpha(st.color, 1.0),
+                    };
+                    lines.push(Line {
+                        font: bold,
+                        px: 26.0 * s * k,
+                        text: gap_text(g),
+                        spacing: 0.0,
+                        color,
+                        stroke: outline(0xb0 as f32 / 255.0, 1.5 * k * s),
+                    })
+                }
+                // Never among the flat ones (Painter::new).
+                Which::Tags => continue,
             }
             let (u, g) = (38.0 * s * k, 5.0 * s * k);
             let mut content_w: f32 = 0.0;
@@ -200,8 +234,9 @@ impl Painter {
         let mut seen = std::collections::HashSet::new();
         for v in frames {
             // Frames with the same text lay out the same.
+            let gap = v.gap.map(|g| gap_text(g).len() as i64 * 2 + g.is_sign_negative() as i64);
             let key =
-                (v.speed.round() as i64, v.gain.round() as i64, v.buttons, (v.time * 100.0).floor() as i64 / 6000);
+                (v.speed.round() as i64, v.gain.round() as i64, v.buttons, (v.time * 100.0).floor() as i64 / 6000, gap);
             if !seen.insert(key) {
                 continue;
             }
@@ -210,6 +245,17 @@ impl Painter {
             }
         }
         area_of(b, self.width, self.height)
+    }
+}
+
+/// A gap in seconds: 0.123 -> "+0.12", -0.34 -> "−0.34" (a minus sign), 75.5 -> "+1:15.50"; cut, not rounded.
+pub fn gap_text(seconds: f64) -> String {
+    let cs = (seconds.abs() * 100.0 + 1e-6).floor() as u64;
+    let sign = if seconds < 0.0 && cs > 0 { '\u{2212}' } else { '+' };
+    if cs >= 6000 {
+        format!("{sign}{}", clock(cs as f64 / 100.0))
+    } else {
+        format!("{sign}{}.{:02}", cs / 100, cs % 100)
     }
 }
 
@@ -235,6 +281,10 @@ mod tests {
         assert_eq!(clock(94.826), "1:34.82");
         assert_eq!(clock(0.0), "0:00.00");
         assert_eq!(clock(3725.5), "1:02:05.50");
+        assert_eq!(
+            (gap_text(0.129), gap_text(-0.34), gap_text(-0.004), gap_text(75.5)),
+            ("+0.12".into(), "\u{2212}0.34".into(), "+0.00".into(), "+1:15.50".into())
+        );
     }
 
     #[test]
@@ -243,7 +293,7 @@ mod tests {
         for w in Which::ALL {
             *o.slot(w) = Some(Style::default_for(w));
         }
-        let mut p = Painter::new(&o, 1920, 1080, true, true).unwrap();
+        let mut p = Painter::new(&o, 1920, 1080, Has::ALL).unwrap();
         let v = SAMPLE;
         let a = p.area(&[v]).unwrap();
         assert!(a.x.is_multiple_of(2) && a.w.is_multiple_of(2) && a.x + a.w <= 1920 && a.y + a.h <= 1080);

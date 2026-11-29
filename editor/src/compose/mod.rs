@@ -1,10 +1,11 @@
 // The picture at any moment: one plan (plan.rs) for the preview (small) and
 // the export (full size), so what you see is what you export. Drawn here on the
-// processor (draw.rs; a clip's colour: grade.rs, its look: look/), or by the
-// app's graphics card from the same plan and the same tables.
+// processor (draw.rs; a clip's colour: grade.rs, its look: look/), or on the
+// graphics card (gpu/) from the same plan and the same tables.
 
 mod bands;
 pub mod draw;
+pub mod gpu;
 pub mod grade;
 pub mod look;
 pub mod plan;

@@ -37,6 +37,8 @@ pub struct Summary {
     pub frames: usize,
     pub tickrate: f32,
     pub followed: Vec<Stretch>,
+    /// The name of the player followed longest (a bot's as the server named it).
+    pub player: String,
     /// Ticks drawn between updates, and the longest such gap.
     pub filled: usize,
     pub longest_gap: i32,
@@ -246,11 +248,16 @@ pub fn convert(demo: &Demo, range: Option<(i32, i32)>, who: Option<Who>) -> Resu
     });
     let main = main.into_iter().max_by_key(|&(_, n)| n).map(|(e, _)| e);
     let account = main.and_then(|e| r.players.get(&e)).filter(|p| !p.2).map_or(0, |p| p.1);
+    let bot = main.and_then(|e| r.players.get(&e)).is_some_and(|p| p.2);
+    let player = main
+        .and_then(|e| followed.iter().filter(|f| f.entity == e).max_by_key(|f| f.end - f.start))
+        .map_or(String::new(), |f| if bot { player_of_bot(&f.name) } else { f.name.trim().to_string() });
     let summary = Summary {
         first_tick: ticks[0].tick,
         frames: frames.len(),
         tickrate,
         followed,
+        player,
         filled,
         longest_gap,
         cuts,
@@ -305,7 +312,42 @@ pub fn convert_file(demo: &Path, out: &Path, range: Option<(i32, i32)>, who: Opt
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     std::fs::write(out, replay.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+    // The player's name beside it (shavit's format has no room for one), as a SourceJump run's info file has it.
+    let info = player_file(out);
+    if summary.player.is_empty() {
+        let _ = std::fs::remove_file(&info);
+    } else {
+        let text = serde_json::json!({ "player": { "name": summary.player }, "made_from": demo.file_name().map(|n| n.to_string_lossy()) });
+        std::fs::write(&info, text.to_string()).map_err(|e| format!("{}: {e}", info.display()))?;
+    }
     Ok(summary)
+}
+
+/// The player a server's replay bot plays, from its name: shavit names them like "WRNL - 04:49.74 - Laxus" (style,
+/// time, player), so after the part that is a run time; any other name as it is.
+fn player_of_bot(name: &str) -> String {
+    let parts: Vec<&str> = name.split(" - ").map(str::trim).collect();
+    let is_time = |s: &str| {
+        let s = s.trim_start_matches(['[', '(']).trim_end_matches([']', ')']);
+        s.contains('.')
+            && s.chars().any(|c| c.is_ascii_digit())
+            && s.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.')
+    };
+    match parts.iter().position(|p| is_time(p)) {
+        Some(i) if i + 1 < parts.len() => parts[i + 1..].join(" - "),
+        _ => name.trim().to_string(),
+    }
+}
+
+/// The info file beside a replay: `<replay without .replay>.json` (SourceJump's run<id>.json, or a demo's player).
+pub fn player_file(replay: &Path) -> PathBuf {
+    replay.with_extension("json")
+}
+
+/// The player's name in a replay's info file, if it has one.
+pub fn player_name(replay: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(player_file(replay)).ok()?).ok()?;
+    v["player"]["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string)
 }
 
 #[cfg(test)]
@@ -324,6 +366,14 @@ mod tests {
             own: false,
             teleports: None,
         }
+    }
+
+    #[test]
+    fn a_bots_player() {
+        assert_eq!(player_of_bot("WRNL - 04:49.74 - Laxus"), "Laxus");
+        assert_eq!(player_of_bot("Normal - 1:02:03.500 - a - b"), "a - b");
+        assert_eq!(player_of_bot("[WR] 12.34 - shift"), "[WR] 12.34 - shift");
+        assert_eq!(player_of_bot("Replay Bot"), "Replay Bot");
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::{
 pub(crate) static TRACKING: LazyLock<bool> = LazyLock::new(|| {
     CONFIG.active()
         && (super::look::LOOK.any()
-            || ["SRL_CAPTURE_DEPTH_DUMP", "SRL_CAPTURE_DEPTH_COST"]
+            || ["SRL_CAPTURE_DEPTH_DUMP", "SRL_CAPTURE_DEPTH_COST", "SRL_CAPTURE_TRAILS"]
                 .iter()
                 .any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty())))
 });

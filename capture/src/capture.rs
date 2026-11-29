@@ -87,6 +87,8 @@ pub struct Capture {
     times: crate::stage_time::StageTimes,
     /// Tests of the viewfinder (SRL_CAPTURE_VIEWFINDER_SNAP): each slot's picture copied where it can be read.
     snaps: Option<Arc<Vec<Slot>>>,
+    /// Path trails and name tags drawn into each blended frame (trails.rs).
+    trails: Option<crate::trails::Trails>,
 }
 
 impl Capture {
@@ -239,6 +241,7 @@ impl Capture {
             submitting: Duration::ZERO,
             times: crate::stage_time::StageTimes::create(dd)?,
             snaps,
+            trails: crate::trails::Trails::start(dd, extent),
         })
     }
 
@@ -263,6 +266,7 @@ impl Capture {
         signal: vk::Semaphore,
         look: Option<vk::Buffer>,
         look_ready: bool,
+        view: &crate::depth::look::View,
     ) -> Result<bool, String> {
         let cfg = &*CONFIG;
         let blur = self.blend.is_some();
@@ -296,7 +300,18 @@ impl Capture {
         };
         let slot = self.slots[slot_index];
 
-        let set = self.pipes.frame_set(d, sc, index, slot_index, &slot, self.blend, look, self.dof.map(|(b, _)| b))?;
+        let trail_view = self.trails.as_ref().map(|t| t.view);
+        let set = self.pipes.frame_set(
+            d,
+            sc,
+            index,
+            slot_index,
+            &slot,
+            self.blend,
+            look,
+            self.dof.map(|(b, _)| b),
+            trail_view,
+        )?;
 
         let image = sc.images[index];
         let range =
@@ -332,6 +347,22 @@ impl Capture {
         if output {
             self.times.begin(d, cmd, slot_index);
         }
+        // This game frame's trails, at its moment of the video: video frames
+        // so far plus the shutter's steps into this one; the viewfinder's from the clock.
+        let frame = ((self.presented - 1) / self.cycle()) as f64;
+        let trails = match self.trails.as_mut() {
+            Some(t) if cfg.viewfinder => match t.live(dd) {
+                Some(game) => t.record(d, cmd, game, view)?,
+                None => false,
+            },
+            Some(t) => {
+                let n = cfg.blur_mult.max(1) as f64;
+                let fps: f64 = cfg.fps.parse().unwrap_or(60.0);
+                let game = t.game_at((frame * n + phase as f64) / (fps * n));
+                t.record(d, cmd, game, view)?
+            }
+            None => false,
+        };
         let mark = |n| {
             if output {
                 self.times.mark(d, cmd, slot_index, n)
@@ -392,6 +423,7 @@ impl Capture {
         let bgra = matches!(sc.format, vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB);
         let out_kind: u32 = if cfg.viewfinder { if bgra { 2 } else { 3 } } else { cfg.deep as u32 };
         params[48..52].copy_from_slice(&out_kind.to_ne_bytes());
+        params[92..96].copy_from_slice(&(trails as u32).to_ne_bytes());
         if let Some(s) = &fx.shafts {
             let words = [s.strength, s.length, s.colour[0], s.colour[1], s.colour[2]];
             for (i, v) in words.iter().enumerate() {
@@ -659,6 +691,10 @@ impl Capture {
             d.free_memory(mem, None);
         }
         self.times.destroy(d);
+        if let Some(t) = self.trails.take() {
+            log!("trails drawn into {} game frames", t.drawn);
+            t.destroy(d);
+        }
         d.destroy_command_pool(self.pool, None);
         self.pipes.destroy(d);
     }

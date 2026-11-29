@@ -153,7 +153,7 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, pi: *const 
             log!("depth: {e}");
             false
         });
-    let sem = match convert(&dd, &mut st, queue, &*pi, role, look) {
+    let sem = match convert(&dd, &mut st, queue, &*pi, role, look, &view) {
         Ok(Some(sem)) => sem,
         Ok(None) => {
             if st.capture.is_none() {
@@ -205,6 +205,7 @@ pub(crate) unsafe fn convert(
     pi: &vk::PresentInfoKHR,
     role: i32,
     look_ready: bool,
+    view: &crate::depth::look::View,
 ) -> Result<Option<vk::Semaphore>, String> {
     if st.capture.is_none() && STARTED.load(Ordering::Relaxed) && !CONFIG.viewfinder {
         return Ok(None);
@@ -212,8 +213,12 @@ pub(crate) unsafe fn convert(
     if CONFIG.viewfinder && VIEWFINDER_OFF.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    // No look effect on: the window shows the game's own picture, with no work and no wait here.
-    if CONFIG.viewfinder && !*VIEWFINDER_SNAP && !crate::depth::look::now().any() {
+    // No look effect, trail or name tag on: the window shows the game's own picture, with no work and no wait here.
+    if CONFIG.viewfinder
+        && !*VIEWFINDER_SNAP
+        && !crate::depth::look::now().any()
+        && crate::clock_link::live_moment().1 == 0
+    {
         return Ok(None);
     }
     let sc_key = (*pi.p_swapchains).as_raw();
@@ -266,7 +271,7 @@ pub(crate) unsafe fn convert(
     let look = st.depth.as_ref().and_then(|d| d.look_buffer());
     let cap = st.capture.as_mut().unwrap();
     let sc = st.swapchains.get_mut(&sc_key).unwrap();
-    Ok(cap.submit(dd, queue, sc, index, waits, sem, look, look_ready)?.then_some(sem))
+    Ok(cap.submit(dd, queue, sc, index, waits, sem, look, look_ready, view)?.then_some(sem))
 }
 
 /// Tests save the viewfinder's picture (SRL_CAPTURE_VIEWFINDER_SNAP): it always goes through the layer.

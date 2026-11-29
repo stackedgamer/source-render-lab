@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["capture", "capture/test-app", "app", "runner", "editor"]
+members = ["capture", "capture/test-app", "app", "app/ui", "runner", "editor"]
 
 [workspace.dependencies]
 ash = "0.38"
@@ -8,3 +8,14 @@ ash = "0.38"
 [profile.release]
 # File and line in backtraces, no variable info: a release build needs far less memory than with debug = 1.
 debug = "line-tables-only"
+
+# The downloads (release/*-build.sh): optimised across crates, in parallel (thin; fat LTO made the app 11 MB smaller,
+# 3 MB in a download, but took twice as long to build); everyday builds stay on release.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+debug = false
+
+# The window's generated code (app/ui): no line tables, nobody reads them and they slow its build.
+[profile.release.package.app-ui]
+debug = false

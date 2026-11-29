@@ -1,23 +1,21 @@
 // The viewer's picture on the graphics card, in Slint's own OpenGL context:
 // the viewer's threads hand over plans (srl_editor::compose::plan; while
 // playing, queued by time: playing.rs), and just before Slint draws the window
-// the one to show is drawn (run.rs) into a texture
-// the viewer's image shows. The same plan and tables as the processor, so the
-// picture matches the export (`check`). Without OpenGL 3.3 (or ES 3.0 with
-// float targets), or with SRL_EDITOR_CPU set, `ready()` stays false and the
-// viewer draws on the processor.
+// the one to show is drawn (the editor's compose::gpu, as the export draws)
+// into a texture the viewer's image shows. The same plan and tables as the
+// processor, so the picture matches it (`check`). Without OpenGL 3.3 (or ES
+// 3.0 with float targets), or with SRL_EDITOR_CPU set, `ready()` stays false
+// and the viewer draws on the processor.
 //
 // Hooked into the window's one rendering notifier (preview/mod.rs calls `rendering`).
 
 pub(crate) mod playing;
-mod run;
-mod shaders;
 
 use super::EditorOf;
 use crate::preview::gl::{restore, save};
 use crate::AppWindow;
-use run::{Drawer, Tex};
 use slint::{ComponentHandle, Weak};
+use srl_editor::compose::gpu::{Drawer, Tex};
 use srl_editor::compose::Plan;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -143,15 +141,6 @@ unsafe fn setup(get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c
         return Err("SRL_EDITOR_CPU is set".into());
     }
     let gl = glow::Context::from_loader_function_cstr(|s| get_proc_address(s));
-    let v = gl.version().clone();
-    if (!v.is_embedded && (v.major, v.minor) < (3, 3)) || (v.is_embedded && v.major < 3) {
-        return Err(format!("OpenGL {}.{} is too old (3.3 or ES 3.0 needed)", v.major, v.minor));
-    }
-    let header = if v.is_embedded {
-        "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
-    } else {
-        "#version 330 core\n"
-    };
     let saved = save(&gl);
     let timing = std::env::var_os("SRL_EDITOR_TIMING").map(|_| Timing {
         since: Instant::now(),
@@ -160,7 +149,7 @@ unsafe fn setup(get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c
         gpu: 0.0,
         query: gl.create_query().ok(),
     });
-    let r = Drawer::new(gl, header);
+    let r = Drawer::new(gl);
     match &r {
         Ok(d) => restore(&d.gl, &saved),
         Err(_) => restore(&glow::Context::from_loader_function_cstr(|s| get_proc_address(s)), &saved),

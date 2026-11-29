@@ -1,7 +1,7 @@
-// The editor viewer's shaders: each the processor's arithmetic from
-// srl_editor::compose (grade.rs, look/, draw.rs) line for line, on whole 8-bit
-// values where it works on them and with its own tables, so the viewer shows
-// what the export makes. Pixels are RGBA8 textures read with texelFetch; row 0
+// The graphics card's shaders: each the processor's arithmetic from
+// compose (grade.rs, look/, draw.rs) line for line, on whole 8-bit
+// values where it works on them and with its own tables, so the viewer and
+// both exports agree. Pixels are RGBA8 textures read with texelFetch; row 0
 // is the picture's top row; one fragment per pixel, by gl_FragCoord.
 
 /// One triangle covering the target.

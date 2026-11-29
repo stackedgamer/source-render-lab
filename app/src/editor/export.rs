@@ -140,7 +140,7 @@ pub(crate) fn start_export(ui: &AppWindow, path: PathBuf) {
                         (p.span().1 - p.span().0).label()
                     );
                     toast_for(&ui, "Export done", 3000);
-                    eprintln!("app: export: {msg} with {}", d.encoder);
+                    eprintln!("app: export: {msg} with {}, drawn on the {}", d.encoder, d.drawn_on);
                     msg
                 }
                 Err(e) if e == "stopped" => "Export stopped".to_string(),

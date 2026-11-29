@@ -24,6 +24,15 @@
 // the point `focus` above the anchor, turned by lpitch/lyaw. Between lines it's linear, angles the
 // short way round; before the first and after the last line, held. Writing
 // dense lines (every tick) is the path maker's job.
+//
+// A race whose camera follows several runners (docs/race.md) names their
+// entities on the anchor line (`entity N focus H runners E0 E1 ...`) and ends
+// every line (all 13 numbers) with `a b m`: the anchor is where runner a is
+// drawn mixed toward runner b by m, each line's mixed between lines, so a
+// change of runner glides (or, with lines either side of the change, cuts).
+// The runner weighing most is the followed one (its body faded at the eye,
+// its weapon shown); each runner is drawn as solid as its weight, toward its
+// server look (the plugin paints them all see-through in a colour each).
 
 #define CAM_MAX 200000
 #define CAM_RING 4096
@@ -35,7 +44,16 @@ static float g_cam_last_anchor[3];
 static float g_cam_focus_height = -1.0f;  // `focus H`; below 0: none
 static float g_cam_focus[FOV_RING];       // per frame, as the view's ring
 static int g_cam_n;
-static float (*g_cam)[13]; // t x y z pitch yaw roll fov own world aim lpitch lyaw
+static float (*g_cam)[16]; // t x y z pitch yaw roll fov own world aim lpitch lyaw a b m
+#define CAM_RUNNERS 64  // a race's runners: at most the game's player slots
+static int g_cam_runners;                 // a race's runners (`runners`), or 0
+static int g_cam_runner_ent[CAM_RUNNERS];  // their entities
+static float g_cam_runner_at[CAM_RUNNERS][3];  // where each was last drawn
+static float g_cam_weight[CAM_RUNNERS];    // how much the camera follows each this frame
+static int g_cam_lo, g_cam_hi;             // the lines around this frame's time, and how far between
+static float g_cam_u;
+static void runners_frame(int main);  // srl_clock_runners.h
+static int cam_runners_anchor(void);
 static int g_cam_own;      // some line shows the game's own view
 static void cam_world_model(int on);
 typedef unsigned char (*SetupViewFn)(void *, float *, float *, float *);
@@ -57,6 +75,7 @@ static void camera_load(const char *path)
 	g_cam = calloc(CAM_MAX, sizeof *g_cam);
 	char line[512];
 	int anchor = 0;
+	g_cam_runners = 0;
 	while (g_cam && fgets(line, sizeof line, f) && g_cam_n < CAM_MAX)
 	{
 		if (line[0] == '#' || line[0] == '\n')
@@ -68,16 +87,30 @@ static void camera_load(const char *path)
 				anchor = 3;
 			if (anchor == 3 && sscanf(line, "entity %*d focus %f", &g_cam_focus_height) != 1)
 				g_cam_focus_height = -1.0f;
+			const char *r = anchor == 3 ? strstr(line, " runners") : NULL;
+			for (r = r ? r + 8 : NULL; r && g_cam_runners < CAM_RUNNERS;)
+			{
+				char *end;
+				long e = strtol(r, &end, 10);
+				if (end == r || e <= 0)
+					break;
+				g_cam_runner_ent[g_cam_runners++] = (int)e;
+				r = end;
+			}
 			continue;
 		}
 		float *k = g_cam[g_cam_n];
-		int got = sscanf(line, "%f %f %f %f %f %f %f %f %f %f %f %f %f", &k[0], &k[1], &k[2], &k[3], &k[4], &k[5], &k[6], &k[7],
-			&k[8], &k[9], &k[10], &k[11], &k[12]);
+		int got = sscanf(line, "%f %f %f %f %f %f %f %f %f %f %f %f %f %f %f %f", &k[0], &k[1], &k[2], &k[3], &k[4], &k[5], &k[6], &k[7],
+			&k[8], &k[9], &k[10], &k[11], &k[12], &k[13], &k[14], &k[15]);
 		if (got == 8)
 			k[8] = 0.0f;
 		if (got < 13)
 			k[9] = k[10] = k[11] = k[12] = 0.0f;
-		if ((got == 8 || got == 9 || got == 13) && (g_cam_n == 0 || k[0] > g_cam[g_cam_n - 1][0]) && k[7] > 1.0f && k[7] < 179.0f && k[8] >= 0.0f && k[8] <= 1.0f &&
+		if (got < 16)
+			k[13] = k[14] = k[15] = 0.0f;
+		int runners_ok = got == 16 ? g_cam_runners > 0 && k[13] >= 0.0f && k[13] < (float)g_cam_runners && k[14] >= 0.0f &&
+			k[14] < (float)g_cam_runners && k[15] >= 0.0f && k[15] <= 1.0f : g_cam_runners == 0;
+		if ((got == 8 || got == 9 || got == 13 || got == 16) && runners_ok && (g_cam_n == 0 || k[0] > g_cam[g_cam_n - 1][0]) && k[7] > 1.0f && k[7] < 179.0f && k[8] >= 0.0f && k[8] <= 1.0f &&
 			k[9] >= 0.0f && k[9] <= 1.0f && k[10] >= 0.0f && k[10] <= 1.0f)
 		{
 			g_cam_own |= k[8] > 0.0f;
@@ -90,6 +123,7 @@ static void camera_load(const char *path)
 	if (anchor <= 0 || g_cam_n == 0)
 	{
 		fprintf(stderr, "[srl_clock] camera path %s: needs `eye`, `entity N` or `world`, then rising `t x y z pitch yaw roll fov` lines: camera left alone\n", path);
+		g_cam_runners = 0;
 		g_cam_state = -1;
 		return;
 	}
@@ -98,6 +132,9 @@ static void camera_load(const char *path)
 		fprintf(stderr, "[srl_clock] camera path: the depth of field focuses %g units above the entity\n", g_cam_focus_height);
 	fprintf(stderr, "[srl_clock] camera path: %d keys, %.3f to %.3f s, anchored to %s %d\n", g_cam_n, g_cam[0][0],
 		g_cam[g_cam_n - 1][0], anchor == 1 ? "the game's view" : anchor == 3 ? "entity" : "the world", g_cam_entity);
+	if (g_cam_runners)
+		fprintf(stderr, "[srl_clock] camera path: follows %d runners, entities %d to %d\n", g_cam_runners, g_cam_runner_ent[0],
+			g_cam_runner_ent[g_cam_runners - 1]);
 	const char *log = getenv("SRL_CLOCK_CAMERA_LOG");
 	g_cam_log = log && *log ? fopen(log, "w") : NULL;
 }
@@ -150,6 +187,9 @@ static void camera_at(double t, float out[12])
 		}
 	const float *a = g_cam[lo], *b = g_cam[hi];
 	float u = hi == lo ? 0.0f : (float)((t - a[0]) / (b[0] - a[0]));
+	g_cam_lo = lo;
+	g_cam_hi = hi;
+	g_cam_u = u;
 	for (int i = 0; i < 3; i++)
 		out[i] = a[1 + i] + (b[1 + i] - a[1 + i]) * u;
 	for (int i = 3; i < 6; i++)
@@ -204,7 +244,10 @@ static unsigned char hook_setup_view(void *self, float *origin, float *angles, f
 			if (g_cam_body)
 			{
 				g_body_fade = 255;
-				body_frame(cam_followed());
+				if (g_cam_runners && g_cam_entities)
+					runners_frame(-1);
+				else
+					body_frame(cam_followed());
 			}
 			live_report(f, origin, angles, *fov);
 			return r;
@@ -240,7 +283,10 @@ static unsigned char hook_setup_view(void *self, float *origin, float *angles, f
 		g_body_fade = 255;
 		cam_world_model(1);
 	}
-	if (g_cam_entity && g_cam_entities)
+	int main = -1;
+	if (g_cam_runners && g_cam_entities)
+		main = cam_runners_anchor();
+	else if (g_cam_entity && g_cam_entities)
 	{
 		// Where the entity is drawn this frame (interpolated already); kept
 		// from the frame before while it is missing (outside what was sent).
@@ -292,6 +338,8 @@ static unsigned char hook_setup_view(void *self, float *origin, float *angles, f
 		g_body_fade = (int)lroundf(255.0f * u * u * (3.0f - 2.0f * u));
 		cam_world_model(d > BODY_GONE);
 	}
+	if (main >= 0)
+		runners_frame(main);
 	// Mostly the player's view: the depth of field's own focus (the screen's centre).
 	if (c[7] >= 0.5f)
 		g_cam_focus[f % FOV_RING] = -1.0f;
@@ -362,6 +410,7 @@ static void cam_world_model(int on)
 }
 
 #include "srl_clock_body.h"
+#include "srl_clock_runners.h"
 #include "srl_clock_live.h"
 
 // The main thread, at the end of frame `f`: installs the hook once the client is loaded.

@@ -284,7 +284,7 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
         let bytes = std::fs::read(&plan.input).map_err(|e| e.to_string())?;
         Track::from_mtv(&bytes, plan.start_tick as i64)
     };
-    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
+    let (feeds, args) = Feeds::start(s, settings, crate::overlay::data::one_track(track), plan.frames, &stem, args)?;
     let (rate, timescale) = clock_rate(settings.fps, settings.blur_samples);
     let mut cfg_text = render_cfg(settings, timescale, plan.start_tick);
     if beeps.is_some() {

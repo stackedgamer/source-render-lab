@@ -4,7 +4,7 @@ use super::look::{View, tangents};
 
 /// Source's AngleVectors: the camera's right, up and forward in the map's
 /// coordinates (x, y, z up), from pitch (down positive), yaw and roll in degrees.
-fn basis(v: &View) -> [[f64; 3]; 3] {
+pub(crate) fn basis(v: &View) -> [[f64; 3]; 3] {
     let (sp, cp) = (v.pitch as f64).to_radians().sin_cos();
     let (sy, cy) = (v.yaw as f64).to_radians().sin_cos();
     let (sr, cr) = (v.roll as f64).to_radians().sin_cos();

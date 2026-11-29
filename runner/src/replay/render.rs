@@ -8,10 +8,11 @@ use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch, St
 use crate::game::profile::CSS;
 use crate::game::rcon;
 use crate::game::video::display_commands;
-use crate::overlay::data::Track;
+use crate::overlay::data::Shown;
 use crate::overlay::feed::Feeds;
 use crate::replay::file::{read_replay, stub_nav};
 use crate::replay::output::put_together;
+use crate::replay::race::Lined;
 use crate::session::Session;
 use crate::settings::Settings;
 use crate::Rendered;
@@ -36,9 +37,14 @@ pub struct ReplayPlan {
     pub summary: String,
     /// Made from a demo here (`demo/to_replay.rs`), not recorded by shavit.
     pub converted: bool,
+    /// A race (`replays` in a job file, `race.rs`): every runner lined up,
+    /// this replay first; empty for one replay.
+    pub race: Vec<Lined>,
+    /// For the check: how the race lined up.
+    pub notes: Vec<String>,
 }
 
-/// The replay bot's entity: the server's one bot, after the player watching it.
+/// The followed replay's bot: the server's first bot, after the player watching it.
 pub const BOT_ENTITY: usize = 2;
 
 impl ReplayPlan {
@@ -130,7 +136,24 @@ pub fn prepare(
         seconds,
         summary,
         converted: h.converted,
+        race: Vec::new(),
+        notes: Vec::new(),
     })
+}
+
+/// Copies the replays into the game folder's data/ for the plugin, the
+/// followed one first, and removes a former race's extra ones: the plugin
+/// counts them when the map starts, for spawn points.
+pub(crate) fn copy_replays(plan: &ReplayPlan, game_dir: &Path) -> Result<()> {
+    let io = |e| RenderError::io(Kind::Game, "copying the replay", e);
+    for n in plan.race.len().max(2)..=crate::replay::race::MAX_RUNNERS {
+        let _ = std::fs::remove_file(game_dir.join(format!("data/render{n}.replay")));
+    }
+    let others = plan.race.iter().skip(1).map(|r| &r.file);
+    for (p, name) in std::iter::once(&plan.input).chain(others).zip(replay_files(plan)) {
+        std::fs::copy(p, game_dir.join(name)).map_err(io)?;
+    }
+    Ok(())
 }
 
 pub(super) fn stem(out: &Path) -> PathBuf {
@@ -157,19 +180,29 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
     stub_nav(s, &plan.map)?;
     s.say(plan.summary.clone());
     let (args, encoder) = capture_args(s, settings, &stem)?;
-    let track = || {
-        let bytes = std::fs::read(&plan.input).map_err(|e| e.to_string())?;
-        Track::from_replay(&bytes, plan.start_frame as i64)
+    let tracks = || crate::replay::race::tracks(plan);
+    let shown = |st: &Settings, frames: u64| -> std::result::Result<Shown, String> {
+        let tracks = tracks()?;
+        Ok(if plan.race.is_empty() {
+            Shown::of(&tracks[0].0, st, frames)
+        } else {
+            crate::overlay::race::shown(&tracks, &plan.race, st, frames)
+        })
     };
-    let (feeds, args) = Feeds::start(s, settings, track, plan.frames, &stem, args)?;
-    let clock_files = crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, track, Some(BOT_ENTITY))
-        .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
+    let (feeds, args) = Feeds::start(s, settings, shown, plan.frames, &stem, args)?;
+    let mut clock_files =
+        crate::camera::clock_files(settings, &stem, plan.frames, plan.seconds, tracks, Some(BOT_ENTITY))
+            .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
+    clock_files.extend(
+        crate::trails::files(settings, &stem, plan.frames, plan.seconds, tracks, &plan.race)
+            .map_err(|e| RenderError::new(Kind::Internal, format!("the trails: {e}")))?,
+    );
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
     std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;
     std::fs::create_dir_all(s.lab.out_dir()).map_err(io("the output folder"))?;
     std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
-    std::fs::copy(&plan.input, game_dir.join("data").join("render.replay")).map_err(io("copying the replay"))?;
+    copy_replays(plan, &game_dir)?;
     remove_any_case(&game_dir, "srlmovie.wav");
     let video = with_suffix(&stem, ".video.mkv");
     let rate = plan.tickrate.to_string();
@@ -178,6 +211,7 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
         args: ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
             .iter()
             .map(|a| a.to_string())
+            .chain(crate::replay::race::slot_args(plan.race.len()))
             .chain(["+map".to_string(), plan.map.clone()])
             .collect(),
         log: Some(log),
@@ -324,9 +358,19 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
     // setup ends near the same server tick (a few hundred, well before the
     // start) whatever the settings. The plugin raises host_framerate to the
     // render's rate on a fixed tick shortly before the start.
+    // One bot per replay (srl_render.cfg asks for one); the plugin gave their
+    // team enough spawn points when the map started (from the copied replays).
+    let bots = plan.race.len().max(1);
     let before = rcon(
         s,
-        &["exec srl_render", &format!("host_framerate {rate}"), "fps_max 0", "srl_replay_rounds", "mp_restartgame 1"],
+        &[
+            "exec srl_render",
+            &format!("bot_quota {bots}"),
+            &format!("host_framerate {rate}"),
+            "fps_max 0",
+            "srl_replay_rounds",
+            "mp_restartgame 1",
+        ],
     )?;
     let before = rounds(&before).ok_or_else(|| {
         RenderError::new(Kind::Game, "srl_replay has no srl_replay_rounds (run replay-plugin/build.sh)")
@@ -336,7 +380,7 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let now = rcon(s, &["status", "srl_replay_rounds"])?;
-        if now.contains(" BOT ") && rounds(&now).is_some_and(|n| n > before) {
+        if now.matches(" BOT ").count() >= bots && rounds(&now).is_some_and(|n| n > before) {
             break;
         }
         if Instant::now() > deadline {
@@ -362,21 +406,44 @@ pub(crate) fn hold_bot(s: &mut Session, plan: &ReplayPlan, settings: &Settings, 
     // The recorded tick the render starts on, and the weapon: one for the bot
     // to hold (empty: its knife), firing as the player did only with
     // weapon_fire (booster maps); otherwise no attacks, so no weapon sounds.
-    let prepared = rcon(
-        s,
-        &[
-            &format!("srl_replay_weapon \"{}\"", settings.weapon),
-            &format!("srl_replay_weapon_fire {}", settings.weapon_fire as u8),
-            "srl_replay_load data/render.replay",
-            &format!("srl_replay_prepare {}", plan.start_frame),
-        ],
-    )?;
+    // A race: the others' footsteps (before the load, which works them out),
+    // what a finished one does, where each is at the start and their colours.
+    let mut c = vec![
+        format!("srl_replay_weapon \"{}\"", settings.weapon),
+        format!("srl_replay_weapon_fire {}", settings.weapon_fire as u8),
+    ];
+    if !plan.race.is_empty() {
+        c.push(format!("srl_replay_ghost_sound {}", settings.ghost_sound));
+        c.push(format!("srl_replay_ghost_vanish {}", settings.ghost_vanish as u8));
+    }
+    // By count: a long race's file names don't fit one command line.
+    c.push(format!("srl_replay_load_race {}", replay_files(plan).len()));
+    c.extend(crate::replay::race::commands(plan, &settings.camera));
+    let observed = crate::camera::whom::observed(
+        &settings.camera.with_freezes(&settings.speed),
+        &settings.speed.timeline(plan.seconds),
+        plan.frames as f64 / settings.fps as f64,
+    );
+    if !observed.is_empty() {
+        let at = |g: f64| plan.start_frame as f64 + g * plan.tickrate as f64;
+        let list: Vec<String> = observed.iter().map(|&(g, k)| format!("{:.3} {}", at(g), k + 1)).collect();
+        c.push(format!("srl_replay_observe {}", list.join(" ")));
+    }
+    c.push(format!("srl_replay_prepare {}", plan.start_frame));
+    let prepared = rcon(s, &c.iter().map(String::as_str).collect::<Vec<_>>())?;
     // What the plugin did (the weapon given, or why not): the game's console
     // isn't in the log on Windows.
     for line in prepared.lines().filter(|l| l.contains("[srl_replay]")) {
         s.say(line.trim().to_string());
     }
     Ok(())
+}
+
+/// The replays' paths in the game folder (`copy_replays`).
+fn replay_files(plan: &ReplayPlan) -> Vec<String> {
+    (1..=plan.race.len().max(1))
+        .map(|i| if i == 1 { "data/render.replay".to_string() } else { format!("data/render{i}.replay") })
+        .collect()
 }
 
 /// The count in srl_replay_rounds' answer.

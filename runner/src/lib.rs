@@ -9,11 +9,13 @@ pub mod game;
 pub mod jobs;
 pub mod live;
 pub mod momentum;
+pub mod name_tags;
 pub mod overlay;
 pub mod overview;
 pub mod replay;
 pub mod session;
 pub mod settings;
+pub mod trails;
 
 use std::path::{Path, PathBuf};
 
@@ -52,7 +54,8 @@ impl Plan {
 
     pub fn warnings(&self) -> Vec<String> {
         match self {
-            Plan::Replay(_) | Plan::Momentum(_) => vec![],
+            Plan::Replay(p) => p.notes.clone(),
+            Plan::Momentum(_) => vec![],
             Plan::Demo(p) => p.warnings.clone(),
         }
     }

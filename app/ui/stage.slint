@@ -1,7 +1,45 @@
 // The preview picture: the test scene (live or still), the stand-ins the game draws, and the draggable overlays.
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField } from "widgets.slint";
-import { AppState, Overlay } from "state.slint";
+import { AppState, Overlay, TagStandIn } from "state.slint";
+
+// A stand-in name tag (the layer draws them over each runner's head while recording): the tags' look, its bottom
+// centre at (at-x, at-y) of a 1280 x 720 picture; a click opens their settings.
+component TagFrame inherits Rectangle {
+    in property <TagStandIn> tag;
+    in property <float> k;
+    in property <float> at-x;
+    in property <float> at-y;
+    // Coloured by place: this stand-in's place (1-3).
+    in property <int> place;
+    property <Overlay> ov: AppState.settings.tags;
+    property <color> place-colour: root.place == 1 ? root.ov.place1 : root.place == 2 ? root.ov.place2 : root.ov.place3;
+    property <length> pad-x: (root.ov.backdrop == 0 ? 6px : 14px) * root.k * root.ov.size;
+    property <length> pad-y: (root.ov.backdrop == 0 ? 4px : 8px) * root.k * root.ov.size;
+    opacity: root.ov.opacity;
+    width: name.preferred-width + 2 * root.pad-x;
+    height: name.preferred-height + 2 * root.pad-y;
+    x: root.at-x * 1px * root.k - self.width / 2;
+    y: root.at-y * 1px * root.k - self.height;
+    background: root.ov.backdrop == 0 ? transparent : black.transparentize(1 - root.ov.backdrop-opacity);
+    border-radius: root.ov.backdrop == 2 ? self.height / 2 : 6px * root.k;
+    name := Text {
+        x: root.pad-x;
+        y: root.pad-y;
+        text: root.tag.name;
+        font-family: AppState.font-of(root.ov.font);
+        font-weight: 700;
+        // As the runner draws a tag (overlay/text.rs: 56 px at size 1 in a 1280 wide video).
+        font-size: 56px * root.ov.size * root.k;
+        color: root.ov.style == 1 ? root.tag.colour : root.ov.style == 2 ? root.place-colour : root.ov.color;
+        stroke: root.ov.outline ? #000000b8 : transparent;
+        stroke-width: 2px * root.k * root.ov.size;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.page = 12; }
+    }
+}
 
 component OverlayFrame inherits Rectangle {
     in property <Overlay> ov;
@@ -85,6 +123,17 @@ export component Stage inherits Rectangle {
         // everything drawn on top, in a square clip (no cached layer)
         Rectangle {
         clip: true;
+        // ---- stand-ins for a race's name tags: the other runners ahead down the corridor (each tag is drawn at
+        // its pixel size in the video, however far away its runner is)
+        if AppState.race-row && AppState.settings.tags.on: Rectangle {
+            for t[i] in AppState.tag-stand-ins: TagFrame {
+                tag: t;
+                k: stage.k;
+                at-x: i == 0 ? 690 : i == 1 ? 390 : 960;
+                at-y: i == 0 ? 345 : i == 1 ? 290 : 275;
+                place: i + 1;
+            }
+        }
         // ---- stand-ins for what the game draws (drawn sharp, as the
         // game draws them on top of the blurred world)
         if AppState.settings.hud: Rectangle {
@@ -254,6 +303,23 @@ export component Stage inherits Rectangle {
                 color: AppState.settings.timer.color;
                 stroke: AppState.settings.timer.outline ? #000000b0 : transparent;
                 stroke-width: 1.5px * stage.k * AppState.settings.timer.size;
+            }
+        }
+        // ---- a race's gap (behind the leader: red, as in the video)
+        if AppState.race-row: OverlayFrame {
+            ov: AppState.settings.gap; k: stage.k; stage-w: stage.width; stage-h: stage.height;
+            picked => { AppState.page = 11; }
+            moved-to(x, y) => { AppState.ov-set(3, "x", x, false); AppState.ov-set(3, "y", y, false); }
+            dropped => { AppState.ov-set(3, "x", Math.abs(AppState.settings.gap.x - 0.5) < 0.012 ? 0.5 : AppState.settings.gap.x, true); }
+            Text {
+                text: "+0.12";
+                horizontal-alignment: center;
+                font-family: AppState.font-of(AppState.settings.gap.font);
+                font-weight: 700;
+                font-size: 26px * AppState.settings.gap.size * stage.k;
+                color: AppState.settings.gap.style == 0 ? Theme.err : AppState.settings.gap.color;
+                stroke: AppState.settings.gap.outline ? #000000b0 : transparent;
+                stroke-width: 1.5px * stage.k * AppState.settings.gap.size;
             }
         }
         }

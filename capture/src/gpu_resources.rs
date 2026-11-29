@@ -6,7 +6,7 @@ use ash::vk::{self, Handle};
 use std::ffi::{CStr, c_void};
 
 /// Size of the shaders' `Params`.
-pub(crate) const PARAMS_SIZE: u32 = 92;
+pub(crate) const PARAMS_SIZE: u32 = 96;
 
 /// The compute pipelines and what they share.
 pub(crate) struct Pipelines {
@@ -46,6 +46,7 @@ impl Pipelines {
             binding(2, vk::DescriptorType::STORAGE_BUFFER),
             binding(3, vk::DescriptorType::STORAGE_BUFFER),
             binding(4, vk::DescriptorType::STORAGE_BUFFER),
+            binding(5, vk::DescriptorType::SAMPLED_IMAGE),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
@@ -86,7 +87,7 @@ impl Pipelines {
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/shaft_short.spv")), c"shaft_short")?,
         ];
         let sizes = [
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 64 },
+            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 128 },
             vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 256 },
         ];
         let desc_pool = d
@@ -131,6 +132,7 @@ impl Pipelines {
         blend: Option<(vk::Buffer, vk::DeviceMemory)>,
         look: Option<vk::Buffer>,
         dof: Option<vk::Buffer>,
+        trails: Option<vk::ImageView>,
     ) -> Result<vk::DescriptorSet, String> {
         if sc.sets.len() != sc.images.len() {
             sc.sets = vec![[vk::DescriptorSet::null(); SLOTS]; sc.images.len()];
@@ -156,6 +158,10 @@ impl Pipelines {
             let look_info =
                 [vk::DescriptorBufferInfo::default().buffer(look.unwrap_or(slot.buf)).range(vk::WHOLE_SIZE)];
             let dof_info = [vk::DescriptorBufferInfo::default().buffer(dof.unwrap_or(slot.buf)).range(vk::WHOLE_SIZE)];
+            // Path trails (trails.rs): without them binding 5 is never read, the frame stands in.
+            let trail_info = [vk::DescriptorImageInfo::default()
+                .image_view(trails.unwrap_or(sc.views[index]))
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
             d.update_descriptor_sets(
                 &[
                     vk::WriteDescriptorSet::default()
@@ -183,6 +189,11 @@ impl Pipelines {
                         .dst_binding(4)
                         .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
                         .buffer_info(&dof_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(5)
+                        .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
+                        .image_info(&trail_info),
                 ],
                 &[],
             );

@@ -17,7 +17,7 @@ export component EditorScreen inherits Rectangle {
     init => { EditorState.shown(); }
     // The timeline: as dragged, else all of its tracks; never so tall the picture goes.
     property <length> max-tl: Math.max(120px, root.height - 300px);
-    property <length> tl-h: CameraState.open ? Math.min(300px, root.max-tl)
+    property <length> tl-h: CameraState.open ? Math.min(300px + (CameraState.runners.length > 0 ? CameraState.runners.length * 22px + 8px : 0px), root.max-tl)
         : Math.clamp(EditorState.timeline-h > 0 ? EditorState.timeline-h : timeline.natural-h, 120px, root.max-tl);
     HorizontalLayout {
         y: 0;

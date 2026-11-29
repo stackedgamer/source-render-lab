@@ -6,6 +6,7 @@ use crate::demo::header::{commands, views, USERCMD};
 use crate::demo::net::Demo;
 use crate::demo::players::Players;
 use crate::demo::usercmd::UserCmd;
+use crate::overlay::jumps;
 use std::collections::BTreeMap;
 
 // The game's button bits (IN_*).
@@ -40,6 +41,10 @@ pub struct Track {
     /// The player's position each tick; None: nobody to follow.
     pub pos: Option<Vec<[f64; 3]>>,
     pub buttons: Option<Vec<u32>>,
+    /// Per tick, whether the player jumped on it: from the recorded ground
+    /// flag and jump button, a demo's also from its path (`jumps.rs`); None:
+    /// from the feet's height.
+    pub take_offs: Option<Vec<bool>>,
     pub clock: Clock,
     /// The tick the video starts on.
     pub clip_start: i64,
@@ -58,6 +63,40 @@ pub struct Values {
     pub buttons: u32,
     /// Seconds on the timer.
     pub time: f64,
+    /// A race: seconds behind the runner compared against at the same place (negative: ahead); None before the start.
+    pub gap: Option<f64>,
+}
+
+/// What a render's overlays show: each video frame's values, and what the recording has.
+pub struct Shown {
+    pub values: Vec<Values>,
+    pub has: crate::overlay::draw::Has,
+}
+
+impl Shown {
+    /// One player's: frame i shows the clip's game time at its video time.
+    pub fn of(track: &Track, settings: &crate::settings::Settings, frames: u64) -> Shown {
+        let values = if settings.speed.is_on() {
+            track.frames_slowed(settings.fps, frames, &settings.speed)
+        } else {
+            track.frames(settings.fps, frames)
+        };
+        let has = crate::overlay::draw::Has { keys: track.buttons.is_some(), speed: track.pos.is_some(), gap: false };
+        Shown { values, has }
+    }
+}
+
+/// One player's ticks for the camera, and the tick the clip starts on.
+pub fn one_follow(track: Track) -> (Track, f64) {
+    let start = track.clip_start as f64;
+    (track, start)
+}
+
+/// The overlays of one player's ticks, read when the overlays are drawn.
+pub fn one_track(
+    track: impl FnOnce() -> Result<Track, String>,
+) -> impl FnOnce(&crate::settings::Settings, u64) -> Result<Shown, String> {
+    move |settings, frames| Ok(Shown::of(&track()?, settings, frames))
 }
 
 impl Track {
@@ -70,6 +109,8 @@ impl Track {
         }
         let name_end = magic.len() + bytes[magic.len()..].iter().position(|&c| c == 0).ok_or_else(bad)?;
         let o = name_end + 3; // the map's zero, style, track
+                              // A demo made into a replay: its flags are the demo's (`jumps::flags_and_arcs`).
+        let converted = bytes.get(name_end + 2) == Some(&crate::replay::write::CONVERTED_TRACK);
         let word = |i: usize| bytes.get(i..i + 4).map(|x| <[u8; 4]>::try_from(x).unwrap()).ok_or_else(bad);
         let int = |i: usize| word(i).map(u32::from_le_bytes);
         let float = |i: usize| word(i).map(f32::from_le_bytes);
@@ -80,18 +121,27 @@ impl Track {
         let total = (pre + run + post) as usize;
         let mut pos = Vec::with_capacity(total);
         let mut buttons = Vec::with_capacity(total);
+        let mut flags = Vec::with_capacity(total);
         for f in 0..total {
             let at = frames_at + f * 40;
-            let (Ok(x), Ok(y), Ok(z), Ok(b)) = (float(at), float(at + 4), float(at + 8), int(at + 20)) else {
+            let (Ok(x), Ok(y), Ok(z), Ok(b), Ok(fl)) =
+                (float(at), float(at + 4), float(at + 8), int(at + 20), int(at + 24))
+            else {
                 break;
             };
             pos.push([x as f64, y as f64, z as f64]);
             buttons.push(b);
+            flags.push(fl);
         }
+        let take_offs = match converted {
+            true => jumps::flags_and_arcs(&jumps::from_ground(&flags, &buttons), &jumps::from_arcs(&pos, rate as f64)),
+            false => jumps::from_ground(&flags, &buttons),
+        };
         Ok(Track {
             tickrate: rate as f64,
             first: 0,
             pos: Some(pos),
+            take_offs: Some(take_offs),
             buttons: Some(buttons),
             clock: Clock::Run { start: pre as i64, end: (pre + run) as i64, time: time as f64 },
             clip_start,
@@ -112,6 +162,7 @@ impl Track {
             first: 0,
             pos: Some(t.pos),
             buttons: Some(t.buttons),
+            take_offs: None,
             clock: Clock::Run { start, end, time: h.run_time },
             clip_start,
             smooth: false,
@@ -120,7 +171,8 @@ impl Track {
 
     /// From a demo, ticks start to end. A player's own demo: the recorded
     /// camera and inputs. SourceTV: the followed player's position (entity),
-    /// no buttons (not recorded); following nobody: no speed either.
+    /// no buttons (not recorded); following nobody: no speed either. Jumps
+    /// from the feet's height until `with_demo_ground`.
     pub fn from_demo(demo: &Demo, start: i64, end: i64, follow: Option<usize>) -> Result<Track, String> {
         let h = &demo.header;
         let first = start - 100;
@@ -156,6 +208,7 @@ impl Track {
             first,
             pos,
             buttons,
+            take_offs: None,
             clock: Clock::Clip,
             clip_start: start,
             smooth: true,
@@ -187,6 +240,16 @@ impl Track {
         speed
     }
 
+    /// Per tick, whether the player jumped on it (the trails' jump rings):
+    /// `take_offs` where known, else from the feet's height.
+    pub(crate) fn take_offs(&self) -> Vec<bool> {
+        match (&self.take_offs, &self.pos) {
+            (Some(j), _) => j.clone(),
+            (None, Some(pos)) => jumps::from_height(pos, self.tickrate),
+            (None, None) => vec![],
+        }
+    }
+
     /// Each video frame's values: frame i shows tick clip_start + i x tickrate / fps.
     pub fn frames(&self, fps: u32, count: u64) -> Vec<Values> {
         self.values_at((0..count).map(|i| i as f64 * self.tickrate / fps as f64))
@@ -201,33 +264,15 @@ impl Track {
 
     /// Speed, gain and buttons per tick of the track, then the values at each
     /// of `ticks` (ticks after clip_start).
-    fn values_at(&self, ticks: impl Iterator<Item = f64>) -> Vec<Values> {
+    pub(crate) fn values_at(&self, ticks: impl Iterator<Item = f64>) -> Vec<Values> {
         let n = self.pos.as_ref().map_or(0, Vec::len).max(self.buttons.as_ref().map_or(0, Vec::len));
         let mut speed = self.speeds();
         speed.resize(n, 0.0);
-        let mut gain = vec![0.0; n];
-        if let Some(pos) = &self.pos {
-            let mut jumps = vec![false; n];
-            let mut vz_before = 0.0;
-            for t in 1..pos.len() {
-                let (a, b) = (pos[t - 1], pos[t]);
-                let v = (b[0] - a[0]).hypot(b[1] - a[1]) * self.tickrate;
-                // A jump: upward speed appears at once (about 290 u/s).
-                let vz = (b[2] - a[2]) * self.tickrate;
-                jumps[t] = vz - vz_before > 150.0 && vz > 100.0 && vz < 400.0;
-                vz_before = if v > TELEPORT_SPEED { 0.0 } else { vz };
-            }
-            let (mut last_jump, mut g) = (None::<f64>, 0.0);
-            for t in 0..n {
-                if jumps[t] {
-                    if let Some(j) = last_jump {
-                        g = speed[t] - j;
-                    }
-                    last_jump = Some(speed[t]);
-                }
-                gain[t] = g;
-            }
-        }
+        let gain = match (&self.take_offs, &self.pos) {
+            (_, None) => vec![0.0; n],
+            (Some(j), _) => jumps::gains(j, &speed),
+            (None, Some(pos)) => jumps::gains(&jumps::from_height(pos, self.tickrate), &speed),
+        };
         ticks
             .map(|after| {
                 let tick = self.clip_start as f64 + after;
@@ -248,6 +293,7 @@ impl Track {
                     gain: gain.get(k).copied().unwrap_or(0.0),
                     buttons: self.buttons.as_ref().and_then(|b| b.get(k).copied()).unwrap_or(0),
                     time,
+                    gap: None,
                 }
             })
             .collect()
@@ -291,7 +337,16 @@ mod tests {
     use super::*;
 
     fn track(pos: Vec<[f64; 3]>, clock: Clock) -> Track {
-        Track { tickrate: 100.0, first: 0, pos: Some(pos), buttons: None, clock, clip_start: 0, smooth: false }
+        Track {
+            tickrate: 100.0,
+            first: 0,
+            pos: Some(pos),
+            buttons: None,
+            take_offs: None,
+            clock,
+            clip_start: 0,
+            smooth: false,
+        }
     }
 
     #[test]

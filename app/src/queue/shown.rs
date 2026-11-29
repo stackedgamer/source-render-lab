@@ -20,10 +20,14 @@ pub(crate) fn refresh(ui: &AppWindow) {
                 let (map_note, map_button, map_progress) = map_row(&a, it);
                 let (replay_button, replay_ready) = super::to_replay::row(it, a.sel == Some(i), a.render.is_some());
                 let (paths, paths_line) = crate::editor::camera::queue_rows(it);
+                let (group_head, group_button) = super::race_group::heading(&a.items, i);
                 QueueRow {
                     paths: ModelRc::new(VecModel::from(paths)),
                     paths_line: paths_line.into(),
                     camera_ok: it.takes_camera(),
+                    group_head: group_head.into(),
+                    group_button: group_button.into(),
+                    runners: ModelRc::new(VecModel::from(super::race::rows(it))),
                     replay_ready,
                     replay_button: replay_button.into(),
                     map_note: map_note.into(),
@@ -72,12 +76,15 @@ pub(crate) fn refresh(ui: &AppWindow) {
                 let it = &a.items[i];
                 ui.state().set_clip_info(Clip {
                     title: it.name.clone().into(),
-                    subtitle: format!(
-                        "{} · {} · {}",
-                        it.map,
-                        it.run_line.as_deref().unwrap_or(&it.recorder),
-                        it.path.file_name().unwrap_or_default().to_string_lossy()
-                    )
+                    subtitle: match it.race.get(it.followed).filter(|_| it.is_race()) {
+                        Some(r) => format!("{} · {} runners · following {}", it.map, it.race.len(), r.name),
+                        None => format!(
+                            "{} · {} · {}",
+                            it.map,
+                            it.run_line.as_deref().unwrap_or(&it.recorder),
+                            it.path.file_name().unwrap_or_default().to_string_lossy()
+                        ),
+                    }
                     .into(),
                     summary: format!(
                         "{} long{}",
@@ -104,6 +111,24 @@ pub(crate) fn refresh(ui: &AppWindow) {
         overview::show(ui, a.sel.map(|i| &a.items[i]));
         ui.state().set_mask(mask as u32 as i32);
         ui.state().set_mask_hi((mask >> 32) as i32);
+        ui.state().set_race_row(a.scope_defaults || a.sel.is_some_and(|i| a.items[i].is_race()));
+        let race_map = a
+            .sel
+            .filter(|_| !a.scope_defaults)
+            .map(|i| &a.items[i])
+            .filter(|it| it.is_race())
+            .map(|it| it.map.as_str());
+        ui.state().set_race_start(race_map.map(crate::race_start::describe).unwrap_or_default().into());
+        ui.state().set_race_start_mine(
+            race_map.and_then(crate::race_start::get).is_some_and(|(_, f)| f != crate::race_start::From::SourceJump),
+        );
+        // The gap's choice: the leader, then the selected race's runners.
+        let names: Vec<slint::SharedString> = std::iter::once("The leader".into())
+            .chain(a.sel.iter().flat_map(|&i| a.items[i].race.iter().map(|r| r.name.as_str().into())))
+            .collect();
+        ui.state().set_race_names(slint::ModelRc::new(slint::VecModel::from(names)));
+        let tags = crate::overlays::tag_stand_ins(a.sel.filter(|_| !a.scope_defaults).map(|i| &a.items[i]));
+        ui.state().set_tag_stand_ins(slint::ModelRc::new(slint::VecModel::from(tags)));
         ui.state().set_css_replay(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].holds_weapon()));
         ui.state().set_model_label(crate::player_models::label_of(&shown.player_model).into());
         ui.state().set_model_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].wears_css_model()));

@@ -2,8 +2,8 @@
 
 use crate::error::{Kind, RenderError, Result};
 use crate::game::install::tool;
-use crate::overlay::data::{Track, Values};
-use crate::overlay::draw::Painter;
+use crate::overlay::data::{Shown, Values};
+use crate::overlay::draw::{Has, Painter};
 use crate::overlay::paint::unpremultiply;
 use crate::overlay::prims::Area;
 use crate::overlay::Overlays;
@@ -35,15 +35,14 @@ struct Job {
     overlays: Overlays,
     width: u32,
     height: u32,
-    keys: bool,
-    speed: bool,
+    has: Has,
     frames: Vec<Values>,
     area: Area,
 }
 
 impl Job {
     fn painter(&self) -> std::result::Result<Painter, String> {
-        Painter::new(&self.overlays, self.width, self.height, self.keys, self.speed)
+        Painter::new(&self.overlays, self.width, self.height, self.has)
     }
 
     /// Frame i's pixels (straight RGBA over the area); past the end, the last frame.
@@ -68,7 +67,7 @@ impl Feeds {
     pub fn start(
         s: &mut Session,
         settings: &Settings,
-        track: impl FnOnce() -> std::result::Result<Track, String>,
+        shown: impl FnOnce(&Settings, u64) -> std::result::Result<Shown, String>,
         frames: u64,
         stem: &Path,
         capture_args: String,
@@ -77,22 +76,18 @@ impl Feeds {
         if !settings.overlays.any() || frames == 0 {
             return Ok((feeds, capture_args));
         }
-        let track =
-            track().map_err(|e| RenderError::new(Kind::Internal, format!("reading the overlays' data: {e}")))?;
-        let (keys, speed) = (track.buttons.is_some(), track.pos.is_some());
-        if settings.overlays.keys.is_some() && !keys {
+        let Shown { values, has } = shown(settings, frames)
+            .map_err(|e| RenderError::new(Kind::Internal, format!("reading the overlays' data: {e}")))?;
+        if settings.overlays.keys.is_some() && !has.keys {
             s.say(
                 "overlays: no keys recorded in this clip (SourceTV, or the recorder was spectating): no keys overlay",
             );
         }
-        let values = if settings.speed.is_on() {
-            track.frames_slowed(settings.fps, frames, &settings.speed)
-        } else {
-            track.frames(settings.fps, frames)
-        };
+        if settings.overlays.gap.is_some() && !has.gap {
+            s.say("overlays: the gap is for races (\"replays\"): no gap overlay");
+        }
         let bad = |e: String| RenderError::new(Kind::BadJob, e);
-        let mut painter =
-            Painter::new(&settings.overlays, settings.width, settings.height, keys, speed).map_err(bad)?;
+        let mut painter = Painter::new(&settings.overlays, settings.width, settings.height, has).map_err(bad)?;
         let Some(area) = painter.area(&values).filter(|_| !painter.is_empty()) else {
             s.say("overlays: nothing to draw");
             return Ok((feeds, capture_args));
@@ -109,8 +104,7 @@ impl Feeds {
             overlays: settings.overlays.clone(),
             width: settings.width,
             height: settings.height,
-            keys,
-            speed,
+            has,
             frames: values,
             area,
         });

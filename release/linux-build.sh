@@ -24,7 +24,7 @@ chmod +x "$l/tools/cc/cc" "$l/tools/cc/c++"
 cd "$here"
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS="--remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$here=/srl --remap-path-prefix=$l=/build"
-CARGO_TARGET_DIR="$l/target" cargo zigbuild --release --target "$target.$glibc" \
+CARGO_TARGET_DIR="$l/target" cargo zigbuild --profile dist --target "$target.$glibc" \
     -p srl-render-app -p runner -p editor -p capture --bins --lib
 
 out="$l/game"
@@ -34,7 +34,7 @@ CC="$l/tools/cc/cc" SRL_BUILD_OUT="$out" fastfiles/build.sh
 CXX="$l/tools/cc/c++" SRL_BUILD_OUT="$out" tickrate/build.sh css
 
 # Nothing may need a newer glibc than the one built for.
-bin="$l/target/$target/release"
+bin="$l/target/$target/dist"
 newest=$(for f in "$bin"/srl-render-app "$bin"/srl-render "$bin"/srl-edit "$bin"/libsrl_capture_layer.so "$out"/*.so; do
     objdump -T "$f" | grep -o 'GLIBC_[0-9.]*'
 done | sort -Vu | tail -1)

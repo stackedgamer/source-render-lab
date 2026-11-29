@@ -98,14 +98,19 @@ pub(super) fn replay(
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
     std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;
-    std::fs::copy(&plan.input, game_dir.join("data").join("render.replay")).map_err(io("copying the replay"))?;
+    crate::replay::render::copy_replays(plan, &game_dir)?;
     let rate = plan.tickrate.to_string();
     let args = ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
         .iter()
         .map(|a| a.to_string())
+        .chain(crate::replay::race::slot_args(plan.race.len()))
         .chain(["+map".to_string(), plan.map.clone()])
         .collect();
-    let l = launch(s, &CSS, &plan.map, placed(args, place), log, clock, settings);
+    let mut l = launch(s, &CSS, &plan.map, placed(args, place), log, clock, settings);
+    // Trails and name tags: the file the layer loads each time the clock says it changed (live/trails.rs).
+    if let Some(env) = l.env.as_mut() {
+        env.insert("SRL_CAPTURE_TRAILS".into(), super::trails::file(s).display().to_string());
+    }
     let mut game = run_game(s, l)?;
     let set_up = hold_bot(s, plan, settings, Instant::now()).and_then(|_| {
         // Real time from here: the game's own frame time, the followed body hidden in the player's view.

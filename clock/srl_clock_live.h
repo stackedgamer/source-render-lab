@@ -20,6 +20,10 @@
 //   `input TYPE A B`               test input for flying (srl_clock_fly.h)
 //   `note N TEXT`                  line N (0-7) of the note drawn in the
 //      game's top left corner (the engine's Con_NXPrintf); empty clears it
+//   `moment M`                     the paused moment: game seconds since the
+//      clip's start, for the layer's trails and name tags (srl_present_moment)
+//   `trails N`                     the trails file (SRL_CAPTURE_TRAILS) was
+//      written again: N its number, 0 none to draw
 // Every frame drawn, a reply: `f FRAME SEQ MONO ENT x y z VIEW x y z pitch yaw
 // roll fov TICK PAUSED CAM x y z pitch yaw roll fov FLYING` (MONO:
 // CLOCK_MONOTONIC seconds as the frame's camera was set; ENT: where the
@@ -60,7 +64,33 @@ static float g_live_scale = 1.0f;  // host_timescale as last set
 static int g_live_done_said;
 static int g_live_taken;      // R or F gave the game a camera of its own (not flying), reported in the next frame only
 #define LIVE_NOTES 8
+static double g_live_moment = -1.0;   // `moment`: the paused moment; below 0 not told yet
+static atomic_uint g_live_trails;     // `trails`
+static atomic_int g_live_kind;        // this frame's moment for the layer: 0 none, 1 game seconds, 2 a path's video time
+static atomic_ullong g_live_value;    // its seconds, a double's bits
 static char g_live_notes[LIVE_NOTES][160];
+
+static void live_moment(int kind, double v)
+{
+	unsigned long long bits;
+	memcpy(&bits, &v, sizeof bits);
+	atomic_store(&g_live_value, bits);
+	atomic_store(&g_live_kind, kind);
+}
+
+// For the capture layer's trails and name tags (capture/src/trails/live.rs): the moment of the frame set up last,
+// 1 with game seconds since the clip's start (paused), 2 with a path's video time (a preview playing), 0 not known;
+// and the trails file's number (`trails`).
+EXPORT int srl_present_moment(double *at, unsigned *trails)
+{
+	*trails = atomic_load(&g_live_trails);
+	if (!g_live_on)
+		return 0;
+	int kind = atomic_load(&g_live_kind);
+	unsigned long long bits = atomic_load(&g_live_value);
+	memcpy(at, &bits, sizeof *at);
+	return kind;
+}
 
 static double live_mono(void)
 {
@@ -349,6 +379,10 @@ static void live_poll(void)
 			if (i >= 0 && i < LIVE_NOTES)
 				snprintf(g_live_notes[i], sizeof g_live_notes[i], "%s", *rest == ' ' ? rest + 1 : "");
 		}
+		else if (sscanf(m, "moment %lf", &at) == 1)
+			g_live_moment = at;
+		else if (sscanf(m, "trails %u", &seq) == 1)
+			atomic_store(&g_live_trails, seq);
 		else if (sscanf(m, "input %u %d %d", &seq, &ent, &got_b) == 3)
 			fly_inject(seq, ent, got_b);
 		else if (sscanf(m, "at %u %511s %lf", &seq, cam, &at) == 3)
@@ -450,7 +484,10 @@ static double live_frame(uint64_t f, float *origin, float *angles, float *fov)
 	if (g_live_mode == 1)
 		fly_frame(g_live_pose, aim, dt);
 	if (g_live_mode != 2)
+	{
 		live_timescale(1.0f);
+		live_moment(g_live_moment >= 0.0 ? 1 : 0, g_live_moment);
+	}
 	if (g_live_mode == 1)
 	{
 		cam_world_model(1);
@@ -468,6 +505,7 @@ static double live_frame(uint64_t f, float *origin, float *angles, float *fov)
 		return g_live_at;
 	double t = mono - g_live_t0;
 	live_timescale((float)speed_at(t));
+	live_moment(2, t);
 	if (t > g_live_end && !g_live_done_said)
 	{
 		char r[64];

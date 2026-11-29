@@ -2,9 +2,9 @@
 // grade.rs and look/ do on the processor, with their own tables and numbers.
 
 use super::{Drawer, Kind, Tex, U};
-use srl_editor::compose::grade::{sharpen_k, Tone};
-use srl_editor::compose::look::{linear, Params, CLARITY_EPS};
-use srl_editor::compose::Layer;
+use crate::compose::grade::{sharpen_k, Tone};
+use crate::compose::look::{linear, Params, CLARITY_EPS};
+use crate::compose::Layer;
 
 impl Drawer {
     /// A layer's pixels with its colour and look applied (compose's `effected`).

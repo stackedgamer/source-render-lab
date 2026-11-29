@@ -20,6 +20,7 @@ mod overview;
 mod player_models;
 mod preview;
 mod queue;
+mod race_start;
 mod runner;
 mod saved;
 mod settings;
@@ -27,12 +28,13 @@ mod sourcejump;
 mod speed_estimate;
 mod test_script;
 mod toast;
+mod trails;
 mod update;
 
 use slint::ComponentHandle;
 use std::path::PathBuf;
 
-slint::include_modules!();
+pub use app_ui::*;
 
 /// Shorthand for the app's shared state: `ui.state().set_mode(1)`.
 pub(crate) trait StateOf {
@@ -59,9 +61,12 @@ pub(crate) fn out_dir() -> PathBuf {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Before the window's OpenGL: the export draws in a context of its own beside it.
+    srl_editor::compose::gpu::headless::prepare();
     let ui = AppWindow::new()?;
     preview::start(&ui);
     queue::wire(&ui);
+    race_start::wire(&ui);
     sourcejump::wire(&ui);
     momentum::wire(&ui);
     overview::wire(&ui);
