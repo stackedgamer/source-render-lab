@@ -1294,8 +1294,12 @@ checksum = "edf234dd1594d6dd434a8fb8cada51ddbbc593e40e4a01556a0b31c62da2775b"
 name = "editor"
 version = "0.1.0"
 dependencies = [
+ "glow",
+ "glutin",
+ "raw-window-handle",
  "runner",
  "serde_json",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

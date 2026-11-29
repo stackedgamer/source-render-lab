@@ -17,3 +17,14 @@ serde_json = "1"
 # The encoder choice and quality the renders use (game/encoder.rs) and where
 # ffmpeg is (win-tools on Windows).
 runner = { path = "../runner" }
+# Drawing the picture on the graphics card (compose/gpu/): the viewer in the
+# app's window, the export in a context of its own without one (glutin: EGL
+# on the card's device, WGL on a hidden window). Both are already in the app
+# through Slint, same versions: nothing new is downloaded.
+glow = "0.18"
+glutin = { version = "0.32", default-features = false, features = ["egl", "wgl"] }
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+# The hidden window WGL needs (the same version and features glutin uses).
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_UI_WindowsAndMessaging"] }

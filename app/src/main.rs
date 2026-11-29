@@ -61,6 +61,8 @@ pub(crate) fn out_dir() -> PathBuf {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Before the window's OpenGL: the export draws in a context of its own beside it.
+    srl_editor::compose::gpu::headless::prepare();
     let ui = AppWindow::new()?;
     preview::start(&ui);
     queue::wire(&ui);

@@ -1,36 +1,14 @@
-// Small OpenGL helpers for the live preview: programs, render targets, and saving
-// and restoring the GL state Slint's renderer relies on.
+// Small OpenGL helpers for the live preview: render targets (programs come
+// from the editor's drawer), and saving and restoring the GL state Slint's
+// renderer relies on.
 
 use glow::HasContext;
+pub(crate) use srl_editor::compose::gpu::{bytes, program};
 
 /// A texture with a framebuffer to draw into it.
 pub(crate) struct Target {
     pub(crate) fbo: glow::Framebuffer,
     pub(crate) tex: glow::Texture,
-}
-
-pub(crate) unsafe fn program(gl: &glow::Context, header: &str, vs: &str, fs: &str) -> Result<glow::Program, String> {
-    let p = gl.create_program()?;
-    let mut shaders = vec![];
-    for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
-        let s = gl.create_shader(kind)?;
-        gl.shader_source(s, &format!("{header}{src}"));
-        gl.compile_shader(s);
-        if !gl.get_shader_compile_status(s) {
-            return Err(gl.get_shader_info_log(s));
-        }
-        gl.attach_shader(p, s);
-        shaders.push(s);
-    }
-    gl.link_program(p);
-    if !gl.get_program_link_status(p) {
-        return Err(gl.get_program_info_log(p));
-    }
-    for s in shaders {
-        gl.detach_shader(p, s);
-        gl.delete_shader(s);
-    }
-    Ok(p)
 }
 
 pub(crate) unsafe fn texture(gl: &glow::Context, w: i32, h: i32, half_float: bool) -> Result<Target, String> {
@@ -130,9 +108,4 @@ pub(crate) unsafe fn restore(gl: &glow::Context, s: &Saved) {
     gl.depth_func(s.depth_func as u32);
     let m = s.color_mask;
     gl.color_mask(m[0], m[1], m[2], m[3]);
-}
-
-pub(crate) fn bytes(v: &[f32]) -> &[u8] {
-    // SAFETY: f32 has no padding; the slice is read as plain bytes.
-    unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) }
 }

@@ -17,7 +17,12 @@ srl-edit: Source Render Lab's editor command line (docs/editor.md).
       HEVC .mkv; size: H.264 .mp4 under that many MB; +10bit: 10 bits per
       colour, HEVC)
   srl-edit new <project.json> <video>...  a project with the videos end to end
-  srl-edit info <project.json>          what's on the timeline";
+  srl-edit info <project.json>          what's on the timeline
+  srl-edit gpu-check <project.json> [every] [dir]
+      draws every frame (or every Nth) at full size on the graphics card and
+      the processor and compares them: the largest difference, how many
+      values differ, and each one's drawing time; the frame differing most
+      saved both ways in dir (cpu.ppm, gpu.ppm)";
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -27,7 +32,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("export") if args.len() >= 3 => load(1).and_then(|p| {
             let preset = args.get(3).map(|s| Settings::parse(s).ok_or(format!("unknown preset {s}"))).transpose()?;
-            let mut shown = 0;
+            let (mut shown, started) = (0, std::time::Instant::now());
             let done =
                 export(&p, &preset.unwrap_or(Settings::YOUTUBE), &PathBuf::from(&args[2]), &STOP, &mut |n, total| {
                     let pct = n * 100 / total;
@@ -37,12 +42,15 @@ fn main() -> ExitCode {
                         let _ = std::io::stdout().flush();
                     }
                 })?;
+            let secs = started.elapsed().as_secs_f64();
             println!(
-                "\nexport: {} ({} frames, {}, {:.1} MB)",
+                "\nexport: {} ({} frames, {}, {:.1} MB; drawn on the {}; {secs:.1} s, {:.1} frames a second)",
                 done.path.display(),
                 done.frames,
                 done.encoder,
-                done.bytes as f64 / 1e6
+                done.bytes as f64 / 1e6,
+                done.drawn_on,
+                done.frames as f64 / secs
             );
             Ok(())
         }),
@@ -92,6 +100,9 @@ fn main() -> ExitCode {
                 }
             }
         }),
+        Some("gpu-check") => load(1).and_then(|p| {
+            gpu_check(&p, args.get(2).and_then(|n| n.parse().ok()).unwrap_or(1), args.get(3).map(PathBuf::from))
+        }),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -101,4 +112,59 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The export's frames drawn both ways (`USAGE`), every `every`th.
+fn gpu_check(p: &srl_editor::project::Project, every: i64, dir: Option<PathBuf>) -> Result<(), String> {
+    use srl_editor::compose::{self, gpu::headless::Headless, Titles};
+    use std::time::Instant;
+    let mut gpu = Headless::new()?;
+    let (w, h) = (p.width, p.height);
+    let mut dec = srl_editor::media::decode::Decoders::new(w, h);
+    let mut titles = Titles::default();
+    let (a, b) = p.span();
+    let (first, last) = (p.rate.index(a), p.rate.index(b));
+    let (mut most, mut at, mut differ, mut values, mut frames) = (0u8, 0i64, 0u64, 0u64, 0u32);
+    let (mut cpu_s, mut gpu_s) = (0.0, 0.0);
+    for n in (first..last).step_by(every.max(1) as usize) {
+        let t = p.rate.at(n);
+        for (m, from) in compose::upcoming(p, t, srl_editor::time::Time::from_secs(0.5)) {
+            dec.prepare(m, from);
+        }
+        let plan = compose::plan::plan(p, t, w, h, &mut dec, &mut titles);
+        let started = Instant::now();
+        let cpu = compose::draw_plan(&plan);
+        cpu_s += started.elapsed().as_secs_f64();
+        let started = Instant::now();
+        let got = gpu.draw(&plan)?;
+        gpu_s += started.elapsed().as_secs_f64();
+        let before = most;
+        for (x, y) in cpu.rgba.iter().zip(&got) {
+            let d = x.abs_diff(*y);
+            if d > most {
+                (most, at) = (d, n - first);
+            }
+            differ += (d > 0) as u64;
+        }
+        if let Some(dir) = dir.as_ref().filter(|_| most > before || frames == 0) {
+            for (name, rgba) in [("cpu.ppm", cpu.rgba.as_slice()), ("gpu.ppm", got.as_slice())] {
+                let mut f = format!("P6\n{w} {h}\n255\n").into_bytes();
+                f.extend(rgba.chunks(4).flat_map(|px| &px[..3]));
+                std::fs::write(dir.join(name), f).map_err(|e| e.to_string())?;
+            }
+        }
+        values += got.len() as u64;
+        frames += 1;
+    }
+    let k = 1000.0 / frames.max(1) as f64;
+    println!(
+        "gpu-check {}: {frames} frames {w}x{h}: largest difference {most} of 255 (frame {at}), {:.4} % of values differ; \
+         a frame drawn in {:.1} ms on the processor, {:.1} ms on the {} (upload and readback included)",
+        p.name,
+        differ as f64 * 100.0 / values.max(1) as f64,
+        cpu_s * k,
+        gpu_s * k,
+        gpu.renderer
+    );
+    Ok(())
 }
