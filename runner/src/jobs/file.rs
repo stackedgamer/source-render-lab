@@ -106,7 +106,7 @@ pub fn load(path: &Path) -> Result<(Settings, Vec<Job>), String> {
     Ok((defaults, jobs))
 }
 
-/// `replays`: each a path, or {"file", "offset" (ms), "colour" ("#rrggbb"), "alpha" (0-255)}.
+/// `replays`: each a path, or {"file", "offset" (ms), "colour" ("#rrggbb"), "alpha" (0-255), "name" (its name tag)}.
 fn read_runners(v: &Value, base: &Path) -> Result<Vec<Runner>, String> {
     let list = v
         .as_array()
@@ -145,13 +145,18 @@ fn read_runners(v: &Value, base: &Path) -> Result<Vec<Runner>, String> {
                     .ok_or(format!("replay {n}: \"alpha\" is 0 (unseen) to 255 (solid)"))?;
                 runner.alpha = Some(a as u8);
             }
+            if let Some(v) = o.get("name") {
+                let text = v.as_str().map(str::trim).filter(|t| t.chars().count() <= 64);
+                runner.name =
+                    Some(text.ok_or(format!("replay {n}: \"name\" is text, up to 64 characters"))?.to_string());
+            }
             Ok(runner)
         })
         .collect()
 }
 
 /// A runner's own keys in `replays`.
-const RUNNER_KEYS: &[&str] = &["file", "offset", "colour", "alpha"];
+const RUNNER_KEYS: &[&str] = &["file", "offset", "colour", "alpha", "name"];
 
 /// A job's start, end, player and settings.
 type Parsed = (Option<f64>, Option<f64>, Option<String>, Settings);
@@ -295,7 +300,7 @@ mod tests {
     fn runners_with_offset_colour_and_alpha() {
         let d = Settings::default();
         let job = serde_json::json!({"replays": ["a.replay",
-            {"file": "b.replay", "offset": -120, "colour": "#ff8000", "alpha": 60}], "output": "c.mkv"});
+            {"file": "b.replay", "offset": -120, "colour": "#ff8000", "alpha": 60, "name": " Run 2751 "}], "output": "c.mkv"});
         let j = read_job(1, &job, &d, Path::new("/x"));
         assert!(j.settings.is_ok());
         assert_eq!(
@@ -304,7 +309,8 @@ mod tests {
                 file: PathBuf::from("/x/b.replay"),
                 offset_ms: -120.0,
                 colour: Some([255, 128, 0]),
-                alpha: Some(60)
+                alpha: Some(60),
+                name: Some("Run 2751".into()),
             }
         );
         for (bad, says) in [

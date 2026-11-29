@@ -79,7 +79,13 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
         put("overlay_output", pick(&Output::NAMES.map(Value::from), s.overlay_output));
     }
     let mut ov = Map::new();
-    for (w, o) in [(Which::Speed, &s.speed), (Which::Keys, &s.keys), (Which::Timer, &s.timer), (Which::Gap, &s.gap)] {
+    for (w, o) in [
+        (Which::Speed, &s.speed),
+        (Which::Keys, &s.keys),
+        (Which::Timer, &s.timer),
+        (Which::Gap, &s.gap),
+        (Which::Tags, &s.tags),
+    ] {
         let bit = crate::overlays::overlay_bit(w);
         if has(bit) {
             let mut v = style_of(o).to_json(w);

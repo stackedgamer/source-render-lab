@@ -1,4 +1,4 @@
-// The overlays' settings (speed, keys, timer, a race's gap): fields, fonts and colours.
+// The overlays' settings (speed, keys, timer, a race's gap and name tags): fields, fonts and colours.
 
 use crate::AppWindow;
 use crate::Overlay;
@@ -59,12 +59,13 @@ pub(crate) fn job_overlays(s: &Settings, sourcetv: bool) -> Overlays {
         keys: style(&s.keys).filter(|_| !sourcetv),
         timer: style(&s.timer),
         gap: style(&s.gap),
+        tags: style(&s.tags),
     }
 }
 
 /// Its bit among the fields a video changed (settings.rs).
 pub(crate) fn overlay_bit(w: Which) -> u32 {
-    [10, 11, 12, 37][w as usize]
+    [10, 11, 12, 37, 39][w as usize]
 }
 
 pub(crate) fn overlay_mut(s: &mut Settings, which: i32) -> &mut Overlay {
@@ -72,6 +73,7 @@ pub(crate) fn overlay_mut(s: &mut Settings, which: i32) -> &mut Overlay {
         0 => &mut s.speed,
         1 => &mut s.keys,
         3 => &mut s.gap,
+        4 => &mut s.tags,
         _ => &mut s.timer,
     }
 }

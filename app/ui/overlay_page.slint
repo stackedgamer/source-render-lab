@@ -24,7 +24,7 @@ export component OverlayPage inherits ScrollView {
                 back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
             }
             Text {
-                text: AppState.sel-ov == 0 ? "Speed" : AppState.sel-ov == 1 ? "Keys" : AppState.sel-ov == 3 ? "Gap" : "Timer";
+                text: AppState.sel-ov == 0 ? "Speed" : AppState.sel-ov == 1 ? "Keys" : AppState.sel-ov == 3 ? "Gap" : AppState.sel-ov == 4 ? "Name tags" : "Timer";
                 font-size: 15px;
                 font-weight: 650;
                 vertical-alignment: center;
@@ -42,7 +42,7 @@ export component OverlayPage inherits ScrollView {
             reset => { AppState.ov-reset(AppState.sel-ov, "style"); }
             Seg {
                 y: (Theme.row-h - self.height) / 2;
-                options: AppState.sel-ov == 0 ? ["Number", "Bar", "Gain"] : AppState.sel-ov == 3 ? ["Coloured", "Plain"] : ["Boxes", "Minimal"];
+                options: AppState.sel-ov == 0 ? ["Number", "Bar", "Gain"] : AppState.sel-ov == 3 ? ["Coloured", "Plain"] : AppState.sel-ov == 4 ? ["White", "Their colour"] : ["Boxes", "Minimal"];
                 current: AppState.cur.style;
                 picked(i) => { AppState.ov-set(AppState.sel-ov, "style", i, true); }
             }
@@ -224,7 +224,7 @@ export component OverlayPage inherits ScrollView {
                 Text { text: Math.round(AppState.cur.backdrop-opacity * 100) + "%"; font-family: Theme.mono; font-size: 12px; color: Theme.muted; width: 40px; horizontal-alignment: right; vertical-alignment: center; }
             }
         }
-        SettingRow {
+        if AppState.sel-ov != 4: SettingRow {
             label: "Position";
             help: "Its centre, in pixels of the " + AppState.settings.width + " × " + AppState.settings.height + " video";
             changed: AppState.cd(AppState.cur.x != AppState.dcur.x || AppState.cur.y != AppState.dcur.y);
@@ -245,7 +245,7 @@ export component OverlayPage inherits ScrollView {
             padding-top: 6px;
             spacing: 8px;
             alignment: start;
-            Button { small: true; text: "Centre across"; clicked => { AppState.ov-set(AppState.sel-ov, "x", 0.5, true); } }
+            if AppState.sel-ov != 4: Button { small: true; text: "Centre across"; clicked => { AppState.ov-set(AppState.sel-ov, "x", 0.5, true); } }
             Button { small: true; text: "Reset this overlay"; clicked => { AppState.ov-reset(AppState.sel-ov, "all"); } }
         }
     }

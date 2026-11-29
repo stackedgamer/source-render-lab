@@ -34,6 +34,8 @@ pub struct Runner {
     pub offset_ms: f64,
     pub colour: Option<[u8; 3]>,
     pub alpha: Option<u8>,
+    /// Its name tag's text (`overlays.tags`); None: the file's name.
+    pub name: Option<String>,
 }
 
 /// A colour as `"#rrggbb"`.
@@ -45,7 +47,7 @@ pub fn parse_colour(s: &str) -> Option<[u8; 3]> {
 
 impl Runner {
     pub fn new(file: PathBuf) -> Runner {
-        Runner { file, offset_ms: 0.0, colour: None, alpha: None }
+        Runner { file, offset_ms: 0.0, colour: None, alpha: None, name: None }
     }
 }
 
@@ -68,6 +70,8 @@ pub struct Lined {
     /// Made from a demo: its timer is where it was lined up.
     pub converted: bool,
     pub by: LinedBy,
+    /// Its name tag's text.
+    pub name: String,
 }
 
 impl Lined {
@@ -251,6 +255,10 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
             alpha: r.alpha.unwrap_or(alpha),
             converted: h.converted,
             by,
+            name: r
+                .name
+                .clone()
+                .unwrap_or_else(|| r.file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()),
         });
     }
     Ok((race, notes))
@@ -320,6 +328,7 @@ mod tests {
             alpha: 255,
             converted: false,
             by: LinedBy::Timer,
+            name: String::new(),
         };
         // The followed run's timer at its tick 150 (1.5 s); a 66-tick run's at its tick 40, nudged 0.5 s later.
         let mut race = vec![lined(150.0, 100.0), lined(40.0, 66.0)];

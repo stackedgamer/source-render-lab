@@ -1,4 +1,4 @@
-// Path trails (docs/trails.md): each runner's path drawn through the world in every blended game frame, hidden by the game's depth; the runner's file of paths (`SRL_CAPTURE_TRAILS`) and what each frame draws of them. draw.rs holds the GPU side.
+// Path trails (docs/trails.md) and name tags (docs/name-tags.md): each runner's path drawn through the world in every blended game frame, and its name over its head, hidden by the game's depth; the runner's file of paths (`SRL_CAPTURE_TRAILS`) and what each frame draws of them. draw.rs holds the GPU side.
 
 mod draw;
 
@@ -14,7 +14,7 @@ pub(crate) struct Style {
     /// Seconds shown behind each runner (a huge number: all of it) and ahead.
     pub behind: f32,
     pub ahead: f32,
-    /// 1 fade behind, 2 colour by speed.
+    /// 1 fade behind, 2 colour by speed, 8 no lines (name tags only).
     pub flags: u32,
     pub slow: f32,
     pub fast: f32,
@@ -32,6 +32,37 @@ pub(crate) struct Runner {
     pub points: Vec<[f32; 4]>,
     /// Feet x, y, z, point index; speed.
     pub jumps: Vec<[f32; 5]>,
+    pub tag: Option<Tag>,
+}
+
+/// A runner's name tag: `w` x `h` pixels, premultiplied linear RGBA, its bottom edge `dz` units over the points.
+pub(crate) struct Tag {
+    pub w: u32,
+    pub h: u32,
+    pub dz: f32,
+    pub texels: Vec<[f32; 4]>,
+}
+
+/// A `px` line's hex (premultiplied sRGB bytes) as premultiplied linear texels.
+fn texels(hex: &str, n: usize) -> Result<Vec<[f32; 4]>, String> {
+    let b = hex.as_bytes();
+    if b.len() != n * 8 {
+        return Err(format!("a tag's pixels: {} hex digits for {n} pixels", b.len()));
+    }
+    let byte = |i: usize| -> Result<f32, String> {
+        let s = std::str::from_utf8(&b[2 * i..2 * i + 2]).map_err(|e| e.to_string())?;
+        u8::from_str_radix(s, 16).map(f32::from).map_err(|_| format!("not hex: {s}"))
+    };
+    (0..n)
+        .map(|k| {
+            let a = byte(4 * k + 3)?;
+            if a == 0.0 {
+                return Ok([0.0; 4]);
+            }
+            let c = |i| -> Result<f32, String> { Ok(linear((byte(4 * k + i)? * 255.0 / a).min(255.0)) * a / 255.0) };
+            Ok([c(0)?, c(1)?, c(2)?, a / 255.0])
+        })
+        .collect()
 }
 
 pub(crate) struct Paths {
@@ -88,9 +119,18 @@ pub(crate) fn parse(text: &str) -> Result<Paths, String> {
                 return Err(format!("bad runner line: {l}"));
             }
             let colour = [linear(v[2] as f32), linear(v[3] as f32), linear(v[4] as f32)];
-            runners.push(Runner { rate: v[0] as f32, head0: v[1], colour, points: vec![], jumps: vec![] });
+            runners.push(Runner { rate: v[0] as f32, head0: v[1], colour, points: vec![], jumps: vec![], tag: None });
         } else if let Some(r) = runners.last_mut() {
-            if l.starts_with("jump ") {
+            if l.starts_with("tag ") {
+                let v = nums(l, 1)?;
+                if v.len() != 3 || v[0] < 1.0 || v[1] < 1.0 || v[0] * v[1] > 4.0e6 {
+                    return Err(format!("bad tag line: {l}"));
+                }
+                r.tag = Some(Tag { w: v[0] as u32, h: v[1] as u32, dz: v[2] as f32, texels: vec![] });
+            } else if let Some(hex) = l.strip_prefix("px ") {
+                let t = r.tag.as_mut().ok_or("a tag's pixels before its tag line")?;
+                t.texels = texels(hex, (t.w * t.h) as usize)?;
+            } else if l.starts_with("jump ") {
                 let v = nums(l, 1)?;
                 if v.len() != 5 {
                     return Err(format!("bad jump line: {l}"));
@@ -109,6 +149,9 @@ pub(crate) fn parse(text: &str) -> Result<Paths, String> {
     }
     if runners.is_empty() {
         return Err("no runners".into());
+    }
+    if runners.iter().any(|r| r.tag.as_ref().is_some_and(|t| t.texels.is_empty())) {
+        return Err("a tag without its pixels".into());
     }
     Ok(Paths { style, step, times, runners })
 }
@@ -155,6 +198,14 @@ mod tests {
         assert!((p.runners[0].colour[0] - 1.0).abs() < 1e-6 && p.runners[0].colour[1] == 0.0);
         assert_eq!(p.runners[1].points[0][3], -4.0);
         assert!(parse("srl trails 1\nlook 1\n").is_err());
+        // A tag: 2x1, an opaque mid grey and a see-through pixel.
+        let tagged = format!("{FILE}tag 2 1 60\npx 808080ff00000000\n");
+        let mut p = parse(&tagged).unwrap();
+        let t = p.runners[1].tag.take().unwrap();
+        assert_eq!((t.w, t.h, t.dz), (2, 1, 60.0));
+        assert!((t.texels[0][0] - 0.2158).abs() < 1e-3 && t.texels[0][3] == 1.0 && t.texels[1] == [0.0; 4]);
+        assert!(parse(&format!("{FILE}tag 2 1 60\npx 80\n")).is_err());
+        assert!(parse(&format!("{FILE}tag 2 1 60\n")).is_err());
         assert!(parse("nothing").is_err());
     }
 

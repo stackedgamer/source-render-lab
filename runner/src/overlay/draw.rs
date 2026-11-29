@@ -47,7 +47,7 @@ impl Painter {
             Ok(fonts.len() - 1)
         };
         let mut overlays = vec![];
-        for w in Which::ALL {
+        for w in Which::ALL.into_iter().filter(|w| w.flat()) {
             let Some(st) = o.get(w) else { continue };
             if (w == Which::Keys && !has.keys) || (w == Which::Speed && !has.speed) || (w == Which::Gap && !has.gap) {
                 continue;
@@ -141,6 +141,8 @@ impl Painter {
                         stroke: outline(0xb0 as f32 / 255.0, 1.5 * k * s),
                     })
                 }
+                // Never among the flat ones (Painter::new).
+                Which::Tags => continue,
             }
             let (u, g) = (38.0 * s * k, 5.0 * s * k);
             let mut content_w: f32 = 0.0;

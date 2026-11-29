@@ -1,4 +1,4 @@
-// Path trails (docs/trails.md): the job's `trails` settings and the file of each runner's path the capture layer draws them from (capture/src/trails.rs).
+// Path trails (docs/trails.md): the job's `trails` settings and the file of each runner's path the capture layer draws them from (capture/src/trails.rs), with their name tags (name_tags.rs).
 
 use crate::camera::speed::Timeline;
 use crate::overlay::data::{Clock, Track, TELEPORT_SPEED};
@@ -165,18 +165,29 @@ const EVERY: f64 = 0.005;
 /// colour, its points from where it can first be shown to where it last can
 /// (`x y z speed` at the trail's height; a negative speed: a teleport ends
 /// there) and its jumps (`jump x y z point speed`, the feet where it left the
-/// ground). `tracks`: each runner's ticks and its tick at the clip's start
-/// (`race::tracks`); `colours`: each runner's.
+/// ground), then its name tag (`name_tags::write`). `tracks`: each runner's
+/// ticks and its tick at the clip's start (`race::tracks`); `colours`: each
+/// runner's; `starts`: the recorded tick each runner starts on (a race's
+/// line-up; None: its timer's start). No line is drawn before it (where they
+/// spawned or teleported in to start: its points there get a negative speed,
+/// so no segment reaches them), though the points are there for a tag. No
+/// trails (`t` None, flag 8): the points only for the tags.
+#[allow(clippy::too_many_arguments)]
 pub fn file(
-    t: &Trails,
+    t: Option<&Trails>,
+    tags: &[Option<crate::name_tags::Tag>],
     tracks: &[(Track, f64)],
     colours: &[[u8; 3]],
+    starts: &[Option<f64>],
     timeline: &Timeline,
     game_len: f64,
     video_len: f64,
 ) -> String {
+    let tags_only = Trails { behind: Some(0.0), ahead: Some(0.0), jumps: false, ..Trails::default() };
+    let t = t.unwrap_or(&tags_only);
+    let lines = !std::ptr::eq(t, &tags_only);
     let mut out = String::from("srl trails 1\n");
-    let flags = u32::from(t.fade) | if t.colour == Colour::Speed { 2 } else { 0 };
+    let flags = u32::from(t.fade) | if t.colour == Colour::Speed { 2 } else { 0 } | if lines { 0 } else { 8 };
     let ring = if t.jumps { 14.0 + t.width } else { 0.0 };
     let _ = writeln!(
         out,
@@ -198,8 +209,9 @@ pub fn file(
         }
         let rate = track.tickrate;
         let at = clip_start - track.first as f64;
-        let run_start = match track.clock {
-            Clock::Run { start, .. } => (start - track.first).max(0) as f64,
+        let run_start = match (starts.get(k).copied().flatten(), &track.clock) {
+            (Some(tick), _) => (tick - track.first as f64).max(0.0).floor(),
+            (None, Clock::Run { start, .. }) => (start - track.first).max(0) as f64,
             _ => 0.0,
         };
         let lo = match t.behind {
@@ -221,23 +233,34 @@ pub fn file(
         let speeds = track.speeds();
         for i in lo..hi {
             let p = pos[i];
-            let cut = i > 0 && (p[0] - pos[i - 1][0]).hypot(p[1] - pos[i - 1][1]) * rate > TELEPORT_SPEED;
-            let s = speeds[i].max(0.001);
+            let cut = i as f64 <= run_start
+                || i > 0 && (p[0] - pos[i - 1][0]).hypot(p[1] - pos[i - 1][1]) * rate > TELEPORT_SPEED;
+            // At least 0.1, so a cut written to one decimal stays negative ("-0.0" reads as no cut).
+            let s = speeds[i].max(0.1);
             let _ = writeln!(out, "{:.2} {:.2} {:.2} {:.1}", p[0], p[1], p[2] + t.height, if cut { -s } else { s });
         }
         if t.jumps {
-            for (i, _) in track.take_offs().iter().enumerate().filter(|(i, j)| **j && (lo + 1..hi).contains(i)) {
+            for (i, _) in track
+                .take_offs()
+                .iter()
+                .enumerate()
+                .filter(|(i, j)| **j && (lo + 1..hi).contains(i) && *i as f64 > run_start)
+            {
                 let p = pos[i - 1];
                 let _ = writeln!(out, "jump {:.2} {:.2} {:.2} {} {:.1}", p[0], p[1], p[2], i - lo, speeds[i]);
             }
+        }
+        if let Some(Some(tag)) = tags.get(k) {
+            crate::name_tags::write(&mut out, tag, crate::name_tags::ABOVE_FEET - t.height);
         }
     }
     out
 }
 
-/// Writes `<out>.trails.txt` for a render with trails and returns the
-/// variables that point the layer at it (and have the clock tell it each
-/// frame's camera); nothing without trails.
+/// Writes `<out>.trails.txt` for a render with trails or name tags (a race:
+/// `names` one per runner) and returns the variables that point the layer at
+/// it (and have the clock tell it each frame's camera); nothing without.
+#[allow(clippy::too_many_arguments)]
 pub fn files(
     settings: &crate::settings::Settings,
     stem: &std::path::Path,
@@ -245,11 +268,19 @@ pub fn files(
     game_len: f64,
     tracks: impl FnOnce() -> Result<Vec<(Track, f64)>, String>,
     colours: &[[u8; 3]],
+    starts: &[Option<f64>],
+    names: &[String],
 ) -> Result<Vec<(String, String)>, String> {
-    let Some(t) = &settings.trails else { return Ok(vec![]) };
+    let tags = match settings.overlays.tags.as_ref().filter(|_| names.len() > 1) {
+        Some(st) => crate::name_tags::draw(st, names, colours, settings.width, settings.height)?,
+        None => vec![],
+    };
+    if settings.trails.is_none() && tags.is_empty() {
+        return Ok(vec![]);
+    }
     let video_len = frames as f64 / settings.fps as f64;
     let timeline = settings.speed.timeline(game_len);
-    let text = file(t, &tracks()?, colours, &timeline, game_len, video_len);
+    let text = file(settings.trails.as_ref(), &tags, &tracks()?, colours, starts, &timeline, game_len, video_len);
     let mut path = stem.as_os_str().to_owned();
     path.push(".trails.txt");
     let path = std::path::PathBuf::from(path);
@@ -311,20 +342,66 @@ mod tests {
 
     #[test]
     fn the_file_has_the_shown_points_jumps_and_teleports() {
-        let t = Trails { behind: Some(0.05), jumps: true, ..Trails::default() };
+        let t = Trails { behind: Some(0.03), jumps: true, ..Trails::default() };
         let tl = Speed::default().timeline(0.2);
-        let f = file(&t, &[(track(100), 15.5)], &[[255, 0, 0]], &tl, 0.2, 0.2);
+        let f = file(Some(&t), &[], &[(track(100), 16.5)], &[[255, 0, 0]], &[None], &tl, 0.2, 0.2);
         let lines: Vec<&str> = f.lines().collect();
         assert_eq!(lines[0], "srl trails 1");
-        assert!(lines[1].starts_with("look 1.5 0.5 0.05 0 1 "));
+        assert!(lines[1].starts_with("look 1.5 0.5 0.03 0 1 "));
         assert!(lines[2].starts_with("times 0.005 0.00000 0.00500"));
-        // From 0.05 s (5 ticks) and 2 more before tick 15.5, to the clip's end.
-        assert_eq!(lines[3], "runner 100 7.5 255 0 0");
-        assert!(lines[4].starts_with("40.00 0.00 24.00"));
-        assert!(f.lines().any(|l| l.starts_with("jump 95.00 0.00 0.00 12 ")));
+        // From 0.03 s (3 ticks) and 2 more before tick 16.5, to the clip's end.
+        assert_eq!(lines[3], "runner 100 5.5 255 0 0");
+        assert!(lines[4].starts_with("55.00 0.00 24.00"));
+        assert!(f.lines().any(|l| l.starts_with("jump 95.00 0.00 0.00 9 ")));
         assert!(f.lines().any(|l| l.starts_with("5150.00 0.00") && l.ends_with(" -500.0")), "{f}");
-        let all =
-            file(&Trails { behind: None, ..Trails::default() }, &[(track(100), 15.5)], &[[1, 2, 3]], &tl, 0.2, 0.2);
-        assert!(all.lines().any(|l| l == "runner 100 5.5 1 2 3"), "from the timer's start");
+        let all = Trails { behind: None, ..Trails::default() };
+        let f = file(Some(&all), &[], &[(track(100), 15.5)], &[[1, 2, 3]], &[None], &tl, 0.2, 0.2);
+        assert!(f.lines().any(|l| l == "runner 100 5.5 1 2 3"), "from the timer's start");
+    }
+
+    #[test]
+    fn nothing_drawn_before_the_runner_starts() {
+        // Seconds behind reaching back before the timer's start (tick 10): its points are there (for a tag), with
+        // a negative speed up to and with the start, so no segment reaches them.
+        let t = Trails { behind: Some(1.0), ..Trails::default() };
+        let tl = Speed::default().timeline(0.2);
+        let speeds = |f: &str| -> Vec<f64> {
+            f.lines()
+                .skip(4)
+                .take_while(|l| !l.starts_with("jump"))
+                .map(|l| l.split(' ').nth(3).unwrap().parse().unwrap())
+                .collect()
+        };
+        let f = file(Some(&t), &[], &[(track(100), 15.5)], &[[1, 2, 3]], &[None], &tl, 0.2, 0.2);
+        assert!(f.lines().any(|l| l == "runner 100 15.5 1 2 3"), "{f}");
+        let s = speeds(&f);
+        assert!(s[..=10].iter().all(|v| *v < 0.0) && s[11] > 0.0, "{s:?}");
+        // A race's start (tick 13.2) instead; no jump marker before it either.
+        let f = file(Some(&t), &[], &[(track(100), 15.5)], &[[1, 2, 3]], &[Some(13.2)], &tl, 0.2, 0.2);
+        let s = speeds(&f);
+        assert!(s[..=13].iter().all(|v| *v < 0.0) && s[14] > 0.0, "{s:?}");
+        let f = file(Some(&t), &[], &[(track(100), 15.5)], &[[1, 2, 3]], &[Some(25.0)], &tl, 0.2, 0.2);
+        assert!(!f.contains("jump "), "the jump at tick 20 is before the start");
+        // Standing still before the start: still cut ("-0.0" would read as not).
+        let mut still = track(100);
+        if let Some(p) = still.pos.as_mut() {
+            for q in p.iter_mut().take(12) {
+                *q = [55.0, 0.0, 0.0];
+            }
+        }
+        let f = file(Some(&t), &[], &[(still, 15.5)], &[[1, 2, 3]], &[None], &tl, 0.2, 0.2);
+        let s = speeds(&f);
+        assert!(s[..=10].iter().all(|v| *v < 0.0), "{s:?}");
+    }
+
+    #[test]
+    fn tags_without_trails() {
+        let tl = Speed::default().timeline(0.2);
+        let tag = crate::name_tags::Tag { w: 2, h: 1, rgba: vec![255, 0, 0, 255, 0, 0, 0, 0] };
+        let f = file(None, &[Some(tag)], &[(track(100), 15.5)], &[[1, 2, 3]], &[None], &tl, 0.2, 0.2);
+        // No line (flag 8), the points round the clip for the tag, and the tag 84 units over the feet.
+        let flags: u32 = f.lines().nth(1).unwrap().split(' ').nth(5).unwrap().parse().unwrap();
+        assert!(flags & 8 != 0, "{f}");
+        assert!(f.contains("tag 2 1 60.00\npx ff0000ff00000000\n"), "{f}");
     }
 }

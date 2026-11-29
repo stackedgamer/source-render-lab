@@ -1,5 +1,5 @@
 # Races
-Several replays of one map in one video: one followed, the others beside it as see-through ghosts in a colour each, lined up where their timers started. Where each one starts: `race-start.md`; shots following other runners, and the Gap overlay: `race-follow.md`; a line along each runner's path: `trails.md`.
+Several replays of one map in one video: one followed, the others beside it as see-through ghosts in a colour each, lined up where their timers started. Where each one starts: `race-start.md`; names over their heads: `name-tags.md`; shots following other runners, and the Gap overlay: `race-follow.md`; a line along each runner's path: `trails.md`.
 
 **Key files:** `runner/src/replay/race.rs` (lining up, the ghosts' look, the plugin's commands), `replay-plugin/srl_replay_ghosts.sp` (the other runners in the game), `runner/src/jobs/file.rs` (`replays`); the app: `app/src/queue/race.rs` (the race row), `app/src/editor/camera/runners.rs` (the lanes).
 

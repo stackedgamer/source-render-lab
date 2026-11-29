@@ -25,7 +25,7 @@ fn main() {
             ],
         ),
         (&["shaders/depth.wgsl"], &["depth_ms", "depth_one", "follow", "look_at"]),
-        (&["shaders/trail.wgsl"], &["vs", "fs_ms", "fs_one"]),
+        (&["shaders/trail.wgsl", "shaders/tag.wgsl"], &["vs", "fs_ms", "fs_one", "vs_tag", "fs_tag_ms", "fs_tag_one"]),
     ];
     for (paths, entries) in shaders {
         let mut src = String::new();

@@ -54,13 +54,21 @@ pub enum Which {
     Timer,
     /// A race: the followed runner's time behind the leader (or a chosen runner) at the same place.
     Gap,
+    /// A race: each runner's name over their head, in the world (drawn by the capture layer with the trails,
+    /// trails.rs; not a flat overlay).
+    Tags,
 }
 
 impl Which {
-    pub const ALL: [Which; 4] = [Which::Speed, Which::Keys, Which::Timer, Which::Gap];
+    pub const ALL: [Which; 5] = [Which::Speed, Which::Keys, Which::Timer, Which::Gap, Which::Tags];
 
     pub fn name(self) -> &'static str {
-        ["speed", "keys", "timer", "gap"][self as usize]
+        ["speed", "keys", "timer", "gap", "tags"][self as usize]
+    }
+
+    /// Drawn flat over the picture (the overlay feed); name tags are drawn in the world instead.
+    pub fn flat(self) -> bool {
+        self != Which::Tags
     }
 
     /// The looks each can take; the first is the default.
@@ -70,6 +78,7 @@ impl Which {
             Which::Keys => &["boxes", "minimal"],
             Which::Timer => &["number"],
             Which::Gap => &["coloured", "plain"],
+            Which::Tags => &["white", "runner"],
         }
     }
 }
@@ -135,6 +144,9 @@ impl Style {
             Which::Keys => Style { outline: false, x: 0.12, y: 0.8, ..base },
             Which::Timer => Style { backdrop: Backdrop::Box, outline: false, y: 0.1, ..base },
             Which::Gap => Style { backdrop: Backdrop::Box, outline: false, y: 0.17, ..base },
+            Which::Tags => {
+                Style { backdrop: Backdrop::Pill, outline: false, size: 0.5, backdrop_opacity: 0.55, ..base }
+            }
         }
     }
 
@@ -233,6 +245,7 @@ pub struct Overlays {
     pub keys: Option<Style>,
     pub timer: Option<Style>,
     pub gap: Option<Style>,
+    pub tags: Option<Style>,
 }
 
 impl Overlays {
@@ -242,6 +255,7 @@ impl Overlays {
             Which::Keys => self.keys.as_ref(),
             Which::Timer => self.timer.as_ref(),
             Which::Gap => self.gap.as_ref(),
+            Which::Tags => self.tags.as_ref(),
         }
     }
 
@@ -251,17 +265,22 @@ impl Overlays {
             Which::Keys => &mut self.keys,
             Which::Timer => &mut self.timer,
             Which::Gap => &mut self.gap,
+            Which::Tags => &mut self.tags,
         }
     }
 
+    /// Any flat overlay (name tags are drawn in the world, not by the overlay feed).
     pub fn any(&self) -> bool {
-        Which::ALL.iter().any(|w| self.get(*w).is_some())
+        Which::ALL.iter().any(|w| w.flat() && self.get(*w).is_some())
     }
 
     /// Whether they can be drawn here (their fonts are installed).
     pub fn check(&self) -> Result<(), String> {
         if self.any() {
             draw::Painter::new(self, 1280, 720, draw::Has::ALL)?;
+        }
+        if let Some(t) = &self.tags {
+            fonts::Font::load(&t.font, true)?;
         }
         Ok(())
     }
@@ -278,7 +297,7 @@ impl Overlays {
             let w = Which::ALL
                 .into_iter()
                 .find(|w| w.name() == k)
-                .ok_or_else(|| format!("\"overlays\": no overlay \"{k}\" (speed, keys, timer, gap)"))?;
+                .ok_or_else(|| format!("\"overlays\": no overlay \"{k}\" (speed, keys, timer, gap, tags)"))?;
             let fields: Map<String, Value> = match x {
                 Value::Bool(false) => continue,
                 Value::Bool(true) => Map::new(),

@@ -1,4 +1,4 @@
-// Path trails on the GPU: the paths in a buffer, a picture the size of the window they are drawn into each blended game frame (trail.wgsl), for the blend to add over the frame.
+// Path trails and name tags on the GPU: the paths and tags in a buffer, a picture the size of the window they are drawn into each blended game frame (trail.wgsl, tag.wgsl), for the blend to add over the frame.
 
 use super::{Paths, camera, parse};
 use crate::DeviceData;
@@ -16,8 +16,8 @@ fn err(e: vk::Result) -> String {
 
 pub(crate) struct Trails {
     paths: Paths,
-    /// Where each runner's points and jumps start in the buffer (in vec4s).
-    bases: Vec<(u32, u32)>,
+    /// Where each runner's points, jumps and tag start in the buffer (in vec4s).
+    bases: Vec<(u32, u32, u32)>,
     image: vk::Image,
     memory: vk::DeviceMemory,
     pub view: vk::ImageView,
@@ -26,8 +26,8 @@ pub(crate) struct Trails {
     framebuffer: vk::Framebuffer,
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
-    /// Fragment stages reading multisampled depth, and single.
-    pipes: [vk::Pipeline; 2],
+    /// Trails then name tags, each with fragment stages reading multisampled depth, and single.
+    pipes: [vk::Pipeline; 4],
     desc_pool: vk::DescriptorPool,
     /// The descriptor set and the depth view it reads.
     set: Option<(u64, vk::ImageView, vk::DescriptorSet)>,
@@ -65,7 +65,7 @@ impl Trails {
 
     unsafe fn create(dd: &DeviceData, extent: vk::Extent2D, paths: Paths) -> Result<Trails, String> {
         let d = &dd.d;
-        // The buffer: every runner's points, then its jumps (two vec4s each).
+        // The buffer: every runner's points, then its jumps (two vec4s each), then its tag's texels.
         let mut words: Vec<[f32; 4]> = vec![];
         let mut bases = vec![];
         for r in &paths.runners {
@@ -76,7 +76,11 @@ impl Trails {
                 words.push([k[0], k[1], k[2], k[3]]);
                 words.push([k[4], 0.0, 0.0, 0.0]);
             }
-            bases.push((p, j));
+            let t = words.len() as u32;
+            if let Some(tag) = &r.tag {
+                words.extend(&tag.texels);
+            }
+            bases.push((p, j, t));
         }
         words.push([0.0; 4]);
         let size = (words.len() * 16) as u64;
@@ -163,7 +167,8 @@ impl Trails {
         let bindings = [
             binding(0, vk::DescriptorType::SAMPLED_IMAGE, frag),
             binding(1, vk::DescriptorType::SAMPLED_IMAGE, frag),
-            binding(2, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX),
+            // Tags read their texels in the fragment stage.
+            binding(2, vk::DescriptorType::STORAGE_BUFFER, vk::ShaderStageFlags::VERTEX | frag),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
@@ -182,19 +187,24 @@ impl Trails {
             d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&spv), None).map_err(err)
         };
         let vs = module(include_bytes!(concat!(env!("OUT_DIR"), "/vs.spv")))?;
-        let mut pipes = [vk::Pipeline::null(); 2];
+        let vs_tag = module(include_bytes!(concat!(env!("OUT_DIR"), "/vs_tag.spv")))?;
+        let mut pipes = [vk::Pipeline::null(); 4];
         for (i, (spv, entry)) in [
             (&include_bytes!(concat!(env!("OUT_DIR"), "/fs_ms.spv"))[..], c"fs_ms"),
             (&include_bytes!(concat!(env!("OUT_DIR"), "/fs_one.spv"))[..], c"fs_one"),
+            (&include_bytes!(concat!(env!("OUT_DIR"), "/fs_tag_ms.spv"))[..], c"fs_tag_ms"),
+            (&include_bytes!(concat!(env!("OUT_DIR"), "/fs_tag_one.spv"))[..], c"fs_tag_one"),
         ]
         .into_iter()
         .enumerate()
         {
             let fs = module(spv)?;
-            pipes[i] = pipeline(d, pass, layout, extent, vs, fs, entry);
+            let (v, v_entry) = if i < 2 { (vs, c"vs") } else { (vs_tag, c"vs_tag") };
+            pipes[i] = pipeline(d, pass, layout, extent, (v, v_entry), fs, entry, i >= 2);
             d.destroy_shader_module(fs, None);
         }
         d.destroy_shader_module(vs, None);
+        d.destroy_shader_module(vs_tag, None);
         if pipes.contains(&vk::Pipeline::null()) {
             return Err("the trails' pipelines couldn't be made".into());
         }
@@ -332,7 +342,8 @@ impl Trails {
         let cam = camera(view, self.extent.width, self.extent.height);
         let s = self.paths.style;
         let game = self.paths.game_at(video);
-        for (r, &(points, jumps)) in self.paths.runners.iter().zip(&self.bases) {
+        let lines = s.flags & 8 == 0;
+        for (r, &(points, jumps, _)) in self.paths.runners.iter().zip(&self.bases).filter(|_| lines) {
             let head = r.head0 + game * r.rate as f64;
             // "All of it" fades over what has been run so far.
             let behind = s.behind.min((head.max(0.0) / r.rate as f64) as f32).max(0.05);
@@ -373,6 +384,42 @@ impl Trails {
                 d.cmd_draw(cmd, 6, r.jumps.len() as u32, 0, 0);
             }
         }
+        // Name tags over the lines (laid over, not joined by MAX), each where its runner is now.
+        d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::GRAPHICS, self.pipes[if ms { 2 } else { 3 }]);
+        for (r, &(_, _, base)) in self.paths.runners.iter().zip(&self.bases) {
+            let (Some(tag), false) = (&r.tag, r.points.is_empty()) else { continue };
+            let at = point_at(&r.points, r.head0 + game * r.rate as f64);
+            let anchor = [at[0], at[1], at[2] + tag.dz];
+            // Not one's own: the player's view sits in that runner's head.
+            let d2: f32 = (0..3).map(|i| (anchor[i] - view.origin[i]).powi(2)).sum();
+            if d2 < 64.0 * 64.0 {
+                continue;
+            }
+            let mut push = [0u8; PUSH as usize];
+            let mut put = |at: usize, bytes: [u8; 4]| push[at..at + 4].copy_from_slice(&bytes);
+            for (i, row) in cam.iter().enumerate() {
+                for (j, v) in row.iter().enumerate() {
+                    put(16 * i + 4 * j, v.to_ne_bytes());
+                }
+            }
+            for (j, v) in anchor.iter().enumerate() {
+                put(64 + 4 * j, v.to_ne_bytes());
+            }
+            put(76, (self.extent.height as f32).to_ne_bytes());
+            put(84, base.to_ne_bytes());
+            put(88, tag.w.to_ne_bytes());
+            put(96, (tag.w as f32).to_ne_bytes());
+            put(100, (tag.h as f32).to_ne_bytes());
+            put(112, 8u32.to_ne_bytes());
+            d.cmd_push_constants(
+                cmd,
+                self.layout,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                0,
+                &push,
+            );
+            d.cmd_draw(cmd, 6, 1, 0, 0);
+        }
         d.cmd_end_render_pass(cmd);
         let done = [vk::MemoryBarrier::default()
             .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
@@ -410,19 +457,31 @@ impl Trails {
     }
 }
 
+/// Where a runner is at point index `head` (with its fraction), held at the ends.
+fn point_at(points: &[[f32; 4]], head: f64) -> [f32; 3] {
+    let last = points.len() - 1;
+    let t = head.clamp(0.0, last as f64);
+    let i = (t.floor() as usize).min(last.saturating_sub(1));
+    let (a, b, f) = (points[i], points[(i + 1).min(last)], (t - i as f64) as f32);
+    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
+}
+
 /// The trails' graphics pipeline: triangles, no depth test (trail.wgsl tests
-/// against the game's depth itself), joined by MAX.
+/// against the game's depth itself), joined by MAX; name tags (`over`) are
+/// laid over what is there instead (premultiplied).
+#[allow(clippy::too_many_arguments)]
 unsafe fn pipeline(
     d: &ash::Device,
     pass: vk::RenderPass,
     layout: vk::PipelineLayout,
     extent: vk::Extent2D,
-    vs: vk::ShaderModule,
+    (vs, vs_entry): (vk::ShaderModule, &CStr),
     fs: vk::ShaderModule,
     entry: &CStr,
+    over: bool,
 ) -> vk::Pipeline {
     let stages = [
-        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(c"vs"),
+        vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::VERTEX).module(vs).name(vs_entry),
         vk::PipelineShaderStageCreateInfo::default().stage(vk::ShaderStageFlags::FRAGMENT).module(fs).name(entry),
     ];
     let vertex = vk::PipelineVertexInputStateCreateInfo::default();
@@ -442,14 +501,19 @@ unsafe fn pipeline(
         .cull_mode(vk::CullModeFlags::NONE)
         .line_width(1.0);
     let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let (dst, op) = if over {
+        (vk::BlendFactor::ONE_MINUS_SRC_ALPHA, vk::BlendOp::ADD)
+    } else {
+        (vk::BlendFactor::ONE, vk::BlendOp::MAX)
+    };
     let blend = [vk::PipelineColorBlendAttachmentState::default()
         .blend_enable(true)
         .src_color_blend_factor(vk::BlendFactor::ONE)
-        .dst_color_blend_factor(vk::BlendFactor::ONE)
-        .color_blend_op(vk::BlendOp::MAX)
+        .dst_color_blend_factor(dst)
+        .color_blend_op(op)
         .src_alpha_blend_factor(vk::BlendFactor::ONE)
-        .dst_alpha_blend_factor(vk::BlendFactor::ONE)
-        .alpha_blend_op(vk::BlendOp::MAX)
+        .dst_alpha_blend_factor(dst)
+        .alpha_blend_op(op)
         .color_write_mask(vk::ColorComponentFlags::RGBA)];
     let blending = vk::PipelineColorBlendStateCreateInfo::default().attachments(&blend);
     let info = vk::GraphicsPipelineCreateInfo::default()

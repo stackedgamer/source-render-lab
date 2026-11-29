@@ -1,9 +1,10 @@
 // The settings column's TRAILS section (CS:S replays and races): a line through the world along each run, drawn into the video by the capture layer (docs/trails.md). One field bit (38) covers all of it.
-import { Theme, Toggle, Seg, Slider, SettingRow, SectionTitle, InfoDot } from "widgets.slint";
+import { Theme, Toggle, Seg, Slider, SettingRow, SectionTitle, InfoDot, NumberField } from "widgets.slint";
 import { InfoText } from "info_text.slint";
 import { AppState } from "state.slint";
 
-// The Behind and Ahead sliders' last step stands for "all of it" (app/src/trails.rs ALL_BEHIND, ALL_AHEAD).
+// The Behind and Ahead sliders' last step stands for "all of it", kept as -1 (app/src/trails.rs ALL); typed
+// seconds can go past the slider's steps.
 global TrailSteps {
     out property <float> all-behind: 10.5;
     out property <float> all-ahead: 5.5;
@@ -47,10 +48,17 @@ export component TrailsSection inherits VerticalLayout {
             Slider {
                 y: (Theme.row-h - self.height) / 2;
                 minimum: 0; maximum: TrailSteps.all-behind; step: 0.5;
-                value: AppState.settings.trails-behind;
-                changed(v) => { AppState.settings.trails-behind = v; AppState.edited(); }
+                value: AppState.settings.trails-behind < 0 ? TrailSteps.all-behind : Math.min(AppState.settings.trails-behind, TrailSteps.all-behind - 0.5);
+                changed(v) => { AppState.settings.trails-behind = v >= TrailSteps.all-behind ? -1 : v; AppState.edited(); }
             }
-            Value { text: AppState.settings.trails-behind >= TrailSteps.all-behind ? "All" : AppState.settings.trails-behind + " s"; }
+            if AppState.settings.trails-behind < 0: Value { width: 52px; text: "All"; }
+            // Typed: any seconds the runner takes, past the slider's steps.
+            if AppState.settings.trails-behind >= 0: NumberField {
+                width: 52px;
+                decimal: true;
+                value: AppState.settings.trails-behind;
+                committed(v) => { if v >= 0 { AppState.settings.trails-behind = Math.min(Math.round(v * 10) / 10, 3600); AppState.edited(); } }
+            }
         }
         SettingRow {
             label: "Ahead";
@@ -58,10 +66,17 @@ export component TrailsSection inherits VerticalLayout {
             Slider {
                 y: (Theme.row-h - self.height) / 2;
                 minimum: 0; maximum: TrailSteps.all-ahead; step: 0.5;
-                value: AppState.settings.trails-ahead;
-                changed(v) => { AppState.settings.trails-ahead = v; AppState.edited(); }
+                value: AppState.settings.trails-ahead < 0 ? TrailSteps.all-ahead : Math.min(AppState.settings.trails-ahead, TrailSteps.all-ahead - 0.5);
+                changed(v) => { AppState.settings.trails-ahead = v >= TrailSteps.all-ahead ? -1 : v; AppState.edited(); }
             }
-            Value { text: AppState.settings.trails-ahead >= TrailSteps.all-ahead ? "All" : AppState.settings.trails-ahead + " s"; }
+            if AppState.settings.trails-ahead < 0: Value { width: 52px; text: "All"; }
+            // Typed: any seconds the runner takes, past the slider's steps.
+            if AppState.settings.trails-ahead >= 0: NumberField {
+                width: 52px;
+                decimal: true;
+                value: AppState.settings.trails-ahead;
+                committed(v) => { if v >= 0 { AppState.settings.trails-ahead = Math.min(Math.round(v * 10) / 10, 3600); AppState.edited(); } }
+            }
         }
         SettingRow {
             label: "Width";

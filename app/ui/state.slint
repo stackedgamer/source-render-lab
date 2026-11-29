@@ -72,6 +72,7 @@ export struct Settings {
     keys: Overlay,
     timer: Overlay,
     gap: Overlay,
+    tags: Overlay,           // a race's name tags (drawn in the world: no place on the picture)
 }
 
 // kind: 0 replay, 1 demo, 2 SourceTV. state: 0 ready, 1 checking, 2 rendering, 3 done, 4 failed.
@@ -244,7 +245,7 @@ export global AppState {
     callback tick(int);                    // a row's checkbox: in or out of the queue's render
     callback render-all();
     callback edited();
-    // Overlay fields go through Rust (which = 0 speed, 1 keys, 2 timer, 3 gap);
+    // Overlay fields go through Rust (which = 0 speed, 1 keys, 2 timer, 3 gap, 4 name tags);
     // commit = false while dragging.
     callback ov-set(int, string, float, bool);
     callback ov-color(int, color, bool);     // commit = false while dragging
@@ -337,10 +338,10 @@ export global AppState {
     out property <[string]> font-names: ["Play", "Sans", "Mono", "Other…"];
     public pure function font-of(f: string) -> string { return f == "Sans" ? "" : f == "Mono" ? Theme.mono : f; }
     public pure function font-index(f: string) -> int { return f == "Play" ? 0 : f == "Sans" ? 1 : f == "Mono" ? 2 : 3; }
-    // The overlay whose page is open (pages 1-3, the gap's 11), and its default.
-    out property <int> sel-ov: root.page == 11 ? 3 : root.page - 1;
-    out property <Overlay> cur: root.sel-ov == 0 ? root.settings.speed : root.sel-ov == 1 ? root.settings.keys : root.sel-ov == 3 ? root.settings.gap : root.settings.timer;
-    out property <Overlay> dcur: root.sel-ov == 0 ? root.defaults.speed : root.sel-ov == 1 ? root.defaults.keys : root.sel-ov == 3 ? root.defaults.gap : root.defaults.timer;
+    // The overlay whose page is open (pages 1-3, the gap's 11, name tags' 12), and its default.
+    out property <int> sel-ov: root.page == 11 ? 3 : root.page == 12 ? 4 : root.page - 1;
+    out property <Overlay> cur: root.sel-ov == 0 ? root.settings.speed : root.sel-ov == 1 ? root.settings.keys : root.sel-ov == 3 ? root.settings.gap : root.sel-ov == 4 ? root.settings.tags : root.settings.timer;
+    out property <Overlay> dcur: root.sel-ov == 0 ? root.defaults.speed : root.sel-ov == 1 ? root.defaults.keys : root.sel-ov == 3 ? root.defaults.gap : root.sel-ov == 4 ? root.defaults.tags : root.defaults.timer;
     public pure function cd(a: bool) -> bool { return a && !root.scope-defaults; }
     public pure function swatch-of(c: color) -> int {
         return c == root.speed-colors[0] ? 0 : c == root.speed-colors[1] ? 1 : c == root.speed-colors[2] ? 2 : c == root.speed-colors[3] ? 3

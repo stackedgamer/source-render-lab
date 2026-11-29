@@ -88,7 +88,7 @@ impl Item {
                 let r = &self.race[k];
                 let [red, green, blue] = r.colour;
                 serde_json::json!({ "file": r.path, "offset": (r.offset_ms * 10.0).round() / 10.0,
-                    "colour": format!("#{red:02x}{green:02x}{blue:02x}") })
+                    "colour": format!("#{red:02x}{green:02x}{blue:02x}"), "name": r.name })
             })
             .collect();
         list.into()

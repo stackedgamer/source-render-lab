@@ -103,8 +103,12 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                     .gap
                     .filter(|_| it.is_race())
                     .map(|g| srl_runner::overlay::Style { against: it.job_against(g.against), ..g });
-                if overlays.any() {
+                // Name tags: a race's only, drawn in the world (not by the overlay feed).
+                overlays.tags = overlays.tags.filter(|_| it.is_race());
+                if overlays.any() || overlays.tags.is_some() {
                     j["overlays"] = overlays.to_json();
+                }
+                if overlays.any() {
                     j["overlay_output"] = Output::NAMES[s.overlay_output.clamp(0, 2) as usize].into();
                 }
                 if it.ticks {

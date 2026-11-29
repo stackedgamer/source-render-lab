@@ -9,6 +9,7 @@ pub mod game;
 pub mod jobs;
 pub mod live;
 pub mod momentum;
+pub mod name_tags;
 pub mod overlay;
 pub mod overview;
 pub mod replay;
