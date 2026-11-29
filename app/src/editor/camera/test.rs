@@ -30,6 +30,7 @@ pub(crate) fn step(ui: &AppWindow, arg: &str) {
         "clear" => s.invoke_clear_all(),
         "undo" => s.invoke_undo(),
         "reset-runner" => s.invoke_runner_reset(at(0) as i32),
+        "start-here" => s.invoke_start_line_here(),
         "runners" => {
             use slint::Model;
             for (k, r) in s.get_runners().iter().enumerate() {

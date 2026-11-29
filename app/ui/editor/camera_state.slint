@@ -113,6 +113,7 @@ export global CameraState {
     // what (0 a shot, 1 slow motion), which, edge (-1 start, 0 all of it, 1 end, 2 the speed), by (seconds; the speed: a share), done
     callback drag(int, int, int, float, bool);
     callback runner-reset(int);          // a race's runner back on the automatic line-up
+    callback start-line-here();          // a race: the map's start line where the followed runner is at the playhead
     callback delete();
     callback delete-key();               // the selected shot by hand's key nearest the playhead
     callback clear-all();                // every shot and slow motion

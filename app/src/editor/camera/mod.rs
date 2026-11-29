@@ -386,6 +386,12 @@ pub(crate) fn wire(ui: &AppWindow) {
         }
     });
     let w = weak.clone();
+    ui.camera().on_start_line_here(move || {
+        if let Some(ui) = w.upgrade() {
+            runners::start_line_here(&ui);
+        }
+    });
+    let w = weak.clone();
     ui.camera().on_set_kind(move |k| {
         if let Some(ui) = w.upgrade() {
             change(&ui, |p| {

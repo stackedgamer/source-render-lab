@@ -15,7 +15,7 @@ export global ShotColours {
 
 export component CameraTimeline inherits Rectangle {
     background: Theme.panel;
-    property <length> head-w: CameraState.runners.length > 0 ? 136px : 96px;
+    property <length> head-w: CameraState.runners.length > 0 ? 170px : 96px;
     property <length> lanes-x: self.head-w;
     property <length> lanes-w: self.width - self.head-w - 20px;
     // The timeline's own seconds ("lane time"): the run's, with each freeze taking its length at its
@@ -151,13 +151,28 @@ export component CameraTimeline inherits Rectangle {
         Rectangle { x: 12px; y: (parent.height - 9px) / 2; width: 9px; height: 9px; border-radius: 4.5px; background: r.colour; }
         Text {
             x: 26px;
-            width: root.head-w - 26px - (r.nudged ? 40px : 6px);
+            width: root.head-w - 26px - (r.nudged ? 40px : r.followed ? 62px : 6px);
             height: parent.height;
             text: r.name;
             font-size: 11.5px;
             color: r.followed ? Theme.text : Theme.muted;
             vertical-alignment: center;
             overflow: elide;
+        }
+        // The followed runner's spot at the playhead becomes the map's start line (race_start.rs).
+        if r.followed && r.known: Text {
+            x: root.head-w - 62px;
+            width: 58px;
+            height: parent.height;
+            text: "start here";
+            font-size: 11px;
+            color: start-touch.has-hover ? Theme.accent : Theme.faint;
+            vertical-alignment: center;
+            start-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { CameraState.start-line-here(); }
+                pointer-event(e) => { if e.kind == PointerEventKind.down { KeyFocus.back += 1; } }
+            }
         }
         // Back on the automatic line-up.
         if r.nudged: Text {

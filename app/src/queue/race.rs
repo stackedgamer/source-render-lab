@@ -1,10 +1,10 @@
 // A race row (docs/race.md, docs/app.md): several replays of one map in one video, one followed, the others
 // beside it as ghosts; its runners, who is followed, and how each is lined up (the runner's `race::lined`).
 
-use super::{check_items, new_item, refresh, Item, APP};
+use super::{check_items, refresh, Item, APP};
 use crate::{AppWindow, RaceRunnerRow, StateOf};
 use slint::{ComponentHandle, Weak};
-use srl_runner::replay::race::{Lined, Runner, GHOST_COLOURS, MAX_RUNNERS};
+use srl_runner::replay::race::{Lined, LinedBy, Runner, GHOST_COLOURS, MAX_RUNNERS};
 use std::path::{Path, PathBuf};
 
 /// The colours a runner can be given, in order (the runner's, then white).
@@ -38,7 +38,7 @@ pub(crate) fn read_runner(path: &Path, colour: [u8; 3]) -> Option<(String, RaceR
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let (name, source) = match crate::sourcejump::describe(path) {
         Some((name, _)) => (name, "SourceJump"),
-        None if h.converted => (stem, "made from a demo"),
+        None if h.converted => (stem, "from a demo"),
         None => (stem, "replay"),
     };
     let t = h.time as f64;
@@ -138,7 +138,7 @@ impl Item {
     }
 
     /// The followed runner changed, or who is in it: its file, name and line-up follow.
-    fn race_changed(&mut self) {
+    pub(crate) fn race_changed(&mut self) {
         self.followed = self.followed.min(self.race.len().saturating_sub(1));
         if let Some(r) = self.race.get(self.followed) {
             self.path = r.path.clone();
@@ -163,80 +163,6 @@ fn race_name(race: &[RaceRunner]) -> String {
     format!("Race of {}", race.len())
 }
 
-/// A new race row of these runners (the first followed).
-pub(crate) fn new_race(id: u64, race: Vec<RaceRunner>, over: crate::Settings) -> Item {
-    let mut it = new_item(id, race[0].path.clone(), over);
-    it.name = race_name(&race);
-    it.race = race;
-    it
-}
-
-/// Replays dropped or picked: those of a map with two or more are offered as a race of that map (one row each),
-/// the rest are queued as they are.
-pub(crate) fn offer(ui: &AppWindow, paths: Vec<PathBuf>) {
-    let mut groups: Vec<(String, Vec<RaceRunner>)> = vec![];
-    let mut rest = vec![];
-    for p in paths {
-        let is_replay = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay"));
-        match is_replay.then(|| read_runner(&p, COLOURS[0])).flatten() {
-            Some((map, r)) => match groups.iter_mut().find(|(m, _)| m.eq_ignore_ascii_case(&map)) {
-                Some((_, g)) => g.push(r),
-                None => groups.push((map, vec![r])),
-            },
-            None => rest.push(p),
-        }
-    }
-    let (races, single): (Vec<_>, Vec<_>) = groups.into_iter().partition(|(_, g)| g.len() > 1);
-    rest.extend(single.into_iter().flat_map(|(_, g)| g.into_iter().map(|r| r.path)));
-    if races.is_empty() {
-        super::add_paths(ui.as_weak(), rest);
-        return;
-    }
-    let lines: Vec<String> = races
-        .iter()
-        .map(|(m, g)| {
-            let more = if g.len() > MAX_RUNNERS { format!(" (the first {MAX_RUNNERS} race)") } else { String::new() };
-            format!("•  {m}: {} runs{more}", g.len())
-        })
-        .collect();
-    let body = format!(
-        "{}\n\nRace these: one video per map, the runs side by side, lined up where their timers started. The first is followed; the others run beside it as see-through ghosts, a colour each. Add one by one: a video of each.",
-        lines.join("\n")
-    );
-    let title = if races.len() == 1 { "Race these runs?" } else { "Race these runs, map by map?" };
-    crate::ask::ask(ui, title, &body, &["Race these", "Add one by one"], move |ui, answer| {
-        let mut rest = rest.clone();
-        if answer == 0 {
-            for (_, g) in &races {
-                rest.extend(g.iter().skip(MAX_RUNNERS).map(|r| r.path.clone()));
-                add_race(ui.as_weak(), g.iter().take(MAX_RUNNERS).cloned().collect());
-            }
-        } else if answer == 1 {
-            rest.extend(races.iter().flat_map(|(_, g)| g.iter().map(|r| r.path.clone())));
-        } else {
-            return;
-        }
-        super::add_paths(ui.as_weak(), rest);
-    });
-}
-
-/// Puts a race row of these runners into the queue (colours given in order) and checks it.
-pub(crate) fn add_race(weak: Weak<AppWindow>, mut race: Vec<RaceRunner>) {
-    for (k, r) in race.iter_mut().enumerate() {
-        r.colour = COLOURS[k % COLOURS.len()];
-    }
-    let id = APP.with(|a| {
-        let mut a = a.borrow_mut();
-        a.next_id += 1;
-        let id = a.next_id;
-        let it = new_race(id, race, a.defaults.clone());
-        a.items.push(it);
-        a.sel = Some(a.items.len() - 1);
-        id
-    });
-    check_items(weak, vec![id]);
-}
-
 /// Each runner lined up as the render will (on a thread: it reads every replay), kept on the row.
 pub(crate) fn line_up(weak: Weak<AppWindow>, it: &Item) {
     if !it.is_race() {
@@ -245,9 +171,11 @@ pub(crate) fn line_up(weak: Weak<AppWindow>, it: &Item) {
     let (id, order, map) = (it.id, it.job_order(), it.map.clone());
     let runners: Vec<Runner> = order.iter().map(|&k| Runner::new(it.race[k].path.clone())).collect();
     let files: Vec<PathBuf> = it.race.iter().map(|r| r.path.clone()).collect();
+    crate::race_start::fetch(&weak, &map);
+    let start = crate::race_start::get(&map).map(|(s, _)| s).unwrap_or_default();
     std::thread::spawn(move || {
-        let lined =
-            srl_runner::replay::race::lined(&map, &runners, srl_runner::replay::race::GHOST_ALPHA).map(|(l, _, _)| l);
+        let lined = srl_runner::replay::race::lined(&map, &runners, srl_runner::replay::race::GHOST_ALPHA, &start)
+            .map(|(l, _)| l);
         let _ = slint::invoke_from_event_loop(move || {
             APP.with(|a| {
                 let mut a = a.borrow_mut();
@@ -263,11 +191,30 @@ pub(crate) fn line_up(weak: Weak<AppWindow>, it: &Item) {
                 }
             });
             if let Some(ui) = weak.upgrade() {
+                refresh(&ui);
                 crate::editor::camera::race_changed(&ui);
             }
         });
     });
 }
+
+/// How a runner was lined up, for a line of its own in the queue, and whether it's worth a look
+/// ("" a shavit run on its own timer, or not known yet).
+fn lined_by(r: &RaceRunner) -> (String, bool) {
+    let Some(l) = &r.lined else { return Default::default() };
+    let far = |off: f64| if off > FAR { format!(", {off:.0} u off") } else { String::new() };
+    let warn = |off: f64| off > FAR;
+    match &l.by {
+        LinedBy::Timer => Default::default(),
+        LinedBy::Zone => ("Starts at the start zone".into(), false),
+        LinedBy::Line { off } => (format!("Starts at your start line{}", far(*off)), warn(*off)),
+        LinedBy::Place { off, .. } => (format!("Starts by place{}", far(*off)), warn(*off)),
+        LinedBy::FirstFrame => ("Not lined up: drag its lane".into(), true),
+    }
+}
+
+/// Passing this far (units) from the start point: likely another route, worth a look.
+const FAR: f64 = 256.0;
 
 /// The rows the queue shows under a race row.
 pub(crate) fn rows(it: &Item) -> Vec<RaceRunnerRow> {
@@ -276,9 +223,12 @@ pub(crate) fn rows(it: &Item) -> Vec<RaceRunnerRow> {
         .enumerate()
         .map(|(k, r)| {
             let [red, green, blue] = r.colour;
+            let lined = lined_by(r);
             RaceRunnerRow {
                 name: r.name.clone().into(),
                 line: r.line.clone().into(),
+                lined: lined.0.into(),
+                lined_warn: lined.1,
                 colour: slint::Color::from_rgb_u8(red, green, blue),
                 followed: k == it.followed,
                 nudged: r.offset_ms != 0.0,
@@ -402,6 +352,15 @@ pub(crate) fn add_runs(weak: &Weak<AppWindow>, i: usize, paths: Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::queue::new_item;
+
+    /// A new race row of these runners (the first followed).
+    pub(crate) fn new_race(id: u64, race: Vec<RaceRunner>, over: crate::Settings) -> Item {
+        let mut it = new_item(id, race[0].path.clone(), over);
+        it.name = race_name(&race);
+        it.race = race;
+        it
+    }
 
     fn runner(name: &str, offset_ms: f64) -> RaceRunner {
         RaceRunner {

@@ -88,6 +88,9 @@ export struct CamPathRow {
 export struct RaceRunnerRow {
     name: string,
     line: string,
+    // A run made from a demo: how it was lined up ("Starts at the start zone"; "" none), and whether to look at it.
+    lined: string,
+    lined-warn: bool,
     colour: color,
     followed: bool,
     nudged: bool,
@@ -114,6 +117,9 @@ export struct QueueRow {
     paths: [CamPathRow],
     paths-line: string,
     camera-ok: bool,   // camera paths work in its game (not Momentum yet)
+    // Over the first row of a map's runs that could race: "bhop_fury · 3 runs" and its button ("" none; race_group.rs).
+    group-head: string,
+    group-button: string,
     // A race (several replays of one map): its runners, the followed one marked (empty: one replay).
     runners: [RaceRunnerRow],
 }
@@ -180,6 +186,9 @@ export global AppState {
     in property <string> speed-note;
     in-out property <Clip> clip-info;
     in property <bool> race-row;              // the selected row is a race, or the defaults: the ghost settings apply
+    // The selected race's map: what lines its runs made from a demo up (race_start.rs), and whether it's yours.
+    in property <string> race-start;
+    in property <bool> race-start-mine;
     in property <[string]> race-names;        // the selected race's runners, in its list's order (the gap's choice)
     in property <bool> css-replay: true;      // a CS:S replay, or the defaults: Weapon and the replay sounds apply
     in property <bool> model-ok: true;        // Player model applies: a CS:S file, or the defaults
@@ -204,6 +213,10 @@ export global AppState {
     callback race-remove(int, int);           // row, runner: out of the race
     callback race-colour(int, int);           // row, runner: the next colour
     callback race-add(int);                   // row: a replay of its map into the race (a file dialog)
+    callback race-group(int);                 // row: race the runs under its heading
+    callback race-split(int);                 // row: its race back into a row per run
+    callback race-start-file();               // the selected race's map: a zones file of your own
+    callback race-start-reset();              // the selected race's map: SourceJump's zone again
     // Adding a SourceJump run by ID or link.
     in-out property <string> run-input;
     in property <string> run-status;

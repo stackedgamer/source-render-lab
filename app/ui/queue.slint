@@ -75,6 +75,30 @@ component RunnerRow inherits VerticalLayout {
             overflow: elide;
         }
     }
+    if root.runner.lined != "": HorizontalLayout {
+        padding-left: 19px;
+        Text {
+            text: root.runner.lined;
+            font-size: 11px;
+            color: root.runner.lined-warn ? Theme.err : Theme.muted;
+            overflow: elide;
+        }
+    }
+}
+
+// Over runs of one map that could race: the map and how many, and Race these.
+component GroupHead inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> button;
+    in property <bool> busy;
+    callback clicked();
+    padding-left: 8px;
+    padding-right: 8px;
+    padding-top: 6px;
+    spacing: 8px;
+    Text { text: root.text; font-size: 11.5px; color: Theme.muted; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
+    if !root.busy: Button { small: true; text: root.button; clicked => { root.clicked(); } }
+    Rectangle { width: 18px; InfoDot { title: InfoText.race-title; body: InfoText.race; } }
 }
 
 export component KindBadge inherits Rectangle {
@@ -122,7 +146,16 @@ export component QueueColumn inherits Rectangle {
                 padding-left: 8px;
                 padding-right: 8px;
                 spacing: 4px;
-                for row[i] in AppState.queue: item := Rectangle {
+                for row[i] in AppState.queue: VerticalLayout {
+                spacing: 4px;
+                // Runs of one map that could race: over the first of them (race_group.rs).
+                if row.group-head != "": GroupHead {
+                    text: row.group-head;
+                    button: row.group-button;
+                    busy: AppState.rendering;
+                    clicked => { AppState.race-group(i); }
+                }
+                item := Rectangle {
                     height: content.preferred-height;
                     border-radius: 10px;
                     background: i == AppState.selected || item-touch.has-hover ? Theme.panel-2 : transparent;
@@ -210,6 +243,7 @@ export component QueueColumn inherits Rectangle {
                                         alignment: start;
                                         spacing: 6px;
                                         Link { text: "+ Add a run…"; clicked => { AppState.race-add(i); } }
+                                        Link { text: "Split"; clicked => { AppState.race-split(i); } }
                                         Rectangle { width: 18px; InfoDot { title: InfoText.race-title; body: InfoText.race; } }
                                     }
                                 }
@@ -323,6 +357,7 @@ export component QueueColumn inherits Rectangle {
                             }
                         }
                     }
+                }
                 }
             }
         }

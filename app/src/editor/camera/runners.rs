@@ -5,7 +5,7 @@
 use super::{lane, live, CameraOf, Page, PAGE};
 use crate::queue::APP;
 use crate::{AppWindow, CamRunner};
-use slint::{Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use srl_runner::replay::race::{on_followed, Lined};
 use std::cell::Cell;
 
@@ -117,4 +117,29 @@ fn set(ui: &AppWindow, item: u64, k: usize, ms: f64) {
         super::push(ui);
         live::line_up(ui);
     }
+}
+
+/// The map's start line where the followed runner is at the playhead, heading the way they go: runs made from a
+/// demo then line up where they cross it (race_start.rs). For a map without a start zone, or one that doesn't fit.
+pub(super) fn start_line_here(ui: &AppWindow) {
+    use srl_runner::replay::race_start::{dir_yaw, heading, pose_at, RaceStart};
+    let Some((item, t)) = PAGE.with(|p| p.borrow().as_ref().map(|p| (p.item, p.at().0))) else { return };
+    let found = APP.with(|a| {
+        let a = a.borrow();
+        let it = a.items.iter().find(|it| it.id == item).filter(|it| it.is_race())?;
+        let l = it.race.get(it.followed)?.lined.clone()?;
+        Some((it.map.clone(), l.file, (t + it.secs(it.start)) * l.tickrate as f64))
+    });
+    let Some((map, file, tick)) = found else { return };
+    let line = srl_runner::replay::race::positions(&file).ok().and_then(|pos| {
+        let (dir, speed) = heading(&pos, tick)?;
+        (speed > 0.5).then(|| RaceStart::Line { at: pose_at(&pos, tick), yaw: dir_yaw(dir) })
+    });
+    let Some(line) = line else {
+        crate::toast::toast_for(ui, "The runner stands still there: move the playhead to where they set off", 5000);
+        return;
+    };
+    crate::race_start::set(&ui.as_weak(), &map, line, crate::race_start::From::Line);
+    crate::toast::toast_for(ui, &format!("Races of {map} now start where each runner crosses this spot"), 5000);
+    crate::queue::refresh(ui);
 }

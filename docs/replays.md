@@ -16,7 +16,7 @@ How a shavit replay file (format 12, as SourceJump serves it) becomes a render: 
 - A map without a `.nav` gets `stub.nav` (with the map's file size at offset 12), or the bot never joins. `srl_replay_bot_team` puts the bot on a team the map can spawn.
 
 ## Several replays at once
-- A job's `replays` list plays several runs of one map together, the first followed, the others as see-through ghosts lined up on their timer start: `race.md`.
+- A job's `replays` list plays several runs of one map together, the first followed, the others as see-through ghosts lined up where their timers started (or a start zone): `race.md`.
 
 ## Sync and quality (current)
 - Picture 0-12 ms behind the replay's ticks, footsteps 10-15 ms (the sample's own attack); no drift over a 6-minute run. `SRL_AUDIO_DELAY_MS` and `SRL_MOVIE_DELAY_TICKS` stay 0.

@@ -79,7 +79,7 @@ pub fn check_job(s: &mut Session, job: &Job, settings: &Settings) -> Result<Plan
                 )?));
             }
             let plan = replay::render::prepare(s, input, output, settings, job.start, job.end)?;
-            Ok(Plan::Replay(replay::race::line_up(plan, &job.race, settings.ghost_alpha)?))
+            Ok(Plan::Replay(replay::race::line_up(plan, &job.race, settings.ghost_alpha, &settings.race_start)?))
         }
         InputKind::Demo => {
             let tick = |k: &str, v: Option<f64>| -> Result<Option<i64>, RenderError> {

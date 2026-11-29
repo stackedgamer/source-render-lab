@@ -12,7 +12,7 @@ use slint::ComponentHandle;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-const SITE: &str = "https://beta.sourcejump.net";
+pub(crate) const SITE: &str = "https://beta.sourcejump.net";
 const MAX_REPLAY: u64 = 256 << 20;
 
 /// "3573", "https://beta.sourcejump.net/runs/3573" (or sourcejump.net, any

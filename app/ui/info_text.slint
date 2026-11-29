@@ -13,11 +13,12 @@ export global InfoText {
         + "•  The demo's own sound. Footsteps are added back.\n"
         + "•  For SourceTV and watched players, the keys overlay shows only jump and duck.";
     out property <string> race-title: "A race";
-    out property <string> race: "Several runs of one map in one video, side by side, as if raced together. They start where each one's timer started, so the line-up is fair to the hundredth.\n\n"
+    out property <string> race: "Several runs of one map in one video, side by side, as if raced together. Everyone starts together on one start: where they leave the map's start zone.\n\n"
         + "•  Followed: the camera follows that runner, and the overlays (speed, keys, timer) are theirs. Follow on another runner switches.\n"
         + "•  The others run beside them as see-through ghosts, each in its own colour (click a colour dot for the next one). How see-through, whether they make footsteps and what they do at the finish are under RACE in the settings.\n"
-        + "•  A run made from a demo has no timer: it is lined up where it passes the start. If it looks early or late, open a camera path (Edit) and drag its lane on the timeline: the open game shows the change at once.\n"
-        + "•  Up to 8 runs, all of the same map. Drop several replays on the window to make a race, or add one here.";
+        + "•  The start zone comes from SourceJump by the map's name. Without one, SourceJump runs start where their timers started and runs from a demo where they pass that spot (by place). Each runner's line says which.\n"
+        + "•  No zone, or the wrong one? Under RACE in the settings, load a zones file. Or open a camera path, put the playhead where the followed runner sets off and click start here on their lane: everyone then starts where they cross that spot, on every race of the map. Dragging a lane nudges one runner by hand.\n"
+        + "•  Up to 8 runs, all of the same map. Runs of one map sit together in the queue: Race these makes them one video, Split makes them videos of their own again.";
     out property <string> ghosts-title: "The other runners";
     out property <string> ghosts: "In a race, everyone but the followed runner is drawn as a ghost.\n\n"
         + "•  See-through: how solid they are, from almost invisible to solid. Their colour tints the player model (each runner's dot in the queue); warm colours show best on CS:S's models.\n"

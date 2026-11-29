@@ -82,6 +82,8 @@ pub struct Settings {
     pub trails: Option<crate::trails::Trails>,
     /// A race: how solid the others are drawn, 0-255 (a runner's own `alpha` wins).
     pub ghost_alpha: u8,
+    /// A race: what runs made from a demo are lined up on (`race_start.rs`).
+    pub race_start: crate::replay::race_start::RaceStart,
     /// The server tick playback starts on.
     pub start_tick: u32,
     /// The movie starts this many server ticks after playback.
@@ -143,6 +145,7 @@ impl Default for Settings {
             ghost_vanish: false,
             trails: None,
             ghost_alpha: crate::replay::race::GHOST_ALPHA,
+            race_start: Default::default(),
             start_tick: 1200,
             movie_delay_ticks: 0,
             demo_commands: vec![],
@@ -204,6 +207,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("map_sound", "replays: the game's own sound, the map's music and ambience, under the footsteps; false: the footsteps and fall damage alone (true)"),
     ("ghost_sound", "a race: the other runners' footsteps, true (0.4 of the followed one's volume) or a share 0-1 (false: silent)"),
     ("ghost_alpha", "a race: how solid the other runners are drawn, 0-255 (100: see-through); a runner's own \"alpha\" wins"),
+    ("race_start", "a race: what runs made from a demo are lined up on: {\"zone\": [[x, y, z], [x, y, z]]} (the start zone's corners: where they leave it) or {\"line\": {\"at\": [x, y, z], \"yaw\": degrees}} (where they cross it); null: by place against a shavit run (null)"),
     ("ghost_after_end", "a race: a runner who has finished stands on their last frame (\"stand\") or vanishes (\"vanish\")"),
     (
         "trails",
@@ -357,6 +361,7 @@ impl Settings {
                 }
             }
             "ghost_alpha" => self.ghost_alpha = int(0, 255)? as u8,
+            "race_start" => self.race_start = crate::replay::race_start::RaceStart::from_json(v)?,
             "ghost_after_end" => {
                 self.ghost_vanish = match text()?.as_str() {
                     "stand" => false,

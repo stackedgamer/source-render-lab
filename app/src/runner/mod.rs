@@ -44,6 +44,7 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
             let mut j = serde_json::json!({ "name": it.name, "output": out });
             if it.is_race() {
                 j["replays"] = it.replays_json();
+                j["race_start"] = crate::race_start::job_value(&it.map);
             } else {
                 j["input"] = it.path.to_string_lossy().into();
             }

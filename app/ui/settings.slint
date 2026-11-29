@@ -3,6 +3,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, EditLink, InfoDot } from "widgets.slint";
 import { InfoText } from "info_text.slint";
 import { AppState, Overlay } from "state.slint";
+import { Link } from "editor/side_page.slint";
 import { OverlayPage } from "overlay_page.slint";
 import { CustomPage } from "custom_page.slint";
 import { DepthEffects } from "depth_effects.slint";
@@ -316,6 +317,19 @@ export component SettingsColumn inherits Rectangle {
                         SectionTitle { text: "RACE"; vertical-alignment: center; }
                         InfoDot { title: InfoText.ghosts-title; body: InfoText.ghosts; }
                         Rectangle { horizontal-stretch: 1; }
+                    }
+                    // The map's start (not a setting of the video): what lines up runs made from a demo.
+                    if AppState.race-start != "": VerticalLayout {
+                        padding-left: 13px;
+                        padding-bottom: 6px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: "Lined up on"; font-size: 13px; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; }
+                            Link { text: "Zones file…"; clicked => { AppState.race-start-file(); } }
+                            if AppState.race-start-mine: Link { text: "Reset"; clicked => { AppState.race-start-reset(); } }
+                        }
+                        Text { text: AppState.race-start; font-size: 11.5px; color: Theme.muted; overflow: elide; }
                     }
                     SettingRow {
                         label: "How solid";

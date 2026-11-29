@@ -20,6 +20,7 @@ mod overview;
 mod player_models;
 mod preview;
 mod queue;
+mod race_start;
 mod runner;
 mod saved;
 mod settings;
@@ -63,6 +64,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     preview::start(&ui);
     queue::wire(&ui);
+    race_start::wire(&ui);
     sourcejump::wire(&ui);
     momentum::wire(&ui);
     overview::wire(&ui);

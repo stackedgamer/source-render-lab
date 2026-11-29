@@ -3,6 +3,7 @@
 use crate::error::{Kind, RenderError, Result};
 use crate::overlay::data::Track;
 use crate::replay::file::{read_replay, ReplayHeader};
+use crate::replay::race_start::{heading, pass_by, pose_at, yaw_dir, zone_exit, RaceStart};
 use crate::replay::render::ReplayPlan;
 use std::path::{Path, PathBuf};
 
@@ -64,8 +65,9 @@ pub struct Lined {
     pub finish: f64,
     pub colour: [u8; 3],
     pub alpha: u8,
-    /// Made from a demo: its timer is where it was lined up by place.
+    /// Made from a demo: its timer is where it was lined up.
     pub converted: bool,
+    pub by: LinedBy,
 }
 
 impl Lined {
@@ -104,73 +106,42 @@ pub(crate) fn tracks(plan: &ReplayPlan) -> std::result::Result<Vec<(Track, f64)>
 }
 
 /// A replay's positions, one per recorded tick.
-fn positions(path: &Path) -> Result<Vec<[f64; 3]>> {
+pub fn positions(path: &Path) -> Result<Vec<[f64; 3]>> {
     let b = std::fs::read(path).map_err(|e| RenderError::io(Kind::MissingInput, &path.display().to_string(), e))?;
     let track = crate::overlay::data::Track::from_replay(&b, 0).map_err(|e| RenderError::new(Kind::NotAReplay, e))?;
     Ok(track.pos.unwrap_or_default())
-}
-
-fn pose_at(pos: &[[f64; 3]], t: f64) -> [f64; 3] {
-    let last = pos.len() - 1;
-    let t = t.clamp(0.0, last as f64);
-    let i = (t.floor() as usize).min(last.saturating_sub(1));
-    let f = t - i as f64;
-    let (a, b) = (pos[i], pos[(i + 1).min(last)]);
-    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
-}
-
-/// The way a run moves at tick t, flat (a unit vector), and its flat speed
-/// in units per tick, over the ticks around it.
-fn heading(pos: &[[f64; 3]], t: f64) -> Option<([f64; 2], f64)> {
-    for span in [5.0, 15.0, 50.0] {
-        let (a, b) = (pose_at(pos, t - span), pose_at(pos, t + span));
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        let len = (dx * dx + dy * dy).sqrt();
-        if len > 1.0 {
-            return Some(([dx / len, dy / len], len / (2.0 * span)));
-        }
-    }
-    None
-}
-
-/// Where a run passes the line through `at` across `dir`, moving that way
-/// (within 60°): the tick (with its fraction) of the pass nearest to `at`,
-/// and how far from it the run goes by (sideways and in height). Passes as
-/// near as that within `REPEAT` units count as the same: the first wins (a
-/// demo of a server's looping replay bot passes the start once a loop).
-pub(crate) fn pass_by(pos: &[[f64; 3]], at: [f64; 3], dir: [f64; 2]) -> Option<(f64, f64)> {
-    const REPEAT: f64 = 16.0;
-    let along = |p: [f64; 3]| (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
-    let mut passes: Vec<(f64, f64)> = Vec::new();
-    for (i, w) in pos.windows(2).enumerate() {
-        let (a, b) = (along(w[0]), along(w[1]));
-        let (dx, dy) = (w[1][0] - w[0][0], w[1][1] - w[0][1]);
-        let len = (dx * dx + dy * dy).sqrt();
-        if !(a <= 0.0 && b > 0.0) || len < 1e-6 || (dx * dir[0] + dy * dir[1]) / len < 0.5 {
-            continue;
-        }
-        let f = -a / (b - a);
-        let q = pose_at(pos, i as f64 + f);
-        let d = ((q[0] - at[0]).powi(2) + (q[1] - at[1]).powi(2) + (q[2] - at[2]).powi(2)).sqrt();
-        passes.push((i as f64 + f, d));
-    }
-    let nearest = passes.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
-    passes.into_iter().find(|p| p.1 <= nearest + REPEAT)
 }
 
 fn name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// Every runner lined up (`runners[0]` followed), with the check's notes and
-/// what they were lined up on. A shavit run's timer started `pre frames −
-/// start zone offset` recorded ticks in. A run made from a demo has no timer:
-/// it is lined up by place, on the tick it passes closest to where the
-/// reference run's timer started, moving the same way; the reference is the
-/// followed run, or if that one is made from a demo the first shavit run in
-/// the list. With no shavit run at all, everyone starts on their first frame.
-/// Then each runner's offset. Others without their own alpha get `alpha`.
-pub fn lined(map: &str, runners: &[Runner], alpha: u8) -> Result<(Vec<Lined>, Vec<String>, String)> {
+/// What a runner was lined up on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinedBy {
+    /// A shavit run: its own timer.
+    Timer,
+    /// Where it leaves the start zone.
+    Zone,
+    /// Where it passes the start line, `off` units from its point.
+    Line { off: f64 },
+    /// Where it passes the spot runner `of`'s timer started (job order), `off` units from it.
+    Place { off: f64, of: usize },
+    /// Nothing to line it up on: its first frame.
+    FirstFrame,
+}
+
+/// Every runner lined up (`runners[0]` followed) on the race's one start, with
+/// the check's notes and what each was lined up on. With `start` a zone or a
+/// line, everyone starts where they leave it or cross it. Without, a shavit
+/// run starts where its timer started (`pre frames − start zone offset`
+/// recorded ticks in), and a run made from a demo, which has no timer, where it
+/// passes closest to where a shavit run's timer started, moving the same way
+/// (the followed run, or if that one is made from a demo the first shavit run
+/// in the list). One that can't be lined up any of these ways starts on its
+/// first frame. Then each runner's offset. Others without their own alpha get
+/// `alpha`.
+pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Result<(Vec<Lined>, Vec<String>)> {
     let bad = |m: String| RenderError::new(Kind::BadJob, m);
     if runners.len() > MAX_RUNNERS {
         return Err(bad(format!("{} replays; up to {MAX_RUNNERS} play together", runners.len())));
@@ -188,48 +159,83 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8) -> Result<(Vec<Lined>, Ve
         let timer = h.pre as f64 - h.start_offset as f64;
         runs.push((h, pos, timer));
     }
-    let reference = runs.iter().position(|(h, _, _)| !h.converted);
-    let line = match reference {
-        Some(i) => {
-            let (_, pos, timer) = &runs[i];
-            let (dir, _) = heading(pos, *timer).ok_or_else(|| {
-                bad(format!("{} stands still where its timer started: nothing to line up on", name(&runners[i].file)))
-            })?;
-            Some((pose_at(pos, *timer), dir, i))
-        }
-        None => None,
-    };
+    // The spot a shavit run's timer started, and its heading there: for lining up by place.
+    let reference = runs.iter().enumerate().find_map(|(i, (h, pos, timer))| {
+        let (dir, _) = heading(pos, *timer).filter(|_| !h.converted)?;
+        Some((pose_at(pos, *timer), dir, i))
+    });
     let mut notes = Vec::new();
     let mut race = Vec::new();
     for (k, (r, (h, pos, timer))) in runners.iter().zip(&runs).enumerate() {
         let rate = h.tickrate as f64;
         let who = format!("runner {} ({})", k + 1, name(&r.file));
-        let start = match (h.converted, line) {
-            (false, _) => *timer,
-            (true, None) => 0.0,
-            (true, Some((at, dir, i))) => {
-                let (tick, off) = pass_by(pos, at, dir).ok_or_else(|| {
-                    bad(format!(
-                        "{} (made from a demo) never passes where {}'s timer started, moving that way",
-                        name(&r.file),
-                        name(&runners[i].file)
-                    ))
-                })?;
-                notes.push(format!("{who}, made from a demo, lined up by place: passes {off:.0} units from the start"));
-                if off > 256.0 {
-                    notes.push(format!("WARNING: {who} goes by far from the start: another route? (offset nudges it)"));
+        // The race's one start, the same for everyone: the zone or line if set; else a shavit run's own
+        // timer, and a run made from a demo by place against one.
+        let mut found = None;
+        if let RaceStart::Zone(a, b) = start {
+            match zone_exit(pos, *a, *b) {
+                Some(t) => {
+                    if !h.converted {
+                        notes.push(format!(
+                            "{who}: its own timer started {:+.0} ms from where it leaves the start zone",
+                            (timer - t) / rate * 1000.0
+                        ));
+                    }
+                    found = Some((t, LinedBy::Zone));
                 }
-                tick
+                None => notes.push(format!("WARNING: {who} never leaves the start zone: another zone or map version?")),
             }
+        }
+        if let (None, RaceStart::Line { at, yaw }) = (&found, start) {
+            match pass_by(pos, *at, yaw_dir(*yaw)) {
+                Some((t, off)) => found = Some((t, LinedBy::Line { off })),
+                None => notes.push(format!("WARNING: {who} never crosses the start line, heading its way")),
+            }
+        }
+        if found.is_none() && !h.converted {
+            found = Some((*timer, LinedBy::Timer));
+        }
+        if let (None, Some((at, dir, i))) = (&found, reference) {
+            match pass_by(pos, at, dir) {
+                Some((t, off)) => found = Some((t, LinedBy::Place { off, of: i })),
+                None => notes.push(format!(
+                    "WARNING: {who} never passes where {}'s timer started, moving that way",
+                    name(&runners[i].file)
+                )),
+            }
+        }
+        let (tick, by) = found.unwrap_or((0.0, LinedBy::FirstFrame));
+        let off = match by {
+            LinedBy::Line { off } | LinedBy::Place { off, .. } => Some(off),
+            _ => None,
         };
+        match &by {
+            LinedBy::Zone => notes.push(format!("{who} lined up where it leaves the start zone")),
+            LinedBy::Line { off } => {
+                notes.push(format!("{who} lined up on the start line: passes {off:.0} units from its point"))
+            }
+            LinedBy::Place { off, .. } => {
+                notes.push(format!("{who}, made from a demo, lined up by place: passes {off:.0} units from the start"))
+            }
+            LinedBy::FirstFrame if h.converted => {
+                notes.push(format!("{who}, made from a demo, starts on its first frame: nothing to line it up on"))
+            }
+            _ => {}
+        }
+        if off.is_some_and(|o| o > 256.0) {
+            notes.push(format!("WARNING: {who} goes by far from the start: another route? (offset nudges it)"));
+        }
         // How far along the way out of the start this runner is at the race's start, and in time at its speed.
-        if let (Some((at, dir, _)), false) = (line, k == 0 && reference == Some(0)) {
-            let p = pose_at(pos, start);
+        if let (Some((at, dir, i)), false, RaceStart::Auto) =
+            (reference, k == reference.map_or(usize::MAX, |r| r.2), start)
+        {
+            let p = pose_at(pos, tick);
             let along = (p[0] - at[0]) * dir[0] + (p[1] - at[1]) * dir[1];
-            let speed = heading(pos, start).map(|(_, v)| v * rate).unwrap_or(0.0);
+            let speed = heading(pos, tick).map(|(_, v)| v * rate).unwrap_or(0.0);
             let ms = if speed > 1.0 { along / speed * 1000.0 } else { 0.0 };
             notes.push(format!(
-                "{who}: {along:+.1} units along the way out at the start ({ms:+.1} ms), before any offset"
+                "{who}: {along:+.1} units along the way out of {}'s timer start ({ms:+.1} ms), before any offset",
+                name(&runners[i].file)
             ));
         }
         let ghost = k.checked_sub(1).map(|g| GHOST_COLOURS[g % GHOST_COLOURS.len()]).unwrap_or([255, 255, 255]);
@@ -237,30 +243,32 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8) -> Result<(Vec<Lined>, Ve
         race.push(Lined {
             file: std::path::absolute(&r.file).unwrap_or(r.file.clone()),
             tickrate: h.tickrate,
-            start: start - r.offset_ms / 1000.0 * rate,
-            auto: start,
-            timer: if h.converted { start } else { *timer },
+            start: tick - r.offset_ms / 1000.0 * rate,
+            auto: tick,
+            timer: tick,
             finish: ((h.pre + h.run) as f64 - 1.0).min(last),
             colour: r.colour.unwrap_or(ghost),
             alpha: r.alpha.unwrap_or(alpha),
             converted: h.converted,
+            by,
         });
     }
-    let on = match line {
-        Some((_, _, i)) => format!("{}'s timer start", name(&runners[i].file)),
-        None => "their first frames (no shavit run to line up on)".into(),
-    };
-    Ok((race, notes, on))
+    Ok((race, notes))
 }
 
 /// The plan with its runners lined up (`runners[0]` is the plan's own replay), `lined` above.
-pub fn line_up(mut plan: ReplayPlan, runners: &[Runner], alpha: u8) -> Result<ReplayPlan> {
+pub fn line_up(mut plan: ReplayPlan, runners: &[Runner], alpha: u8, start: &RaceStart) -> Result<ReplayPlan> {
     if runners.len() < 2 {
         return Ok(plan);
     }
-    let (race, notes, on) = lined(&plan.map, runners, alpha)?;
+    let (race, notes) = lined(&plan.map, runners, alpha, start)?;
     plan.race = race;
-    plan.summary.push_str(&format!(", {} runners lined up on {on}", runners.len()));
+    let on = match start {
+        RaceStart::Auto => "",
+        RaceStart::Zone(..) => " (the start zone)",
+        RaceStart::Line { .. } => " (the start line)",
+    };
+    plan.summary.push_str(&format!(", {} runners lined up{on}", runners.len()));
     for n in &notes {
         plan.summary.push_str("; ");
         plan.summary.push_str(n);
@@ -311,6 +319,7 @@ mod tests {
             colour: [0; 3],
             alpha: 255,
             converted: false,
+            by: LinedBy::Timer,
         };
         // The followed run's timer at its tick 150 (1.5 s); a 66-tick run's at its tick 40, nudged 0.5 s later.
         let mut race = vec![lined(150.0, 100.0), lined(40.0, 66.0)];
@@ -320,35 +329,48 @@ mod tests {
         assert!((on_followed(&race, 0, race[0].timer) - 1.5).abs() < 1e-9);
         assert_eq!(line_up_command(&race, &[0.0, 0.0]), "srl_replay_line_up 150.0000 40.0000");
     }
+}
 
-    #[test]
-    fn a_pass_is_found_where_the_run_crosses_the_line() {
-        // Along x at 10 units a tick, 3 units to the side of the point.
-        let pos: Vec<[f64; 3]> = (0..20).map(|i| [i as f64 * 10.0, 3.0, 0.0]).collect();
-        let (tick, off) = pass_by(&pos, [55.0, 0.0, 0.0], [1.0, 0.0]).unwrap();
-        assert!((tick - 5.5).abs() < 1e-9, "{tick}");
-        assert!((off - 3.0).abs() < 1e-9);
-        // Going the other way past it doesn't count.
-        assert!(pass_by(&pos, [55.0, 0.0, 0.0], [-1.0, 0.0]).is_none());
-    }
+#[cfg(test)]
+mod zone_tests {
+    use super::*;
 
+    /// SourceJump's start zones (beta.sourcejump.net/v1/maps/<map>/zones, 2026-11-29) against shavit's
+    /// own timer start in every SourceJump replay in data/beta/ (local, untracked). Runs recorded under
+    /// these zones agree within a few ms; runs from servers with other zones start late (18-300 ms:
+    /// their zone ended sooner). `cargo test -p runner --lib -- --ignored zone_exit --nocapture`
     #[test]
-    fn the_nearest_of_several_passes() {
-        // Out along x, back, then out again 40 units to the side.
-        let mut pos: Vec<[f64; 3]> = (0..10).map(|i| [i as f64 * 10.0, 40.0, 0.0]).collect();
-        pos.extend((0..10).rev().map(|i| [i as f64 * 10.0, 20.0, 0.0]));
-        pos.extend((0..10).map(|i| [i as f64 * 10.0, 1.0, 0.0]));
-        let (tick, off) = pass_by(&pos, [45.0, 0.0, 0.0], [1.0, 0.0]).unwrap();
-        assert!((tick - 24.5).abs() < 1e-9, "{tick}");
-        assert!((off - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn of_passes_as_near_the_first() {
-        // The same lap twice (a looping replay bot): the first lap's pass.
-        let lap: Vec<[f64; 3]> = (0..10).map(|i| [i as f64 * 10.0, 2.0, 0.0]).collect();
-        let pos: Vec<[f64; 3]> = lap.iter().chain(&lap).copied().collect();
-        let (tick, _) = pass_by(&pos, [45.0, 0.0, 0.0], [1.0, 0.0]).unwrap();
-        assert!((tick - 4.5).abs() < 1e-9, "{tick}");
+    #[ignore]
+    fn zone_exit_matches_shavit() {
+        let zones: &[(&str, [f64; 3], [f64; 3])] = &[
+            ("bhop_bfur", [4624.0, 1024.0, 512.0], [4864.0, 2560.0, 640.0]),
+            ("bhop_bistro_7", [3568.0, -5088.0, 96.03125], [4448.0, -4816.0, 221.88695]),
+            ("bhop_duster", [-368.0, -48.0, 33.03125], [384.0, 128.0, 160.03125]),
+            ("bhop_flartstrafe_cyber", [-8192.0, 13824.0, 1.03125], [-7168.0, 14336.0, 128.03125]),
+            ("bhop_flartstrafe_lego", [-1024.0, 5632.0, 1.03125], [0.0, 6144.0, 128.03125]),
+            ("bhop_fury", [-8192.0, 4480.0, 65.031], [-7936.0, 4656.0, 192.031]),
+            ("bhop_lego2", [3808.0, -10080.0, 65.031], [4000.0, -9760.0, 192.031]),
+            ("bhop_sandtrap", [-10880.0, 7008.0, 15041.0], [-9856.0, 7552.0, 15168.0]),
+            ("bhop_speedrun_fibzy", [-7616.0, -832.0, 69.031], [-7424.0, -576.0, 196.031]),
+            ("bhop_surge", [-1016.0, 376.0, 65.031], [-136.0, 592.0, 192.031]),
+            ("bhop_together", [1040.0, -4585.0, 14797.0], [1632.0, -4241.0, 14924.0]),
+        ];
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/beta");
+        let mut agree = 0;
+        for e in std::fs::read_dir(&dir).expect("data/beta") {
+            let p = e.unwrap().path();
+            if p.extension().is_none_or(|x| x != "replay") {
+                continue;
+            }
+            let Ok(h) = read_replay(&p) else { continue };
+            let Some((_, a, b)) = zones.iter().find(|z| z.0.eq_ignore_ascii_case(&h.map)) else { continue };
+            let pos = positions(&p).unwrap();
+            let timer = h.pre as f64 - h.start_offset as f64;
+            let exit = zone_exit(&pos, *a, *b);
+            let ms = exit.map(|t| (timer - t) / h.tickrate as f64 * 1000.0);
+            eprintln!("{} {}: timer {timer:.2}, leaves the zone {exit:?}: {ms:?} ms", name(&p), h.map);
+            agree += usize::from(!h.converted && ms.is_some_and(|ms| ms.abs() < 5.0));
+        }
+        assert!(agree >= 5, "{agree} agree");
     }
 }

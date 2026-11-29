@@ -165,7 +165,13 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                     n(1) as usize,
                     w.get(2).map(|p| p.split('|').map(PathBuf::from).collect()).unwrap_or_default(),
                 ),
-                _ => eprintln!("test: race follow|colour|remove <row> <runner>, or race add <row> <paths>"),
+                Some("group") => ui.state().invoke_race_group(n(1)),
+                Some("split") => ui.state().invoke_race_split(n(1)),
+                Some("start-file") => ui.state().invoke_race_start_file(),
+                Some("start-reset") => ui.state().invoke_race_start_reset(),
+                _ => eprintln!(
+                    "test: race follow|colour|remove <row> <runner>, race add <row> <paths>, race group|split <row>, race start-reset"
+                ),
             }
         }
         "page" => ui.state().set_page(arg.parse().unwrap_or(0)),
@@ -314,15 +320,20 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                     r.map_button,
                     r.map_progress
                 );
+                if !r.group_head.is_empty() {
+                    eprintln!("test: row {k} heading: {} [{}]", r.group_head, r.group_button);
+                }
             }
             eprintln!("test: run box: {}", ui.state().get_run_status());
             for (k, r) in ui.state().get_queue().iter().enumerate() {
                 for (n, x) in r.runners.iter().enumerate() {
                     let c = x.colour;
                     eprintln!(
-                        "test: row {k} runner {n}: {} | {} | #{:02x}{:02x}{:02x}{}{}",
+                        "test: row {k} runner {n}: {} | {}{}{} | #{:02x}{:02x}{:02x}{}{}",
                         x.name,
                         x.line,
+                        if x.lined.is_empty() { "" } else { " | " },
+                        x.lined,
                         c.red(),
                         c.green(),
                         c.blue(),
