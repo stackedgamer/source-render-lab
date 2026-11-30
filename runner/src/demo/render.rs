@@ -325,6 +325,8 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     }
     let out = &plan.out;
     let stem = out.with_extension("");
+    // Before anything is written beside the video (camera paths).
+    s.lab.create_output_folders(out)?;
     let suffix = |x: &str| {
         let mut p = stem.as_os_str().to_owned();
         p.push(x);
@@ -361,8 +363,6 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
         .map_err(|e| RenderError::new(Kind::Internal, format!("the camera and speed paths: {e}")))?;
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
-    std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
-    std::fs::create_dir_all(s.lab.out_dir()).map_err(io("the output folder"))?;
     let _ = std::fs::remove_file(&clock_file);
     remove_any_case(&game_dir, "srlmovie.wav");
     let copy = game_dir.join("srldemo.dem");

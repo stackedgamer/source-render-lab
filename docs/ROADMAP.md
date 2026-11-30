@@ -10,7 +10,7 @@
 - **Other games:** TF2 demos; DoD:S and HL2DM prepared but untried.
 
 ## Next, unordered
-- Releases built on GitHub from version tags, with an installer or first-run check.
+- A first-run check that says in plain words when Steam, the game or a Vulkan driver is missing.
 - AMD and Intel encoders measured (only NVIDIA is proven).
 - Editor: cropping (side by side without bars); J playing backwards; thumbnails on clips; shorter sound pieces in slow motion.
 - Windows: why the frame after the long frame costs more than on Linux.

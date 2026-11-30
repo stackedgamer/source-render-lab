@@ -30,5 +30,8 @@ Everything committed is public. Personal test files stay untracked where they ar
 - `release/privacy-scan.sh` fails on home and drive paths, e-mail addresses, Steam IDs, private IP addresses, hardware names and images other than the branding, and on the terms in `release/private-terms.txt` (untracked; one a line: names, user names, machine names). `--tree` scans what git would commit (`./check.sh` runs it), `--staged` the staged files, or give it a folder.
 - `release/hooks/pre-commit` runs it on every commit: `git config core.hooksPath release/hooks`, once per clone.
 
+## Publishing a release
+Built locally, not on GitHub: the scripts above already make both downloads. Both builds with `SRL_GITHUB_REPO` set to this repository (`owner/name`), both package scripts, then from `main`: `gh release create vX.Y.Z out/source-render-lab-windows.zip out/source-render-lab-linux.tar.xz --title "vX.Y.Z" --notes "..."` (the tag is made on `main`'s tip). The README's download link points at the latest release.
+
 ## Not yet
-- Building releases on GitHub from version tags; a first-run check (Steam, the game, a Vulkan driver) that says in plain words what's missing.
+- A first-run check (Steam, the game, a Vulkan driver) that says in plain words what's missing.

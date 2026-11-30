@@ -86,10 +86,9 @@ pub struct Settings {
     pub race_start: crate::replay::race_start::RaceStart,
     /// The server tick playback starts on.
     pub start_tick: u32,
-    /// The movie starts this many server ticks after playback. The game's
-    /// picture shows the bot about 3 ticks after the server moves it
-    /// (`docs/replays.md`, Sync), so 3 puts the first video frame on the start tick.
-    pub movie_delay_ticks: u32,
+    /// The movie starts this many server ticks after playback; None: the
+    /// ticks nearest `MOVIE_DELAY_S` at the replay's tickrate (3 at 100, 2 at 66).
+    pub movie_delay_ticks: Option<u32>,
     // Demos.
     /// Console commands 40 ticks before the start.
     pub demo_commands: Vec<String>,
@@ -149,7 +148,7 @@ impl Default for Settings {
             ghost_alpha: crate::replay::race::GHOST_ALPHA,
             race_start: Default::default(),
             start_tick: 1200,
-            movie_delay_ticks: 3,
+            movie_delay_ticks: None,
             demo_commands: vec![],
             clock: true,
             skip_readback: true,
@@ -162,10 +161,21 @@ impl Default for Settings {
     }
 }
 
-/// Every setting's name and a line of help (srl-render's help lists them).
 /// `ghost_sound: true`: the others' footsteps at this share of the followed one's volume.
 pub const GHOST_SOUND: f64 = 0.4;
 
+/// How long after the server moves the bot the game's picture shows it (`docs/replays.md`, Sync):
+/// a tick of interpolation and the engine's own lag, measured at 100 tick (25-29 ms) and 66 tick.
+pub const MOVIE_DELAY_S: f64 = 0.028;
+
+impl Settings {
+    /// The ticks the movie starts after playback, at this tickrate.
+    pub fn movie_delay_ticks_at(&self, tickrate: f64) -> u32 {
+        self.movie_delay_ticks.unwrap_or_else(|| (MOVIE_DELAY_S * tickrate).round() as u32)
+    }
+}
+
+/// Every setting's name and a line of help (srl-render's help lists them).
 pub const SETTINGS: &[(&str, &str)] = &[
     ("width", "video width, 16-7680 (1920)"),
     ("height", "video height, 16-4320 (1080)"),
@@ -216,7 +226,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
         "replays: a line through the world along each runner's path, hidden behind walls: true, or {\"colour\": \"runner\"|\"speed\"|\"#rrggbb\", \"behind\": 3|\"all\", \"ahead\": 0|\"all\", \"width\": 3, \"glow\": 0.5, \"fade\": true, \"jumps\": false, \"height\": 24, \"speed_range\": [250, 1000]} (false)",
     ),
     ("start_tick", "replays: the server tick playback starts on, 300-100000 (1200)"),
-    ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (3)"),
+    ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (the ticks nearest 28 ms)"),
     ("demo_commands", "demos: console commands just before the start ([])"),
     ("clock", "the game-time clock (true)"),
     ("skip_readback", "skip startmovie's own readback (true)"),
@@ -373,7 +383,7 @@ impl Settings {
             }
             "trails" => self.trails = crate::trails::Trails::from_json(v).map_err(|e| e.to_string())?,
             "start_tick" => self.start_tick = int(300, 100000)? as u32,
-            "movie_delay_ticks" => self.movie_delay_ticks = int(0, 1000)? as u32,
+            "movie_delay_ticks" => self.movie_delay_ticks = Some(int(0, 1000)? as u32),
             "demo_commands" => self.demo_commands = commands()?,
             "clock" => self.clock = boolean()?,
             "skip_readback" => self.skip_readback = boolean()?,
@@ -483,6 +493,14 @@ mod tests {
         let e = s.set("blur_sample", &json!(3)).unwrap_err();
         assert!(e.contains("did you mean \"blur_samples\""), "{e}");
         assert!(s.set("zzz", &json!(3)).unwrap_err().ends_with("\"zzz\""));
+    }
+
+    #[test]
+    fn movie_delay_follows_the_tickrate() {
+        let mut s = Settings::default();
+        assert_eq!((s.movie_delay_ticks_at(100.0), s.movie_delay_ticks_at(66.67)), (3, 2));
+        s.set("movie_delay_ticks", &json!(0)).unwrap();
+        assert_eq!(s.movie_delay_ticks_at(66.67), 0);
     }
 
     #[test]
