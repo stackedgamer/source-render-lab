@@ -18,10 +18,13 @@ Pick a replay or a demo, press Render, and get a smooth video. The game plays yo
 **Look**
 - The game at its best: full detail, 16x texture filtering, smooth edges (MSAA), HDR.
 - Effects worked out from the game's depth: ambient occlusion, depth of field, distance haze, light shafts from the map's sun, bounced light.
+- Colour grading: exposure, contrast, saturation, colour wheels and presets, shown live in the game as you change them.
 - 10-bit video for skies and fog without banding.
 - Show or hide the HUD, weapon and text messages. Choose the weapon and player model, including custom models from your install.
 
-**Overlays:** speed, keys and timer, placed and styled in the preview. They're drawn into the video, or written as a separate transparent file for your own editor.
+**Races:** several runs of one map in one video, lined up at the start, the others as see-through ghosts in a colour each. Name tags over their heads, a line along each runner's path, a Gap overlay, and shots that follow any runner.
+
+**Overlays:** speed (or the gain at each jump), keys and timer, placed and styled in the preview. They're drawn into the video, or written as a separate transparent file for your own editor.
 
 **Camera**
 - Camera paths: chase and orbit shots, keyframes, slow motion and bullet time.
@@ -52,7 +55,7 @@ The full guide, from settings to camera paths and the editor: **[docs/guide.md](
 ## Requirements
 - Windows 10 or 11, or a 64-bit desktop Linux from about 2020 on (glibc 2.31 or newer).
 - A graphics card with Vulkan. Games run through their Vulkan renderer (`-vulkan` on Windows).
-- The game installed through Steam. VAC-secured servers are never involved: renders run offline in a local game started with `-insecure`.
+- The game installed through Steam. Momentum Mod renders on Linux only for now. VAC-secured servers are never involved: renders run offline in a local game started with `-insecure`.
 
 ## Command line
 Everything the app does also works without it:
