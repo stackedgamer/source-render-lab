@@ -31,7 +31,7 @@ impl Settings {
         s.map_sound = flag("SRL_MAP_SOUND", true);
         s.fall_damage_sound = flag("SRL_FALL_DAMAGE_SOUND", true);
         s.start_tick = parse("SRL_START_TICK", "1200")? as u32;
-        s.movie_delay_ticks = parse("SRL_MOVIE_DELAY_TICKS", "0")? as u32;
+        s.movie_delay_ticks = parse("SRL_MOVIE_DELAY_TICKS", "3")? as u32;
         s.demo_commands = as_commands(&var("SRL_DEMO_CMDS").unwrap_or_default());
         s.clock = flag("SRL_CLOCK", true);
         s.skip_readback = flag("SRL_SKIP_READBACK", true);

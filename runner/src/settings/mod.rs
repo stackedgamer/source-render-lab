@@ -86,7 +86,9 @@ pub struct Settings {
     pub race_start: crate::replay::race_start::RaceStart,
     /// The server tick playback starts on.
     pub start_tick: u32,
-    /// The movie starts this many server ticks after playback.
+    /// The movie starts this many server ticks after playback. The game's
+    /// picture shows the bot about 3 ticks after the server moves it
+    /// (`docs/replays.md`, Sync), so 3 puts the first video frame on the start tick.
     pub movie_delay_ticks: u32,
     // Demos.
     /// Console commands 40 ticks before the start.
@@ -147,7 +149,7 @@ impl Default for Settings {
             ghost_alpha: crate::replay::race::GHOST_ALPHA,
             race_start: Default::default(),
             start_tick: 1200,
-            movie_delay_ticks: 0,
+            movie_delay_ticks: 3,
             demo_commands: vec![],
             clock: true,
             skip_readback: true,
@@ -214,7 +216,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
         "replays: a line through the world along each runner's path, hidden behind walls: true, or {\"colour\": \"runner\"|\"speed\"|\"#rrggbb\", \"behind\": 3|\"all\", \"ahead\": 0|\"all\", \"width\": 3, \"glow\": 0.5, \"fade\": true, \"jumps\": false, \"height\": 24, \"speed_range\": [250, 1000]} (false)",
     ),
     ("start_tick", "replays: the server tick playback starts on, 300-100000 (1200)"),
-    ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (0)"),
+    ("movie_delay_ticks", "replays: the movie starts this many ticks after playback, 0-1000 (3)"),
     ("demo_commands", "demos: console commands just before the start ([])"),
     ("clock", "the game-time clock (true)"),
     ("skip_readback", "skip startmovie's own readback (true)"),
