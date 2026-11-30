@@ -2,68 +2,22 @@
 // it is placed: everything that works on each channel by itself (temperature,
 // contrast, brightness, shadows, highlights, the wheels) as one table per
 // channel, then saturation and vibrance about each pixel's brightness, then
-// sharpness (each value against its four neighbours). On the values as the
-// file has them (not linear light), as a simple editor's sliders work; big
+// sharpness (each value against its four neighbours); the curves and the
+// saturation are srl_runner's (colour/curve.rs), which renders use too. On the
+// values as the file has them (not linear light), as a simple editor's sliders work; big
 // pictures in bands on every core. The tables are public: the app's graphics
 // card drawer uses the very same ones. 16-bit pictures (a 10-bit export) read
 // the same curves between 4097 points instead of the 8-bit tables.
 
 use super::bands::in_bands;
 use super::sample::{Depth, Sample};
-use crate::project::{tint, Colour, Grade, Wheel};
-
-/// A bump over 0-1 that is 0 at both ends and 1 at its top: at a third
-/// (`low`, the dark parts) or two thirds (the bright parts).
-fn bump(x: f64, low: bool) -> f64 {
-    let x = x.clamp(0.0, 1.0);
-    if low {
-        6.75 * x * (1.0 - x) * (1.0 - x)
-    } else {
-        6.75 * x * x * (1.0 - x)
-    }
-}
+use crate::project::{Colour, Grade};
+use srl_runner::colour::curve::{curves, sat_vib};
 
 /// Per channel (red, green, blue): what each value becomes.
 pub fn tables(c: &Colour) -> [[u8; 256]; 3] {
     let curve = curves(c);
     std::array::from_fn(|ch| std::array::from_fn(|v| (curve(ch, v as f64 / 255.0) * 255.0).round() as u8))
-}
-
-/// Per channel: what a value (0-1) becomes (0-1).
-fn curves(c: &Colour) -> impl Fn(usize, f64) -> f64 {
-    let f = |g: Grade| c.get(g) as f64 / 100.0;
-    let (bright, contrast, temp) = (f(Grade::Brightness), f(Grade::Contrast), f(Grade::Temperature));
-    let (shadows, highlights) = (f(Grade::Shadows), f(Grade::Highlights));
-    // Contrast: about the middle grey, flat at -100, twice as steep at 100 (three times at 200).
-    let slope = 1.0 + contrast;
-    // Temperature: red up and blue down (or the other way), up to 15 %.
-    let gains = [1.0 + 0.15 * temp, 1.0, 1.0 - 0.15 * temp];
-    // Shadows and highlights move their part by up to a quarter of the range
-    // the way people mostly want (darks lighter, brights darker) and 14 % the
-    // other way: as far as each goes and still keeps darker darker than lighter.
-    let reach = |v: f64, strong_up: bool| v * if (v > 0.0) == strong_up { 0.25 } else { 0.14 };
-    let (lo, hi) = (reach(shadows, true), reach(highlights, false));
-    let [ts, tm, th] = Wheel::ALL.map(|w| tint(c.wheel(w)));
-    move |ch, v| {
-        let mut x = (v * gains[ch] - 0.5) * slope + 0.5 + bright * 0.25;
-        x += lo * bump(x, true) + hi * bump(x, false);
-        let mut x = x.clamp(0.0, 1.0);
-        // Wheels: shadows tint the darks most (black too), highlights the
-        // brights most, midtones bend the middle (a power, ends fixed).
-        x += ts[ch] * 0.15 * (1.0 - x);
-        x += th[ch] * 0.2 * x;
-        x = x.clamp(0.0, 1.0).powf(2f64.powf(-tm[ch] * 0.6));
-        x.clamp(0.0, 1.0)
-    }
-}
-
-/// Saturation and vibrance in fixed point (256 = 1): saturation as a factor
-/// (0 grey, 2 doubled); vibrance adds up to as much again on a grey pixel and
-/// nothing on a fully saturated one.
-fn sat_vib(c: &Colour) -> (i32, i32) {
-    let sat = (256.0 * (1.0 + c.get(Grade::Saturation) as f32 / 100.0)).round() as i32;
-    let vib = (256.0 * c.get(Grade::Vibrance) as f32 / 100.0).round() as i32;
-    (sat, vib)
 }
 
 /// Everything but sharpness, worked out: per channel tables, then a factor by
@@ -200,6 +154,7 @@ fn tone16(rgba: &mut [u16], w: usize, c: &Colour, only_tables: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::Wheel;
 
     fn graded(px: [u8; 3], c: Colour) -> [u8; 3] {
         let mut v = vec![px[0], px[1], px[2], 255];

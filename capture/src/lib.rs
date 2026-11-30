@@ -58,6 +58,7 @@ mod layer;
 mod present;
 mod shutter;
 mod stage_time;
+mod tone;
 mod trails;
 #[cfg(windows)]
 mod win;

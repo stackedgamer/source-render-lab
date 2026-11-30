@@ -19,7 +19,7 @@ macro_rules! for_fields {
             bounce 30, bounce_strength 30, weapon 31, player_model 31, map_sound 32,
             fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36, gap 37,
             trails 38, trails_speed 38, trails_behind 38, trails_ahead 38, trails_width 38, trails_glow 38,
-            trails_fade 38, trails_jumps 38, tags 39)
+            trails_fade 38, trails_jumps 38, tags 39, colour 40)
     };
 }
 
@@ -108,6 +108,7 @@ pub(crate) fn default_settings() -> Settings {
         gap: default_overlay(Which::Gap),
         tags: default_overlay(Which::Tags),
         custom: Default::default(),
+        colour: Default::default(),
         out_folder: Default::default(),
         // Path trails: off; when on, the runner's defaults.
         ..Default::default()

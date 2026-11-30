@@ -213,10 +213,11 @@ pub(crate) unsafe fn convert(
     if CONFIG.viewfinder && VIEWFINDER_OFF.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    // No look effect, trail or name tag on: the window shows the game's own picture, with no work and no wait here.
+    // No look effect, colour, trail or name tag on: the window shows the game's own picture, with no work and no wait here.
     if CONFIG.viewfinder
         && !*VIEWFINDER_SNAP
         && !crate::depth::look::now().any()
+        && crate::depth::look::now().tone.is_none()
         && crate::clock_link::live_moment().1 == 0
     {
         return Ok(None);

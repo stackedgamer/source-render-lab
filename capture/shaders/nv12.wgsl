@@ -24,6 +24,9 @@
 // `shaft_long`, `shaft_short`; `bounce_down`, `bounce_gather`,
 // `bounce_smooth` in bounce.wgsl; then `resolve` mixes them in).
 //
+// The picture's colour (off by default; the editor's maths, the runner's
+// `colour`): `grade` on each output pixel as the video gets it, sRGB-encoded.
+//
 // Motion blur's gap fill (off by default): `accumulate` smears each game frame
 // toward the next along how far each point moved on screen in one game step
 // (depth.wgsl `screen_motion`, the step before standing in for the one after,
@@ -40,7 +43,7 @@ struct Params {
     weight: f32, // accumulate: 1 / frames in the exposure
     // The effects in `look` to apply: 1 ambient occlusion, 2 show only it,
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
-    // 64 show only the bounced light, 128 gap fill (accumulate).
+    // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -81,6 +84,9 @@ var<immediate> p: Params;
 @group(0) @binding(4) var<storage, read_write> dof: array<vec4<f32>>;
 // Path trails (trail.wgsl), linear and premultiplied.
 @group(0) @binding(5) var trail: texture_2d<f32>;
+// The colour (capture/src/tone.rs): saturation, vibrance, two unused, then
+// red's, green's and blue's curve at 256 points over 0-1.
+@group(0) @binding(6) var<storage, read> tone: array<f32>;
 
 // The trails over a game frame's pixel, in linear light.
 fn add_trails(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
@@ -227,8 +233,36 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3(0.04045));
 }
 
-// A pixel as sRGB-encoded values, from the blended buffer or the presented frame.
+// A channel's value (0-1) through its curve, read between the points.
+fn tone_curve(ch: u32, v: f32) -> f32 {
+    let at = clamp(v, 0.0, 1.0) * 255.0;
+    let i = min(u32(at), 254u);
+    let base = 4u + ch * 256u + i;
+    return mix(tone[base], tone[base + 1u], at - f32(i));
+}
+
+// The colour as the editor grades (editor/src/compose/grade.rs `tone`): the
+// curves, then saturation and vibrance about the pixel's brightness,
+// vibrance strongest on dull colours.
+fn grade(c: vec3<f32>) -> vec3<f32> {
+    let t = vec3(tone_curve(0u, c.r), tone_curve(1u, c.g), tone_curve(2u, c.b));
+    let y = dot(t, vec3(54.0, 183.0, 19.0) / 256.0);
+    let spread = max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b));
+    let k = tone[0] * (1.0 + tone[1] * (1.0 - spread));
+    return clamp(vec3(y) + (t - vec3(y)) * k, vec3(0.0), vec3(1.0));
+}
+
+// A pixel as the video gets it: its effects and the colour (not on the viewfinder's note).
 fn pixel(x: u32, y: u32, blended: bool) -> vec3<f32> {
+    let c = pixel_effects(x, y, blended);
+    if ((p.look & 256u) == 0u || note_ink(x, y)) {
+        return c;
+    }
+    return grade(c);
+}
+
+// A pixel as sRGB-encoded values, from the blended buffer or the presented frame.
+fn pixel_effects(x: u32, y: u32, blended: bool) -> vec3<f32> {
     if (blended) {
         var b = acc[y * p.width + x].rgb;
         // In the viewfinder the blend is the one game frame in `src`, so its letters are where the ink is.

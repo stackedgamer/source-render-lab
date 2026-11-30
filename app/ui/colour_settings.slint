@@ -1,0 +1,57 @@
+// The Render screen's Colour page (Look's Colour row): the editor's colour controls (editor/colour.slint) for the
+// picture the game makes, shown in the open game at once and baked into the render (colour_page.rs).
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "widgets.slint";
+import { AppState } from "state.slint";
+import { EditorState } from "editor/state.slint";
+import { Link } from "editor/side_page.slint";
+import { ColourControls } from "editor/colour.slint";
+
+export component ColourSettingsPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 6px;
+        padding-right: 22px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Look"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
+            }
+            Text { text: "Colour"; font-size: 15px; font-weight: 650; vertical-alignment: center; horizontal-stretch: 1; }
+            if AppState.colour-preset != 0: Link { text: "reset"; clicked => { AppState.colour-pick(0); } }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 4px;
+            Text {
+                text: "The picture's light and colour, on every map: the open game shows it at once, and the video has it.";
+                font-size: 12px;
+                color: Theme.faint;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            ColourControls {
+                values: AppState.colour-values;
+                wheels: AppState.colour-wheels;
+                presets: AppState.colour-presets;
+                preset: AppState.colour-preset;
+                wheel-image: EditorState.wheel-image;
+                sharpen: false;
+                set(which, v, done) => { AppState.colour-set(which, v, done); }
+                wheel(which, x, y, done) => { AppState.colour-wheel(which, x, y, done); }
+                pick(i) => { AppState.colour-pick(i); }
+            }
+        }
+    }
+}

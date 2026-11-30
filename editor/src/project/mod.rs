@@ -2,7 +2,6 @@
 // Edits (edit/) are the only way it changes; file.rs reads and writes it.
 
 mod check;
-mod colour;
 pub mod file;
 mod look;
 mod media;
@@ -12,12 +11,12 @@ mod speed;
 mod title;
 mod upgrade;
 
-pub use colour::{tint, Colour, Grade, Wheel, WHEEL_ANGLES};
 pub use look::{Effect, Look, RATIOS};
 pub use media::{Media, MediaId, Origin};
 pub use placement::{Keyed, Place, Placement, Setting};
 pub use presence::{ramp, Presence};
 pub use speed::{speed_value, SPEED_RANGE};
+pub use srl_runner::colour::{tint, Colour, Grade, Wheel, WHEEL_ANGLES};
 pub use title::{Title, TITLE_LONG};
 
 use crate::time::{Rate, Time};

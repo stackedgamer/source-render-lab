@@ -64,6 +64,7 @@ export struct Settings {
     trails-jumps: bool,      // a ring where each jump left the ground
     player-model: string,    // CS:S camera keys: the followed player's model, as the runner's player_model ("" as recorded, ct_gign, models/player/….mdl)
     custom: string,          // Look's Custom: console commands, one per line, after the toggles (look_custom.rs)
+    colour: string,          // the picture's colour as the runner's `colour` JSON ("" as the game draws it; colour_page.rs)
     width: int,              // the video's size in pixels, even
     height: int,
     fps: int,                // video frames a second
@@ -190,7 +191,7 @@ export global AppState {
     in property <int> mask-hi;                // and bits 32 on, shifted down
     in property <Settings> defaults;          // to show which fields differ
     in-out property <length> settings-scroll; // the settings column's scroll (a test step's)
-    in-out property <int> page;               // settings column: 0 main, 1 speed, 2 keys, 3 timer, 4 Look's Custom, 5-8 a Look effect (look_page.slint), 9 Video size, 10 Player model, 11 Gap, 12 Name tags, 13 Look's Path trails
+    in-out property <int> page;               // settings column: 0 main, 1 speed, 2 keys, 3 timer, 4 Look's Custom, 5-8 a Look effect (look_page.slint), 9 Video size, 10 Player model, 11 Gap, 12 Name tags, 13 Look's Path trails, 14 Look's Colour
     in-out property <bool> scope-defaults;    // editing "My defaults" instead of "This video"
     in property <string> speed-estimate;
     in property <string> speed-note;
@@ -278,6 +279,15 @@ export global AppState {
     callback custom-commit(string);           // keeps the page's text
     public pure function taken(i: int) -> bool { return root.look-custom[i] >= 0; }
     public pure function look-on(i: int, own: bool) -> bool { return root.taken(i) ? root.look-custom[i] == 1 : own; }
+    // Look's Colour (colour_page.rs): as the editor's colour controls show it (ui/editor/colour.slint).
+    in property <[float]> colour-values: [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in property <[float]> colour-wheels: [0, 0, 0, 0, 0, 0];
+    in property <[string]> colour-presets;
+    in property <int> colour-preset;
+    in property <string> colour-summary: "As the game draws it";
+    callback colour-set(int, float, bool);            // which (Grade::ALL), percent, done
+    callback colour-wheel(int, float, float, bool);   // which, x, y, done
+    callback colour-pick(int);                        // a preset (0: None)
     in property <string> out-folder-name;    // the folder's name as shown (out_folder.rs)
     callback pick-out-folder();
     callback reset-field(int);

@@ -7,6 +7,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod ask;
+mod colour_page;
 mod editor;
 mod file_drop;
 mod launch;
@@ -73,6 +74,7 @@ fn main() -> Result<(), slint::PlatformError> {
     settings::wire(&ui);
     overlays::wire(&ui);
     look_custom::wire(&ui);
+    colour_page::wire(&ui);
     player_models::wire(&ui);
     out_folder::wire(&ui);
     ask::wire(&ui);

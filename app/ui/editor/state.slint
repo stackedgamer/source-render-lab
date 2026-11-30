@@ -181,8 +181,8 @@ export global EditorState {
     in property <bool> sel-colourable;
     in property <bool> colour-changed;       // not the file's own colours
     in property <string> colour-summary;     // folded: the preset, or "Your own"
-    // brightness, contrast, shadows, highlights, saturation, vibrance, warmth: -100..100
-    in property <[float]> colour-values: [0, 0, 0, 0, 0, 0, 0];
+    // srl_runner::colour::Grade::ALL: brightness, contrast, shadows, highlights, saturation, vibrance, warmth, sharpen, exposure
+    in property <[float]> colour-values: [0, 0, 0, 0, 0, 0, 0, 0, 0];
     // the wheels' points (shadows x, y, midtones x, y, highlights x, y): -100..100, y up
     in property <[float]> colour-wheels: [0, 0, 0, 0, 0, 0];
     in property <image> wheel-image;
