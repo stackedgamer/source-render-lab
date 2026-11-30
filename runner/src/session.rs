@@ -79,6 +79,13 @@ impl Lab {
     pub fn out_dir(&self) -> PathBuf {
         self.root.join("out")
     }
+
+    /// The lab's `out` and the video's own folder, made before anything is written beside the video.
+    pub fn create_output_folders(&self, video: &Path) -> Result<()> {
+        let io = |e| RenderError::io(crate::error::Kind::Game, "the output folder", e);
+        std::fs::create_dir_all(self.out_dir()).map_err(io)?;
+        std::fs::create_dir_all(video.parent().unwrap_or(Path::new("."))).map_err(io)
+    }
 }
 
 /// The job being rendered: its log lines and the stage last reported.

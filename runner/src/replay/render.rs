@@ -170,6 +170,8 @@ pub(super) fn with_suffix(stem: &Path, suffix: &str) -> PathBuf {
 pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Path) -> Result<Rendered> {
     let out = &plan.out;
     let stem = stem(out);
+    // Before anything is written beside the video (camera paths, trails).
+    s.lab.create_output_folders(out)?;
     let game_dir = s.lab.game_dir(&CSS);
     // The replay plugin creates this file when it places the bot, 200 ticks
     // before playback; the layer starts the clock on that frame.
@@ -200,13 +202,13 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
     wait_for_no_game(s)?;
     let io = |what: &'static str| move |e| RenderError::io(Kind::Game, what, e);
     std::fs::create_dir_all(game_dir.join("data")).map_err(io("the game folder"))?;
-    std::fs::create_dir_all(s.lab.out_dir()).map_err(io("the output folder"))?;
-    std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
     copy_replays(plan, &game_dir)?;
     remove_any_case(&game_dir, "srlmovie.wav");
     let video = with_suffix(&stem, ".video.mkv");
     let rate = plan.tickrate.to_string();
-    let launch = Launch {
+    let mut env = game_env(s, &CSS, &plan.map, settings, &args, &video, plan.frames, &clock_file);
+    env.extend(clock_files.iter().cloned());
+    let launch = || Launch {
         game: &CSS,
         args: ["-condebug", "-tickrate", &rate, "+sv_cheats", "1", "+host_framerate", &rate, "+fps_max", &rate]
             .iter()
@@ -215,18 +217,13 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
             .chain(["+map".to_string(), plan.map.clone()])
             .collect(),
         log: Some(log),
-        env: Some({
-            let mut env = game_env(s, &CSS, &plan.map, settings, &args, &video, plan.frames, &clock_file);
-            env.extend(clock_files.iter().cloned());
-            env
-        }),
+        env: Some(env.clone()),
         size: Some((settings.width, settings.height)),
         detail: settings.detail,
         msaa: settings.antialias,
         hdr: settings.hdr,
     };
-    let mut game = run_game(s, launch)?;
-    let t_launch = Instant::now();
+    let (mut game, t_launch) = start_answering(s, launch)?;
     let played = play(s, &mut game, plan, settings, log, t_launch);
     // The engine's own shutdown takes about 2 s; the files are put together
     // meanwhile, once the layer's encoder is done.
@@ -241,6 +238,26 @@ pub fn render(s: &mut Session, plan: &ReplayPlan, settings: &Settings, log: &Pat
     stage(s, t_launch, "done");
     Ok(made)
 }
+
+/// The game started and answering rcon. Rarely (Windows, about one start in
+/// thirty) it hangs while loading, before its server is up: it's closed and
+/// started once more rather than failing the render.
+fn start_answering<'a>(s: &mut Session, launch: impl Fn() -> Launch<'a>) -> Result<(Game, Instant)> {
+    let mut game = run_game(s, launch())?;
+    let t_launch = Instant::now();
+    if crate::game::rcon::rcon(&["status"], RCON_FIRST_ANSWER, &|| s.stopped()).is_ok() {
+        return Ok((game, t_launch));
+    }
+    game.close(s);
+    game.finish(s);
+    s.check_stop()?;
+    s.say(format!("the game didn't answer in {} s; starting it again", RCON_FIRST_ANSWER.as_secs()));
+    wait_for_no_game(s)?;
+    Ok((run_game(s, launch())?, Instant::now()))
+}
+
+/// A cold start answers in about 26 s on Windows, a warm one in 4.
+const RCON_FIRST_ANSWER: Duration = Duration::from_secs(60);
 
 /// Until the layer's log says its encoder is done (it stops recording a
 /// little before; the game may be quitting by now).
@@ -306,7 +323,7 @@ fn play(
             "fps_max 0; srl_replay_framerate {}; srl_replay_movie_delay {}; srl_replay_steps_file srlsteps.txt; \
              srl_replay_steps_in_game {steps_in_game}; srl_replay_fall_damage {fall_damage}; srl_replay_arm {} startmovie srlmovie wav",
             settings.fps * settings.blur_samples,
-            settings.movie_delay_ticks,
+            settings.movie_delay_ticks_at(plan.tickrate as f64),
             settings.start_tick
         )],
     )?;
