@@ -2,6 +2,7 @@
 
 pub mod camera;
 pub mod child;
+pub mod colour;
 pub mod demo;
 pub mod error;
 pub mod events;

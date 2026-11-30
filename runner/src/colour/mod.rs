@@ -1,8 +1,12 @@
-// A video clip's colour and detail: sliders (brightness, contrast, shadows,
-// highlights, saturation, vibrance, temperature, sharpness), each a whole percent (the sliders reach ±100; typed, more: Grade::range),
-// and three colour wheels (shadows, midtones, highlights), each a tint
-// direction and strength; all 0 changes nothing. And the presets that set
-// them. compose/grade.rs applies it to the pixels.
+// Colour and detail, the same for a render (the capture layer, docs/capture.md) and an editor clip: sliders
+// (exposure, brightness, contrast, shadows, highlights, saturation, vibrance, temperature, sharpness), each a whole
+// percent (the sliders reach ±100; typed, more: Grade::range), and three colour wheels (shadows, midtones,
+// highlights), each a tint direction and strength; all 0 changes nothing. The presets that set them, and the JSON
+// both keep. curve.rs works out what each value becomes.
+
+pub mod curve;
+
+use serde_json::{json, Value};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Grade {
@@ -20,10 +24,13 @@ pub enum Grade {
     /// Edges crisper above 0 (up to half again their contrast with their
     /// neighbours), softer below.
     Sharpness,
+    /// Light as a camera's exposure: 100 is two stops brighter (four times
+    /// the light), -100 two darker; white stays white, black black.
+    Exposure,
 }
 
 impl Grade {
-    pub const ALL: [Grade; 8] = [
+    pub const ALL: [Grade; 9] = [
         Grade::Brightness,
         Grade::Contrast,
         Grade::Shadows,
@@ -32,6 +39,7 @@ impl Grade {
         Grade::Vibrance,
         Grade::Temperature,
         Grade::Sharpness,
+        Grade::Exposure,
     ];
 
     /// Its name in the project file.
@@ -45,6 +53,7 @@ impl Grade {
             Grade::Vibrance => "vibrance",
             Grade::Temperature => "temperature",
             Grade::Sharpness => "sharpness",
+            Grade::Exposure => "exposure",
         }
     }
 
@@ -54,7 +63,7 @@ impl Grade {
     /// would come out lighter than brighter ones.
     pub fn range(self) -> (i32, i32) {
         match self {
-            Grade::Brightness | Grade::Temperature => (-200, 200),
+            Grade::Brightness | Grade::Temperature | Grade::Exposure => (-200, 200),
             Grade::Contrast | Grade::Saturation | Grade::Vibrance | Grade::Sharpness => (-100, 200),
             Grade::Shadows | Grade::Highlights => (-100, 100),
         }
@@ -83,7 +92,7 @@ impl Wheel {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Colour {
-    grades: [i16; 8],
+    grades: [i16; 9],
     /// Each wheel's point, x right and y up, in percent of its radius (inside
     /// the circle). Its direction is the tint: red at the top, then going
     /// left yellow, green (lower left), cyan (bottom), blue (lower right),
@@ -166,5 +175,51 @@ impl Colour {
             ("Sharp", n.with(Sharpness, 45).with(Contrast, 8)),
             ("Black & white", n.with(Saturation, -100).with(Contrast, 15)),
         ]
+    }
+
+    /// As a project or job file keeps it: the sliders not at 0 by name, and
+    /// `wheels` (those off the centre, `[x, y]` in percent of the radius).
+    pub fn to_json(&self) -> Value {
+        let set = Grade::ALL.iter().filter(|&&g| self.get(g) != 0);
+        let mut v: serde_json::Map<String, Value> = set.map(|&g| (g.name().to_string(), json!(self.get(g)))).collect();
+        let wheels: serde_json::Map<String, Value> = Wheel::ALL
+            .iter()
+            .filter(|&&w| self.wheel(w) != [0, 0])
+            .map(|&w| (w.name().to_string(), json!(self.wheel(w))))
+            .collect();
+        if !wheels.is_empty() {
+            v.insert("wheels".into(), Value::Object(wheels));
+        }
+        Value::Object(v)
+    }
+
+    /// As `to_json` writes it.
+    pub fn from_json(v: &Value) -> Result<Colour, String> {
+        let mut out = Colour::default();
+        let o = v.as_object().ok_or("colour is not an object")?;
+        let percent = |name: &str, v: &Value| {
+            v.as_i64()
+                .filter(|n| n.abs() <= Colour::LIMIT as i64)
+                .ok_or(format!("{name} is not a whole number from -100 to 100"))
+        };
+        for (name, v) in o {
+            if name == "wheels" {
+                for (wn, p) in v.as_object().ok_or("wheels is not an object")? {
+                    let w =
+                        Wheel::ALL.into_iter().find(|w| w.name() == wn).ok_or(format!("unknown colour wheel {wn}"))?;
+                    let [x, y] = p.as_array().map(|a| a.as_slice()).unwrap_or_default() else {
+                        return Err(format!("the {wn} wheel is not [x, y]"));
+                    };
+                    out.set_wheel(w, percent(wn, x)? as i32, percent(wn, y)? as i32);
+                }
+                continue;
+            }
+            let g =
+                Grade::ALL.into_iter().find(|g| g.name() == name).ok_or(format!("unknown colour setting {name}"))?;
+            let (lo, hi) = g.range();
+            let n = v.as_i64().filter(|n| (lo as i64..=hi as i64).contains(n));
+            out.set(g, n.ok_or(format!("{name} is not a whole number from {lo} to {hi}"))? as i32);
+        }
+        Ok(out)
     }
 }

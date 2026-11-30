@@ -2,8 +2,7 @@
 // here; the rest of the editor trusts a loaded project.
 
 use super::{
-    Clip, ClipId, Colour, Grade, Keyed, Look, Media, MediaId, Origin, Placement, Project, Setting, Title, Track,
-    TrackKind, Wheel,
+    Clip, ClipId, Colour, Keyed, Look, Media, MediaId, Origin, Placement, Project, Setting, Title, Track, TrackKind,
 };
 use crate::time::{Rate, Time};
 use serde_json::{json, Value};
@@ -38,49 +37,9 @@ pub fn title_json(t: &Title) -> Value {
     v
 }
 
-/// A clip's colour: the sliders not at 0 by name, and `wheels` (those off
-/// the centre, `[x, y]` in percent of the radius).
-fn colour_json(c: &Colour) -> Value {
-    let set = Grade::ALL.iter().filter(|&&g| c.get(g) != 0);
-    let mut v: serde_json::Map<String, Value> = set.map(|&g| (g.name().to_string(), json!(c.get(g)))).collect();
-    let wheels: serde_json::Map<String, Value> = Wheel::ALL
-        .iter()
-        .filter(|&&w| c.wheel(w) != [0, 0])
-        .map(|&w| (w.name().to_string(), json!(c.wheel(w))))
-        .collect();
-    if !wheels.is_empty() {
-        v.insert("wheels".into(), Value::Object(wheels));
-    }
-    Value::Object(v)
-}
-
-/// A clip's colour: absent, or as `colour_json` writes it.
+/// A clip's colour: absent, or as `Colour::to_json` writes it.
 fn colour_from(c: &Value) -> Result<Colour, String> {
-    let mut out = Colour::default();
-    let Some(v) = c.get("colour") else { return Ok(out) };
-    let o = v.as_object().ok_or("colour is not an object")?;
-    let percent = |name: &str, v: &Value| {
-        v.as_i64()
-            .filter(|n| n.abs() <= Colour::LIMIT as i64)
-            .ok_or(format!("{name} is not a whole number from -100 to 100"))
-    };
-    for (name, v) in o {
-        if name == "wheels" {
-            for (wn, p) in v.as_object().ok_or("wheels is not an object")? {
-                let w = Wheel::ALL.into_iter().find(|w| w.name() == wn).ok_or(format!("unknown colour wheel {wn}"))?;
-                let [x, y] = p.as_array().map(|a| a.as_slice()).unwrap_or_default() else {
-                    return Err(format!("the {wn} wheel is not [x, y]"));
-                };
-                out.set_wheel(w, percent(wn, x)? as i32, percent(wn, y)? as i32);
-            }
-            continue;
-        }
-        let g = Grade::ALL.into_iter().find(|g| g.name() == name).ok_or(format!("unknown colour setting {name}"))?;
-        let (lo, hi) = g.range();
-        let n = v.as_i64().filter(|n| (lo as i64..=hi as i64).contains(n));
-        out.set(g, n.ok_or(format!("{name} is not a whole number from {lo} to {hi}"))? as i32);
-    }
-    Ok(out)
+    c.get("colour").map_or(Ok(Colour::default()), Colour::from_json)
 }
 
 /// A setting that can have keys: absent (`default`), a number, or keys `[[time, value], ...]`.
@@ -177,7 +136,7 @@ pub fn to_json(p: &Project) -> Value {
                     }
                     keyed_json(&mut v, "speed", &c.speed, 100.0);
                     if !c.colour.is_neutral() {
-                        v["colour"] = colour_json(&c.colour);
+                        v["colour"] = c.colour.to_json();
                     }
                     if !c.look.is_neutral() {
                         v["look"] = c.look.to_json();

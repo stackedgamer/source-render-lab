@@ -1,6 +1,7 @@
-// A video clip's colour and detail. In the clip column one row (side_page.slint);
-// its page: the preset (a drop-down), sliders for light, colour and detail,
-// and three colour wheels.
+// Colour and detail: the controls (a preset drop-down, sliders for light,
+// colour and detail, three colour wheels), shared by a video clip's page here
+// and the Render screen's Colour page (colour_settings.slint); the clip
+// column's row.
 import { Theme, KeyFocus, MenuItem } from "../widgets.slint";
 import { SummaryRow, SidePage, Group, Link } from "side_page.slint";
 import { EditorState } from "state.slint";
@@ -71,10 +72,11 @@ export component Picker inherits Rectangle {
 
 // One wheel: drag the point towards a colour to tint that part; double-click or reset centres it.
 component ColourWheel inherits VerticalLayout {
-    in property <int> which;     // 0 shadows, 1 midtones, 2 highlights
     in property <string> label;
-    property <float> wx: EditorState.colour-wheels[root.which * 2];
-    property <float> wy: EditorState.colour-wheels[root.which * 2 + 1];
+    in property <float> wx;
+    in property <float> wy;
+    in property <image> picture;
+    callback wheel(float, float, bool);   // x, y, done
     property <bool> dragging;
     property <float> drag-x;
     property <float> drag-y;
@@ -86,7 +88,7 @@ component ColourWheel inherits VerticalLayout {
         width: 82px;
         height: 82px;
         Image {
-            source: EditorState.wheel-image;
+            source: root.picture;
             width: parent.width;
             height: parent.height;
             image-rendering: smooth;
@@ -112,7 +114,7 @@ component ColourWheel inherits VerticalLayout {
             let len = Math.sqrt(x * x + y * y);
             root.drag-x = len > 100 ? x * 100 / len : x;
             root.drag-y = len > 100 ? y * 100 / len : y;
-            EditorState.colour-wheel(root.which, root.drag-x, root.drag-y, false);
+            root.wheel(root.drag-x, root.drag-y, false);
         }
         TouchArea {
             mouse-cursor: crosshair;
@@ -125,11 +127,11 @@ component ColourWheel inherits VerticalLayout {
                 }
                 if ev.kind == PointerEventKind.up && root.dragging {
                     root.dragging = false;
-                    EditorState.colour-wheel(root.which, root.drag-x, root.drag-y, true);
+                    root.wheel(root.drag-x, root.drag-y, true);
                 }
             }
             moved => { if root.dragging { parent.set-from(self.mouse-x, self.mouse-y); } }
-            double-clicked => { EditorState.colour-wheel(root.which, 0, 0, true); }
+            double-clicked => { root.wheel(0, 0, true); }
         }
     }
     Text { text: root.label; font-size: 12px; color: Theme.muted; horizontal-alignment: center; }
@@ -137,31 +139,39 @@ component ColourWheel inherits VerticalLayout {
     HorizontalLayout {
         height: 20px;
         alignment: center;
-        if root.wx != 0 || root.wy != 0: Link { text: "reset"; clicked => { EditorState.colour-wheel(root.which, 0, 0, true); } }
+        if root.wx != 0 || root.wy != 0: Link { text: "reset"; clicked => { root.wheel(0, 0, true); } }
     }
 }
 
-// A slider from -100 to +100 for one setting (its index in colour-values).
-export component GradeRow inherits ValueRow {
-    in property <int> which;
+// A slider from -100 to +100 for one setting.
+component GradeRow inherits ValueRow {
+    callback set(float, bool);   // percent, done
     value-text: (self.shown > 0 ? "+" : "") + Math.round(self.shown);
     minimum: -100; maximum: 100; step: 1;
     typed: true;
-    value: EditorState.colour-values[root.which];
-    moving(v) => { EditorState.colour-set(root.which, v, false); }
-    changed(v) => { EditorState.colour-set(root.which, v, true); }
+    moving(v) => { root.set(v, false); }
+    changed(v) => { root.set(v, true); }
 }
 
-// Its own page: the preset, the sliders, the wheels.
-export component ColourPage inherits SidePage {
-    title: "Colour";
-    can-reset: EditorState.colour-changed;
-    reset => { EditorState.colour-pick(0); }
+// The preset, the sliders, the wheels. `values` by srl_runner::colour::Grade::ALL:
+// brightness, contrast, shadows, highlights, saturation, vibrance, warmth,
+// sharpen, exposure; `wheels` x and y of each (shadows, midtones, highlights).
+export component ColourControls inherits VerticalLayout {
+    in property <[float]> values;
+    in property <[float]> wheels;
+    in property <[string]> presets;
+    in property <int> preset;
+    in property <image> wheel-image;
+    // The Render screen's colour has no Sharpen: the game's picture isn't sharpened.
+    in property <bool> sharpen: true;
+    callback set(int, float, bool);          // which, percent, done
+    callback wheel(int, float, float, bool); // which, x, y, done
+    callback pick(int);
     Group { text: "Preset"; }
     Picker {
-        items: EditorState.colour-presets;
-        current: EditorState.colour-preset;
-        picked(i) => { EditorState.colour-pick(i); }
+        items: root.presets;
+        current: root.preset;
+        picked(i) => { root.pick(i); }
     }
     Text {
         text: "A preset sets everything below; change it from there.";
@@ -170,22 +180,52 @@ export component ColourPage inherits SidePage {
         color: Theme.faint;
     }
     Group { text: "Light"; }
-    for name[i] in ["Brightness", "Contrast", "Shadows", "Highlights"]: GradeRow { label: name; which: i; }
+    GradeRow { label: "Exposure"; value: root.values[8]; set(v, done) => { root.set(8, v, done); } }
+    for name[i] in ["Brightness", "Contrast", "Shadows", "Highlights"]: GradeRow {
+        label: name;
+        value: root.values[i];
+        set(v, done) => { root.set(i, v, done); }
+    }
     Group { text: "Colour"; }
-    for name[i] in ["Saturation", "Vibrance", "Warmth"]: GradeRow { label: name; which: i + 4; }
-    Group { text: "Detail"; }
-    GradeRow { label: "Sharpen"; which: 7; }
+    for name[i] in ["Saturation", "Vibrance", "Warmth"]: GradeRow {
+        label: name;
+        value: root.values[i + 4];
+        set(v, done) => { root.set(i + 4, v, done); }
+    }
+    if root.sharpen: Group { text: "Detail"; }
+    if root.sharpen: GradeRow { label: "Sharpen"; value: root.values[7]; set(v, done) => { root.set(7, v, done); } }
     Group { text: "Colour wheels"; }
     HorizontalLayout {
         alignment: space-between;
-        ColourWheel { which: 0; label: "Shadows"; }
-        ColourWheel { which: 1; label: "Midtones"; }
-        ColourWheel { which: 2; label: "Highlights"; }
+        for name[i] in ["Shadows", "Midtones", "Highlights"]: ColourWheel {
+            label: name;
+            wx: root.wheels[i * 2];
+            wy: root.wheels[i * 2 + 1];
+            picture: root.wheel-image;
+            wheel(x, y, done) => { root.wheel(i, x, y, done); }
+        }
     }
     Text {
-        text: "Shadows and Highlights light or darken only the darks or the brights. Sharpen below 0 softens. Type a number to go past the slider's end (up to 200). Drag a wheel's point towards a colour to tint that part.";
+        text: "Exposure brightens or darkens as a camera would, keeping white and black. Shadows and Highlights light or darken only the darks or the brights." + (root.sharpen ? " Sharpen below 0 softens." : "") + " Type a number to go past the slider's end (up to 200). Drag a wheel's point towards a colour to tint that part.";
         wrap: word-wrap;
         font-size: 11.5px;
         color: Theme.faint;
+    }
+}
+
+// A clip's own page.
+export component ColourPage inherits SidePage {
+    title: "Colour";
+    can-reset: EditorState.colour-changed;
+    reset => { EditorState.colour-pick(0); }
+    ColourControls {
+        values: EditorState.colour-values;
+        wheels: EditorState.colour-wheels;
+        presets: EditorState.colour-presets;
+        preset: EditorState.colour-preset;
+        wheel-image: EditorState.wheel-image;
+        set(which, v, done) => { EditorState.colour-set(which, v, done); }
+        wheel(which, x, y, done) => { EditorState.colour-wheel(which, x, y, done); }
+        pick(i) => { EditorState.colour-pick(i); }
     }
 }

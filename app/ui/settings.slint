@@ -8,6 +8,7 @@ import { OverlayPage } from "overlay_page.slint";
 import { CustomPage } from "custom_page.slint";
 import { DepthEffects } from "depth_effects.slint";
 import { LookPage } from "look_page.slint";
+import { ColourSettingsPage } from "colour_settings.slint";
 import { SizePage } from "size_page.slint";
 import { ModelPage } from "model_page.slint";
 import { Picker } from "editor/colour.slint";
@@ -263,6 +264,13 @@ export component SettingsColumn inherits Rectangle {
                         Toggle { y: (Theme.row-h - self.height) / 2; on: AppState.settings.ao; toggled => { AppState.settings.ao = !AppState.settings.ao; AppState.edited(); } }
                     }
                     DepthEffects { }
+                    // The editor's colour controls on their own page (colour_settings.slint); one bit.
+                    SettingRow {
+                        label: "Colour";
+                        help: AppState.colour-summary;
+                        changed: AppState.ch(40); reset => { AppState.reset-field(40); }
+                        EditLink { clicked => { AppState.page = 14; } }
+                    }
                     // Its settings on its own page (trails_page.slint); the dot and reset cover them (one bit).
                     SettingRow {
                         label: "Path trails";
@@ -461,6 +469,14 @@ export component SettingsColumn inherits Rectangle {
             width: parent.width;
             height: parent.height;
             opacity: AppState.page == 10 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Colour
+        ColourSettingsPage {
+            x: AppState.page == 14 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 14 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- Look's Custom commands

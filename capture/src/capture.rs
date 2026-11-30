@@ -57,6 +57,8 @@ pub struct Capture {
     blend: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// Depth of field's two half-resolution pictures (depth.rs, off by default).
     dof: Option<(vk::Buffer, vk::DeviceMemory)>,
+    /// The colour's curves (tone.rs), written into it by each video frame's command buffer.
+    tone: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// Motion blur: command buffers for the frames that are only blended, used
     /// in turn. The flag says whether the fence has a submission to wait for.
     ring: Vec<(vk::CommandBuffer, vk::Fence, bool)>,
@@ -146,7 +148,11 @@ impl Capture {
         let pixels = extent.width as u64 * extent.height as u64;
         let fx = &crate::depth::look::LOOK;
         let per_video_frame = fx.per_video_frame();
-        let blend = if blur || per_video_frame { Some(gpu_resources::gpu_buffer(dd, pixels * 16)?) } else { None };
+        let blend = if blur || per_video_frame {
+            Some(gpu_resources::gpu_buffer(dd, pixels * 16, vk::BufferUsageFlags::empty())?)
+        } else {
+            None
+        };
         // Half-resolution pictures: depth of field's two, the light shafts' two,
         // bounced light's three (after those).
         let half = extent.width.div_ceil(2) as u64 * extent.height.div_ceil(2) as u64;
@@ -157,7 +163,17 @@ impl Capture {
         } else {
             2
         };
-        let dof = if per_video_frame { Some(gpu_resources::gpu_buffer(dd, half * 16 * parts)?) } else { None };
+        let tone = if crate::depth::look::tone_room() {
+            let size = crate::tone::FLOATS as u64 * 4;
+            Some(gpu_resources::gpu_buffer(dd, size, vk::BufferUsageFlags::TRANSFER_DST)?)
+        } else {
+            None
+        };
+        let dof = if per_video_frame {
+            Some(gpu_resources::gpu_buffer(dd, half * 16 * parts, vk::BufferUsageFlags::empty())?)
+        } else {
+            None
+        };
 
         let (jobs_tx, jobs_rx) = channel();
         let (free_tx, free_rx) = channel();
@@ -196,6 +212,9 @@ impl Capture {
                 if cfg.deep { "P010 (10-bit)" } else { "NV12" },
                 cfg.args.join(" ")
             );
+            if let Some(t) = &fx.tone {
+                log!("{}", t.describe());
+            }
         }
         if blur {
             log!(
@@ -223,6 +242,7 @@ impl Capture {
             pipes,
             blend,
             dof,
+            tone,
             ring,
             presented: 0,
             skip,
@@ -311,6 +331,7 @@ impl Capture {
             look,
             self.dof.map(|(b, _)| b),
             trail_view,
+            self.tone.map(|(b, _)| b),
         )?;
 
         let image = sc.images[index];
@@ -417,6 +438,9 @@ impl Capture {
                 }
                 | if fx.gap { 128 } else { 0 }
         };
+        // The colour needs no depth: on whenever set (nv12.wgsl `grade`).
+        let tone = fx.tone.as_ref().zip(self.tone).filter(|_| output);
+        let look_bits = look_bits | if tone.is_some() { 256 } else { 0 };
         params[20..24].copy_from_slice(&look_bits.to_ne_bytes());
         params[24..28].copy_from_slice(&crate::depth::look::dof_radius(fx, h).to_ne_bytes());
         // The output: 0 NV12, 1 P010, the viewfinder's picture 2 (BGRA bytes) or 3 (RGBA).
@@ -501,6 +525,15 @@ impl Capture {
             mark(1);
         }
         mark(2);
+        if let Some((t, (buf, _))) = tone {
+            // Written in order with the frames: the last one's reads first, this one's after.
+            let c = vk::PipelineStageFlags::COMPUTE_SHADER;
+            let t_stage = vk::PipelineStageFlags::TRANSFER;
+            d.cmd_pipeline_barrier(cmd, c, t_stage, vk::DependencyFlags::empty(), &[], &[], &[]);
+            d.cmd_update_buffer(cmd, buf, 0, &t.bytes());
+            let written = buffer_barrier(buf, vk::AccessFlags::TRANSFER_WRITE, vk::AccessFlags::SHADER_READ);
+            d.cmd_pipeline_barrier(cmd, t_stage, c, vk::DependencyFlags::empty(), &[], &[written], &[]);
+        }
         if output {
             d.cmd_bind_pipeline(
                 cmd,
@@ -686,7 +719,7 @@ impl Capture {
         for (_, fence, _) in &self.ring {
             d.destroy_fence(*fence, None);
         }
-        for (buf, mem) in self.blend.into_iter().chain(self.dof) {
+        for (buf, mem) in self.blend.into_iter().chain(self.dof).chain(self.tone) {
             d.destroy_buffer(buf, None);
             d.free_memory(mem, None);
         }

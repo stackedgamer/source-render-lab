@@ -147,6 +147,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
             }
         });
         crate::look_custom::show(ui, &shown);
+        crate::colour_page::show(ui, &shown);
         crate::out_folder::show(ui, &shown);
         ui.state().set_settings(shown);
     });

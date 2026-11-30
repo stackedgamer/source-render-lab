@@ -47,6 +47,7 @@ impl Pipelines {
             binding(3, vk::DescriptorType::STORAGE_BUFFER),
             binding(4, vk::DescriptorType::STORAGE_BUFFER),
             binding(5, vk::DescriptorType::SAMPLED_IMAGE),
+            binding(6, vk::DescriptorType::STORAGE_BUFFER),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
@@ -133,6 +134,7 @@ impl Pipelines {
         look: Option<vk::Buffer>,
         dof: Option<vk::Buffer>,
         trails: Option<vk::ImageView>,
+        tone: Option<vk::Buffer>,
     ) -> Result<vk::DescriptorSet, String> {
         if sc.sets.len() != sc.images.len() {
             sc.sets = vec![[vk::DescriptorSet::null(); SLOTS]; sc.images.len()];
@@ -162,6 +164,9 @@ impl Pipelines {
             let trail_info = [vk::DescriptorImageInfo::default()
                 .image_view(trails.unwrap_or(sc.views[index]))
                 .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            // The colour (tone.rs): without it binding 6 is never read.
+            let tone_info =
+                [vk::DescriptorBufferInfo::default().buffer(tone.unwrap_or(slot.buf)).range(vk::WHOLE_SIZE)];
             d.update_descriptor_sets(
                 &[
                     vk::WriteDescriptorSet::default()
@@ -194,6 +199,11 @@ impl Pipelines {
                         .dst_binding(5)
                         .descriptor_type(vk::DescriptorType::SAMPLED_IMAGE)
                         .image_info(&trail_info),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(set)
+                        .dst_binding(6)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .buffer_info(&tone_info),
                 ],
                 &[],
             );
@@ -303,13 +313,17 @@ pub(crate) unsafe fn slots(
 }
 
 /// A buffer on the GPU only of `size` bytes: motion blur's, the frames are
-/// added into (RGBA f32 per pixel), and depth of field's.
-pub(crate) unsafe fn gpu_buffer(dd: &DeviceData, size: u64) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
+/// added into (RGBA f32 per pixel), depth of field's, the colour's (written by
+/// the command buffer: `also` TRANSFER_DST).
+pub(crate) unsafe fn gpu_buffer(
+    dd: &DeviceData,
+    size: u64,
+    also: vk::BufferUsageFlags,
+) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
     let d = &dd.d;
     let props = &dd.mem_props;
-    let buf = d
-        .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None)
-        .map_err(err)?;
+    let usage = vk::BufferUsageFlags::STORAGE_BUFFER | also;
+    let buf = d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None).map_err(err)?;
     let req = d.get_buffer_memory_requirements(buf);
     let index = (0..props.memory_type_count)
         .find(|&i| {

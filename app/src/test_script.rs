@@ -113,6 +113,16 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
             ui.state().set_settings(s);
             ui.state().invoke_edited();
         }
+        // `colour preset 1` (Vivid), `colour 8 40` (Grade::ALL's 8th, exposure, to 40), as the Colour page does.
+        "colour" => {
+            let mut it = arg.split_whitespace();
+            match (it.next(), it.next().and_then(|v| v.parse::<i32>().ok())) {
+                (Some("preset"), Some(i)) => ui.state().invoke_colour_pick(i),
+                (Some(w), Some(v)) => ui.state().invoke_colour_set(w.parse().unwrap_or(-1), v as f32, true),
+                _ => eprintln!("test: colour preset <i> | colour <which> <percent>"),
+            }
+            eprintln!("test: colour {:?}", ui.state().get_settings().colour.as_str());
+        }
         "out-folder" => {
             let mut s = ui.state().get_settings();
             s.out_folder = arg.clone().into();

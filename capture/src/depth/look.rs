@@ -1,6 +1,7 @@
-// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill; their settings and the push constants of depth.wgsl.
+// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill; their settings and the push constants of depth.wgsl. The picture's colour (tone.rs) is read with them, so the viewfinder's file carries it too.
 
 use crate::config::CONFIG;
+use crate::tone::Tone;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Instant, SystemTime};
@@ -68,9 +69,12 @@ pub(crate) struct Look {
     /// Motion blur's gap fill (`gap.rs`): each blended frame smeared toward the
     /// next along how far the camera's motion moves each point in a game step.
     pub gap: bool,
+    /// The picture's colour; needs no depth.
+    pub tone: Option<Tone>,
 }
 
 impl Look {
+    /// Whether any effect from the depth is on (the colour isn't one).
     pub(crate) fn any(&self) -> bool {
         self.ao.is_some()
             || self.dof.is_some()
@@ -136,7 +140,7 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
-/// blur).
+/// blur), `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
     Look {
@@ -168,7 +172,13 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             show: var("SRL_CAPTURE_BOUNCE_SHOW").is_some_and(|v| v == "1"),
         }),
         gap: var("SRL_CAPTURE_GAP_FILL").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
+        tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
     }
+}
+
+/// Whether the colour's buffer is needed: in the viewfinder always (it can be turned on), else when set.
+pub(crate) fn tone_room() -> bool {
+    CONFIG.viewfinder || LOOK.tone.is_some()
 }
 
 /// What the layer is set up for: the settings (renders), or in the live
@@ -188,6 +198,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
+        tone: set.tone.clone(),
     }
 });
 
