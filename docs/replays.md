@@ -20,11 +20,13 @@ How a shavit replay file (format 12, as SourceJump serves it) becomes a render: 
 - A job's `replays` list plays several runs of one map together, the first followed, the others as see-through ghosts lined up where their timers started (or a start zone): `race.md`.
 
 ## Sync and quality (current)
-- Picture 0-12 ms behind the replay's ticks, footsteps 10-15 ms (the sample's own attack); no drift over a 6-minute run. `SRL_AUDIO_DELAY_MS` and `SRL_MOVIE_DELAY_TICKS` stay 0.
+- The game draws the bot 25-29 ms (about 3 ticks at 100 tick) after the server moves it: one tick of interpolation, the rest the engine's. So the movie starts `movie_delay_ticks` (3) after playback and the picture is on the replay's ticks: matched frame by frame against `srl-trace` (bhop_japan run 418, 29-34 s) it is within 4 ms; with 0 it was 25-30 ms behind. Footsteps, overlays and the run's start and finish are placed by tick, so they line up with it. Drawing on a second thread changes nothing. Footsteps sound 10-15 ms after their tick (the sample's own attack); no drift over a 6-minute run. `audio_delay_ms` stays 0.
+- The first 20-25 ms of every video hold one picture (at 60 fps frames 0 and 1 are the same), then it runs on time; cause not known. The game's own sounds (map ambience) are 3 ticks early against the picture, as the game plays them. 66-tick replays and demos are not measured.
 - Default profile at 1080p60 on a mid-range desktop: about 85-90 video fps recording, plus 15-20 s fixed per video (launch, map load, mux).
 
 ## Gotchas
 - The picture used to run 66 ms behind: the server's player clock correction stamps the bot's samples ahead. `sv_clockcorrection_msecs 0` must be set before the bot moves.
+- Footsteps on time in the audio prove nothing about the picture: the runner mixes them in at their ticks. Measure the picture itself (`testing.md`, Sync).
 - Not covered: footsteps on props, ladders and water; teleports through `point_teleport` or outputs.
 
 **Decisions:** `0007-footsteps-mixed.md`.
