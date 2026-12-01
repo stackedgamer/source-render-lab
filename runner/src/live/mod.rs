@@ -44,11 +44,13 @@ pub enum Command {
         at: f64,
         into: f64,
     },
-    /// Plays `from`..`to` with the shots and slow motion on real time, then back to `back`.
+    /// Plays `from` (`into` seconds into a freeze there)..`to` with the shots and slow motion on real
+    /// time, then back to `back`.
     Preview {
         camera: Camera,
         speed: Speed,
         from: f64,
+        into: f64,
         to: f64,
         back: f64,
     },
@@ -471,7 +473,7 @@ fn command(
                 show_shots(clock, st);
             }
         }
-        Command::Preview { camera, speed, from, to, back } => {
+        Command::Preview { camera, speed, from, into, to, back } => {
             observe(s, clip, &camera, &speed)?;
             seek(s, clip, clock, st, from)?;
             let end = Instant::now() + Duration::from_secs(30);
@@ -482,7 +484,8 @@ fn command(
             let (cam, spd, timeline) = write_files(clip, files, &camera, &speed)?;
             // The trails' game time from the preview's video time: its slow motion.
             send_trails(s, clip, clock, st, Some(&timeline))?;
-            let v0 = timeline.video_at(from.clamp(0.0, clip.length));
+            // At a freeze's moment video_at is its start: on from the playhead's place in it.
+            let v0 = timeline.video_at(from.clamp(0.0, clip.length)) + into.max(0.0);
             match clip.plan {
                 Plan::Replay(_) => {
                     rcon(s, &[&format!("srl_replay_start {}", clip.tick(from))])?;

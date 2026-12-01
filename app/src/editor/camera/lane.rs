@@ -60,7 +60,9 @@ pub(crate) fn of_job(camera: &Camera, sections: &[Section]) -> Camera {
 }
 
 /// The shots kept on the run where the freezes changed from `old` to `new`: what is in a freeze moves
-/// (and shortens) with it, the rest stays at its moment of the run; a freeze taken away takes its time.
+/// with it and stretches or squeezes with its length (an orbit filling it still does, and shortening
+/// then lengthening gives it back), the rest stays at its moment of the run; a freeze taken away takes
+/// its time.
 pub(crate) fn follow(shots: &mut [Shot], old: &[Section], new: &[Section]) {
     let paired = old.len() == new.len();
     let moved = |u: f64| -> f64 {
@@ -70,7 +72,7 @@ pub(crate) fn follow(shots: &mut [Shot], old: &[Section], new: &[Section]) {
         };
         let now = if paired { new.get(i) } else { new.iter().find(|s| (s.from - t).abs() < SAME) };
         match now.filter(|s| s.is_freeze()) {
-            Some(s) => u_of(new, s.from, into),
+            Some(s) => u_of(new, s.from, into * s.freeze / old[i].freeze),
             None => u_of(new, t, 0.0),
         }
     };
@@ -135,6 +137,17 @@ mod tests {
         assert_eq!((orbit.from, orbit.to), (3.5, 5.0));
         // After the freeze: the same moment of the run.
         assert_eq!(s.last().unwrap().to, end);
+        // Shortened to half and back: squeezed into it, then as it was (nothing cut off at the end).
+        let mut half = new.clone();
+        half[0].freeze = new[0].freeze / 2.0;
+        let before = s.clone();
+        follow(&mut s, &new, &half);
+        let orbit = s.iter().find(|x| x.kind() == Kind::Orbit).unwrap();
+        assert!(orbit.to - orbit.from > 0.5, "{orbit:?}");
+        follow(&mut s, &half, &new);
+        for (a, b) in s.iter().zip(&before) {
+            assert!((a.from - b.from).abs() < 1e-9 && (a.to - b.to).abs() < 1e-9, "{a:?} {b:?}");
+        }
         // The freeze taken away: what was in it is at its moment.
         follow(&mut s, &new, &[]);
         let orbit = s.iter().find(|x| x.kind() == Kind::Orbit).unwrap();
