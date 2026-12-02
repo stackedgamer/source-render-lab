@@ -591,6 +591,8 @@ bool BotsJoinT(int t, int ct)
 // on the bots' team, at its first spawn point: the bots are put on their runs
 // at once, so where they spawn doesn't matter. The runners are the replays
 // the runner copied before launching (data/render.replay, render2.replay, ...).
+// Maps made for other games (Momentum's bhop_pyle) have no team spawn points
+// at all, only info_player_start: the bots' spawn points go there.
 void SpawnPointsForRunners()
 {
 	int runners = 1;
@@ -610,14 +612,16 @@ void SpawnPointsForRunners()
 	int have = joinT ? t : ct;
 	if (runners > have)
 	{
-		int added = AddSpawnPoints(joinT ? "info_player_terrorist" : "info_player_counterterrorist", runners - have);
+		char team[32];
+		strcopy(team, sizeof(team), joinT ? "info_player_terrorist" : "info_player_counterterrorist");
+		int added = AddSpawnPoints(team, have > 0 ? team : "info_player_start", runners - have);
 		PrintToServer("[srl_replay] %d runners: added %d spawn points to the %d on %s", runners, added, have, joinT ? "T" : "CT");
 	}
 }
 
-int AddSpawnPoints(const char[] classname, int n)
+int AddSpawnPoints(const char[] classname, const char[] at, int n)
 {
-	int first = FindEntityByClassname(-1, classname);
+	int first = FindEntityByClassname(-1, at);
 	if (first == -1)
 	{
 		return 0;
