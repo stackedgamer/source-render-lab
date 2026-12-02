@@ -3,12 +3,13 @@
 use crate::error::{Kind, RenderError, Result};
 use crate::events::{FileInfo, InputKind};
 use crate::game::encoder::capture_args;
-use crate::game::install::{find_install, find_map, tool, wait_for_no_game};
+use crate::game::install::{find_install, find_map, map_file, tool, wait_for_no_game};
 use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch};
 use crate::game::mux::mux;
 use crate::game::profile::MOMENTUM;
 use crate::game::video::{detail_command, momentum_levels};
 use crate::momentum::file;
+use crate::momentum::volumetrics::map_shows_volumetrics;
 use crate::overlay::data::Track;
 use crate::overlay::feed::Feeds;
 use crate::session::Session;
@@ -162,8 +163,9 @@ pub(crate) fn clock_rate(fps: u32, samples: u32) -> (f64, f64) {
 
 /// The player's own picture settings at the highest levels (`video::momentum_levels`),
 /// and their Panorama storage (without it the first launch shows the legal
-/// consent dialog), copied into our folder before each launch.
-pub(crate) fn copy_player_settings(game_dir: &Path) -> Result<()> {
+/// consent dialog), copied into our folder before each launch. Volumetrics
+/// off where the map has none (`volumetrics.rs`): the same picture, faster.
+pub(crate) fn copy_player_settings(game_dir: &Path, volumetrics: bool) -> Result<()> {
     let real = find_install(&MOMENTUM)?.join(MOMENTUM.folder);
     for f in ["cfg/video.txt", "panorama_storage.db"] {
         if real.join(f).is_file() {
@@ -171,7 +173,7 @@ pub(crate) fn copy_player_settings(game_dir: &Path) -> Result<()> {
                 .map_err(|e| RenderError::io(Kind::Game, "copying the game's settings", e))?;
         }
     }
-    momentum_levels(&game_dir.join("cfg/video.txt"));
+    momentum_levels(&game_dir.join("cfg/video.txt"), volumetrics);
     Ok(())
 }
 
@@ -264,7 +266,9 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     std::fs::create_dir_all(game_dir.join("momtv")).map_err(io("the game folder"))?;
     std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
     std::fs::copy(&plan.input, game_dir.join("momtv").join("render.mtv")).map_err(io("copying the replay"))?;
-    copy_player_settings(&game_dir)?;
+    let map = map_file(&s.lab, &MOMENTUM, &plan.header.map);
+    let volumetrics = map.as_deref().is_none_or(map_shows_volumetrics);
+    copy_player_settings(&game_dir, volumetrics)?;
     let _ = std::fs::remove_file(&start_file);
     let _ = std::fs::remove_file(&clock_file);
     // Sound timing tests (SRL_TEST_BEEPS=<video frames>): a beep

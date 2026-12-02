@@ -528,6 +528,10 @@ static int g_timing = -1;
 static double g_work_ms[TIMING_SLOTS], g_present_ms[TIMING_SLOTS];
 static uint64_t g_timing_n[TIMING_SLOTS];
 static double g_last_end;
+// The same split every 60 video frames, printed as it goes: Strata games are
+// killed at the end, so they never reach timing_report.
+static double g_win_ms[4], g_win_start;
+static uint64_t g_win_n[2];
 
 #ifdef _WIN32
 static double mono_ms(void)
@@ -560,6 +564,25 @@ static void timing_frame(double start, double end)
 			g_work_ms[i] += start - g_last_end;
 			g_present_ms[i] += end - start;
 			g_timing_n[i]++;
+		}
+		// The window: the blended frames, then the last of a cycle (the long one with frame skipping).
+		int last = i == cycle - 1;
+		g_win_ms[last * 2] += start - g_last_end;
+		g_win_ms[last * 2 + 1] += end - start;
+		g_win_n[last]++;
+		uint64_t video = (g_frames - (uint64_t)from) / cycle;
+		if (last && (video + 1) % 60 == 0)
+		{
+			if (g_win_start > 0.0 && g_win_n[0] && g_win_n[1])
+				fprintf(stderr,
+					"[srl_clock] timing to video frame %llu: %.2f ms a video frame; blended frames game %.3f + Present %.3f ms, last frame game %.3f + Present %.3f ms\n",
+					(unsigned long long)video + 1, (end - g_win_start) / (double)g_win_n[1],
+					g_win_ms[0] / (double)g_win_n[0], g_win_ms[1] / (double)g_win_n[0],
+					g_win_ms[2] / (double)g_win_n[1], g_win_ms[3] / (double)g_win_n[1]);
+			fflush(stderr);  // Windows buffers it, and the game is killed
+			memset(g_win_ms, 0, sizeof g_win_ms);
+			memset(g_win_n, 0, sizeof g_win_n);
+			g_win_start = end;
 		}
 	}
 	g_last_end = end;
