@@ -196,7 +196,7 @@ export component SettingsColumn inherits Rectangle {
                     // In WEAPONS' order (settings.rs).
                     SettingRow {
                         label: "Weapon";
-                        help: !AppState.css-replay ? "Demos show what the player held" : AppState.settings.weapon == 0 ? "A knife, never swung" : "Held only, never fired";
+                        help: !AppState.css-replay ? "Demos show what the player held" : AppState.settings.weapon == 0 ? "A knife, never swung" : AppState.settings.weapon-fire ? "Held and fired as recorded" : "Held only, never fired";
                         changed: AppState.ch(31); reset => { AppState.reset-field(31); }
                         Picker {
                             y: (Theme.row-h - self.height) / 2;
@@ -206,6 +206,18 @@ export component SettingsColumn inherits Rectangle {
                             items: ["As now (knife)", "Knife", "USP", "Glock", "Desert Eagle", "P228", "Dual Elites", "Five-SeveN", "M4A1", "AK-47", "AWP", "Scout", "MP5", "P90"];
                             current: AppState.settings.weapon;
                             picked(i) => { if AppState.css-replay { AppState.settings.weapon = i; AppState.edited(); } }
+                        }
+                    }
+                    // Only with a weapon given: the bot's own knife never swings.
+                    SettingRow {
+                        label: "Fire as recorded";
+                        help: !AppState.css-replay ? "Demos show what the player did" : AppState.settings.weapon == 0 ? "Pick a weapon first" : AppState.settings.weapon-fire ? "Shots, reloads, silencer: for shoot boosters" : "Off: some runs hold attack all the way";
+                        changed: AppState.ch(41); reset => { AppState.reset-field(41); }
+                        Toggle {
+                            y: (Theme.row-h - self.height) / 2;
+                            locked: !AppState.css-replay || AppState.settings.weapon == 0;
+                            on: AppState.settings.weapon-fire && AppState.settings.weapon != 0;
+                            toggled => { AppState.settings.weapon-fire = !AppState.settings.weapon-fire; AppState.edited(); }
                         }
                     }
                     // Shares Weapon's reset (the body); the list and custom models on its page (model_page.slint).

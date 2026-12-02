@@ -72,6 +72,7 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 "hdr" => s.hdr = !s.hdr,
                 "map_sound" => s.map_sound = !s.map_sound,
                 "fall_damage" => s.fall_damage = !s.fall_damage,
+                "weapon_fire" => s.weapon_fire = !s.weapon_fire,
                 "ghost_sound" => s.ghost_sound = !s.ghost_sound,
                 "ghost_vanish" => s.ghost_vanish = !s.ghost_vanish,
                 "trails" => s.trails = !s.trails,

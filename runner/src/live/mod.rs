@@ -290,13 +290,20 @@ fn live(
         s.say(format!("the demo is on tick {}", p.start));
     }
     emit(Event::Ready { map: clip.track_map(), length: clip.length, tickrate: clip.rate() });
+    let opened = Instant::now();
+    slow_log(s, &format!("--- the viewfinder opened on {}", clip.track_map()));
     while game.running() {
         s.check_stop()?;
         // Scrubbing sends many seeks: only the newest counts.
         let mut cmds: Vec<Command> = rx.try_iter().collect();
-        // So does dragging a runner's lane: only the newest line-up.
-        let kinds: [fn(&Command) -> bool; 2] =
-            [|c| matches!(c, Command::Seek { .. }), |c| matches!(c, Command::LineUp(_))];
+        // So does dragging a runner's lane: only the newest line-up. And dragging a shot or a freeze
+        // sends the whole path at every step (each a few MB written and read back by the game): only
+        // the newest, or a drag queues up a minute of them ahead of Play and Stop.
+        let kinds: [fn(&Command) -> bool; 3] = [
+            |c| matches!(c, Command::Seek { .. }),
+            |c| matches!(c, Command::LineUp(_)),
+            |c| matches!(c, Command::Shots { .. }),
+        ];
         for newest in kinds {
             if let Some(last) = cmds.iter().rposition(newest) {
                 let mut i = 0;
@@ -306,13 +313,48 @@ fn live(
                 });
             }
         }
+        let (n, batch) = (cmds.len(), Instant::now());
         for c in cmds {
+            let (what, t0) = (brief(&c), Instant::now());
             command(s, clip, clock, &mut st, &files, c, emit)?;
+            slow_note(s, &what, t0.elapsed(), opened.elapsed());
+        }
+        if n > 1 {
+            slow_note(s, &format!("{n} commands in a row"), batch.elapsed(), opened.elapsed());
         }
         heard(s, clip, clock, &mut st, emit)?;
         std::thread::sleep(Duration::from_millis(4));
     }
     Err(RenderError::new(Kind::Game, "the game was closed"))
+}
+
+/// A command in a few words for the slow-command log: its kind and times, not its shots.
+fn brief(c: &Command) -> String {
+    match c {
+        Command::Seek { at, into } => format!("seek {at:.3} ({into:.2} into a freeze)"),
+        Command::Shots { at, into, .. } => format!("shots at {at:.3} ({into:.2} into a freeze)"),
+        Command::Preview { from, into, to, back, .. } => {
+            format!("preview {from:.3} ({into:.2} into a freeze) to {to:.3}, back to {back:.3}")
+        }
+        other => format!("{other:?}").chars().take_while(|c| c.is_alphanumeric()).collect(),
+    }
+}
+
+/// Commands that held the viewfinder for over a second (the app's Stop waits behind them), kept across
+/// sessions in out/live-slow.log: the game's own log is rewritten each time it opens.
+fn slow_note(s: &mut Session, what: &str, took: Duration, since_open: Duration) {
+    if took >= Duration::from_secs(1) {
+        slow_log(s, &format!("{:.1} s in: {what} took {:.1} s", since_open.as_secs_f64(), took.as_secs_f64()));
+    }
+}
+
+fn slow_log(s: &mut Session, line: &str) {
+    s.say(line);
+    use std::io::Write;
+    let path = s.lab.out_dir().join("live-slow.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 fn seek(s: &mut Session, clip: &Clip, clock: &mut Clock, st: &mut State, t: f64) -> Result<()> {

@@ -49,6 +49,7 @@ export struct Settings {
     bounce: bool,            // bounced light: lit surfaces tint nearby ones with their colour (the capture layer)
     bounce-strength: float,  // the runner's bounce_light (0.25-4)
     weapon: int,             // CS:S replays: what the player holds, an index into WEAPONS (settings.rs); 0 the bot's knife
+    weapon-fire: bool,       // CS:S replays with a weapon: attack and reload as recorded (the runner's weapon_fire; shoot boosters)
     fall-damage: bool,       // replays: hard landings play the fall-damage sound (the runner's fall_damage_sound)
     map-sound: bool,         // replays: the map's own sound under the footsteps (the runner's map_sound)
     ghost-alpha: int,        // a race: how solid the others are drawn, 0-255 (the runner's ghost_alpha; 100 see-through)

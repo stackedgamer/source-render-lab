@@ -52,6 +52,7 @@ pub(crate) fn step(ui: &AppWindow, arg: &str) {
         "hold" => s.invoke_set_hold(at(0) as i32),
         "rehold" => s.invoke_change_hold(at(0) as i32),
         "key" => s.invoke_set_key(),
+        "input" => super::live::input(ui, at(0) as u32, at(1) as i32, at(2) as i32),
         "view" => s.invoke_set_view(at(0) as i32),
         "preview" => s.invoke_preview(),
         "state" => eprintln!("test: camera {}", super::live::state()),

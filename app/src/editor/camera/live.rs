@@ -392,6 +392,11 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
 
 /// A race's runner nudged, or the race lined up again (its start changed): the game lines them up as the
 /// lanes show at the paused moment (it skips one that changes nothing).
+/// Test input to the game window, as `srl-render live`'s `input` line (SDL's event types, `srl_clock_fly.h`).
+pub(super) fn input(ui: &AppWindow, kind: u32, a: i32, b: i32) {
+    send(ui, Cmd::Input(kind, a, b));
+}
+
 pub(super) fn line_up(ui: &AppWindow) {
     if !ready() {
         return;
