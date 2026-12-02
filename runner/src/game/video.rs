@@ -148,11 +148,16 @@ fn set_value(text: &str, key: &str, value: &str) -> String {
 }
 
 /// Momentum's video.txt (copied from the player's) with the highest levels.
-pub fn momentum_levels(video_txt: &Path) {
+pub fn momentum_levels(video_txt: &Path, volumetrics: bool) {
     let Ok(mut text) = std::fs::read_to_string(video_txt) else { return };
     for (k, v) in MOMENTUM_LEVELS {
         // The player's own choice (setting.) wins over what the game detected (setauto.).
         text = set_value(&text, &format!("setting.{k}"), v);
+    }
+    // Without volumetrics in the map their level changes nothing but the time
+    // each frame takes; with them it stays the player's.
+    if !volumetrics {
+        text = set_value(&text, "setting.volumetrics_quality_level", "0");
     }
     let _ = std::fs::write(video_txt, text);
 }
@@ -179,6 +184,19 @@ pub fn display_commands(s: &Settings) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn momentum_volumetrics_off_only_when_asked() {
+        let f = std::env::temp_dir().join(format!("srl-video-{}.txt", std::process::id()));
+        let player = "\"config\"\n{\n\t\"setauto.volumetrics_quality_level\"\t\t\"3\"\n}\n";
+        std::fs::write(&f, player).unwrap();
+        momentum_levels(&f, true);
+        assert!(!std::fs::read_to_string(&f).unwrap().contains("setting.volumetrics_quality_level"));
+        std::fs::write(&f, player).unwrap();
+        momentum_levels(&f, false);
+        assert!(std::fs::read_to_string(&f).unwrap().contains("\t\"setting.volumetrics_quality_level\"\t\t\"0\"\n"));
+        let _ = std::fs::remove_file(&f);
+    }
 
     #[test]
     fn sets_or_adds_values() {

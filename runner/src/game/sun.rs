@@ -1,5 +1,6 @@
 // The map's sun, for the light shafts: the light_environment entity in the BSP's entity lump (its direction and colour).
 
+use crate::game::map_entities::{key, read, Entity};
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -12,47 +13,7 @@ pub struct Sun {
 
 /// The sun of the map in `bsp`, None if the map has none or can't be read.
 pub fn map_sun(bsp: &Path) -> Option<Sun> {
-    let b = std::fs::read(bsp).ok()?;
-    let at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
-    // The header: "VBSP", the version, then lump 0 (the entities) as offset and length.
-    if b.get(0..4)? != b"VBSP" {
-        return None;
-    }
-    let (offset, length) = (at(8)?, at(12)?);
-    let text = String::from_utf8_lossy(b.get(offset..offset.checked_add(length)?)?).into_owned();
-    entities(&text).into_iter().find(|e| key(e, "classname") == Some("light_environment")).and_then(|e| sun_of(&e))
-}
-
-type Entity = Vec<(String, String)>;
-
-fn key<'a>(e: &'a Entity, k: &str) -> Option<&'a str> {
-    e.iter().find(|(a, _)| a.eq_ignore_ascii_case(k)).map(|(_, v)| v.as_str())
-}
-
-/// `{ "key" "value" ... }` blocks.
-fn entities(text: &str) -> Vec<Entity> {
-    let mut all = vec![];
-    let mut current: Option<Entity> = None;
-    let mut quoted = text.split('"');
-    let mut pending: Option<String> = None;
-    // Outside quotes only braces matter; inside, keys and values alternate.
-    while let Some(outside) = quoted.next() {
-        for c in outside.chars() {
-            match c {
-                '{' => current = Some(vec![]),
-                '}' => all.extend(current.take()),
-                _ => {}
-            }
-        }
-        let Some(inside) = quoted.next() else { break };
-        if let Some(e) = current.as_mut() {
-            match pending.take() {
-                Some(k) => e.push((k, inside.to_string())),
-                None => pending = Some(inside.to_string()),
-            }
-        }
-    }
-    all
+    read(bsp)?.into_iter().find(|e| key(e, "classname") == Some("light_environment")).and_then(|e| sun_of(&e))
 }
 
 fn numbers(v: &str) -> Vec<f64> {
@@ -83,6 +44,7 @@ fn sun_of(e: &Entity) -> Option<Sun> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::map_entities::entities;
 
     fn parse(text: &str) -> Option<Sun> {
         entities(text).into_iter().find(|e| key(e, "classname") == Some("light_environment")).and_then(|e| sun_of(&e))

@@ -41,6 +41,9 @@
 // layer is loaded from inside DXVK's Direct3DCreate9, too late to wrap it, so
 // the end of each frame is taken from the game's own IShaderDevice::Present
 // (shaderapivk.dll, vtable slot 9), which calls the D3D9 device's Present.
+// Strata (Momentum) on Windows runs on DXVK only because the runner loads it
+// into the game, then this library, before the game starts: so this library
+// wraps DXVK's CreateDXGIFactory1 as it loads (srl_clock_strata_win.h).
 // The Windows-only code is in srl_clock_win.h.
 //
 // Frame skipping: with SRL_CAPTURE_BLUR_MULT = N and K = round(N x exposure)
@@ -221,7 +224,6 @@ static void init_settings(void)
 	const char *fr = getenv("SRL_CAPTURE_FRAMES");
 	long long fv = fr ? atoll(fr) : 0;
 	g_frames_wanted = fv > 0 ? (uint64_t)fv : 0;
-#ifndef _WIN32
 	const char *kf = getenv("SRL_CLOCK_KEY_FRAMES");
 	for (char *end; kf && *kf && g_own_frametime && g_key_count < MAX_KEYS; kf = *end ? end + 1 : end)
 	{
@@ -233,6 +235,10 @@ static void init_settings(void)
 	g_record_mark = getenv("SRL_CLOCK_RECORD_MARK");
 	if (g_record_mark && !*g_record_mark)
 		g_record_mark = NULL;
+	const char *be = getenv("SRL_CLOCK_BEEP_EVERY");
+	g_beep_every = be && atoll(be) > 0 ? (uint64_t)atoll(be) : 0;
+	const char *fps = getenv("SRL_CAPTURE_FPS");
+	g_fps = fps ? atof(fps) : 0;
 	g_audio_out = getenv("SRL_CLOCK_AUDIO_OUT");
 	if (g_audio_out && !*g_audio_out)
 		g_audio_out = NULL;
@@ -241,11 +247,6 @@ static void init_settings(void)
 		g_audio_scale = atof(as);
 	const char *ask = getenv("SRL_CLOCK_AUDIO_SKIP");
 	g_audio_skip = ask && atof(ask) > 0 ? atof(ask) : 0;
-	const char *be = getenv("SRL_CLOCK_BEEP_EVERY");
-	g_beep_every = be && atoll(be) > 0 ? (uint64_t)atoll(be) : 0;
-	const char *fps = getenv("SRL_CAPTURE_FPS");
-	g_fps = fps ? atof(fps) : 0;
-#endif
 	if (!g_own_frametime)
 		speed_load(getenv("SRL_CLOCK_SPEED"));
 }
@@ -296,9 +297,10 @@ static atomic_int g_mark_seen;        // the game has opened the record mark
 
 #include "srl_clock_slots.h"
 #include "srl_clock_view.h"
+#include "srl_clock_audio.h"
 #ifndef _WIN32
 #include "srl_clock_cue.h"
-#include "srl_clock_audio.h"
+#include "srl_clock_audio_sdl.h"
 #include "srl_clock_screen.h"
 #endif
 
@@ -418,9 +420,7 @@ static void frame_end(void)
 			(unsigned long long)atomic_load(&g_steps_done), skip ? "; frame skipping on" : "");
 	}
 
-#ifndef _WIN32
 	audio_frame(steps_ended, from >= 0);
-#endif
 
 	// Steps for the next frame: with frame skipping, the frame after the last
 	// blended one covers the rest of the video frame's time.
@@ -528,6 +528,10 @@ static int g_timing = -1;
 static double g_work_ms[TIMING_SLOTS], g_present_ms[TIMING_SLOTS];
 static uint64_t g_timing_n[TIMING_SLOTS];
 static double g_last_end;
+// The same split every 60 video frames, printed as it goes: Strata games are
+// killed at the end, so they never reach timing_report.
+static double g_win_ms[4], g_win_start;
+static uint64_t g_win_n[2];
 
 #ifdef _WIN32
 static double mono_ms(void)
@@ -560,6 +564,25 @@ static void timing_frame(double start, double end)
 			g_work_ms[i] += start - g_last_end;
 			g_present_ms[i] += end - start;
 			g_timing_n[i]++;
+		}
+		// The window: the blended frames, then the last of a cycle (the long one with frame skipping).
+		int last = i == cycle - 1;
+		g_win_ms[last * 2] += start - g_last_end;
+		g_win_ms[last * 2 + 1] += end - start;
+		g_win_n[last]++;
+		uint64_t video = (g_frames - (uint64_t)from) / cycle;
+		if (last && (video + 1) % 60 == 0)
+		{
+			if (g_win_start > 0.0 && g_win_n[0] && g_win_n[1])
+				fprintf(stderr,
+					"[srl_clock] timing to video frame %llu: %.2f ms a video frame; blended frames game %.3f + Present %.3f ms, last frame game %.3f + Present %.3f ms\n",
+					(unsigned long long)video + 1, (end - g_win_start) / (double)g_win_n[1],
+					g_win_ms[0] / (double)g_win_n[0], g_win_ms[1] / (double)g_win_n[0],
+					g_win_ms[2] / (double)g_win_n[1], g_win_ms[3] / (double)g_win_n[1]);
+			fflush(stderr);  // Windows buffers it, and the game is killed
+			memset(g_win_ms, 0, sizeof g_win_ms);
+			memset(g_win_n, 0, sizeof g_win_n);
+			g_win_start = end;
 		}
 	}
 	g_last_end = end;
@@ -759,96 +782,7 @@ __attribute__((constructor)) static void no_core_dump(void)
 	if (v && strcmp(v, "1") == 0)
 		prctl(PR_SET_DUMPABLE, 0);
 }
-// Strata's renderer draws with D3D11 through DXVK and presents through a DXGI
-// swap chain made by the factory from CreateDXGIFactory1. DXVK's factory and
-// swap chain each have one vtable for all their interface versions.
-
-typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } Guid;
-static const Guid IID_SWAP_CHAIN1 = {0x790a45f7, 0x0d42, 0x4876, {0x98, 0x3a, 0x0a, 0x55, 0xcf, 0xe6, 0xf4, 0xaa}};
-static const Guid IID_FACTORY2 = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
-#define DXGI_PRESENT_TEST 1u  // checks the window; presents nothing
-
-typedef long (*QueryInterfaceFn)(void *, const Guid *, void **);
-typedef unsigned long (*ReleaseFn)(void *);
-typedef long (*SwapPresentFn)(void *, unsigned, unsigned);
-typedef long (*SwapPresent1Fn)(void *, unsigned, unsigned, const void *);
-typedef long (*CreateSwapChainFn)(void *, void *, void *, void **);
-typedef long (*CreateSwapChainForHwndFn)(void *, void *, void *, const void *, const void *, void *, void **);
-
-static SwapPresentFn real_swap_present;
-static SwapPresent1Fn real_swap_present1;
-static CreateSwapChainFn real_create_swap_chain;
-static CreateSwapChainForHwndFn real_create_swap_chain_hwnd;
-
-// The object as another of its interfaces (QueryInterface is slot 0, Release 2).
-static void *query(void *obj, const Guid *iid)
-{
-	void *out = NULL;
-	if (((QueryInterfaceFn)(*(void ***)obj)[0])(obj, iid, &out) < 0)
-		return NULL;
-	((ReleaseFn)(*(void ***)out)[2])(out);  // the caller keeps its own reference
-	return out;
-}
-
-static long hook_swap_present(void *sc, unsigned sync, unsigned flags)
-{
-	double t0 = present_start();
-	long r = real_swap_present(sc, sync, flags);
-	if (!(flags & DXGI_PRESENT_TEST))
-		present_done(t0, "IDXGISwapChain::Present");
-	return r;
-}
-
-static long hook_swap_present1(void *sc, unsigned sync, unsigned flags, const void *params)
-{
-	double t0 = present_start();
-	long r = real_swap_present1(sc, sync, flags, params);
-	if (!(flags & DXGI_PRESENT_TEST))
-		present_done(t0, "IDXGISwapChain1::Present1");
-	return r;
-}
-
-// IDXGISwapChain: Present is slot 8; IDXGISwapChain1: Present1 is 22.
-static void hook_swap_chain(void *sc)
-{
-	void *old = patch(sc, 8, (void *)hook_swap_present);
-	if (old)
-		real_swap_present = (SwapPresentFn)old;
-	void *sc1 = query(sc, &IID_SWAP_CHAIN1);
-	if (sc1 && (old = patch(sc1, 22, (void *)hook_swap_present1)))
-		real_swap_present1 = (SwapPresent1Fn)old;
-	fprintf(stderr, "[srl_clock] hooked the DXGI swap chain's Present\n");
-}
-
-static long hook_create_swap_chain(void *f, void *dev, void *desc, void **sc)
-{
-	long r = real_create_swap_chain(f, dev, desc, sc);
-	if (r >= 0 && sc && *sc)
-		hook_swap_chain(*sc);
-	return r;
-}
-
-static long hook_create_swap_chain_hwnd(void *f, void *dev, void *wnd, const void *desc, const void *fs, void *out, void **sc)
-{
-	long r = real_create_swap_chain_hwnd(f, dev, wnd, desc, fs, out, sc);
-	if (r >= 0 && sc && *sc)
-		hook_swap_chain(*sc);
-	return r;
-}
-
-// IDXGIFactory: CreateSwapChain is slot 10; IDXGIFactory2: CreateSwapChainForHwnd is 15.
-static void hook_factory(void *f)
-{
-	init_settings();
-	if (g_rate <= 0.0 || !f)
-		return;
-	void *old = patch(f, 10, (void *)hook_create_swap_chain);
-	if (old)
-		real_create_swap_chain = (CreateSwapChainFn)old;
-	void *f2 = query(f, &IID_FACTORY2);
-	if (f2 && (old = patch(f2, 15, (void *)hook_create_swap_chain_hwnd)))
-		real_create_swap_chain_hwnd = (CreateSwapChainForHwndFn)old;
-}
+#include "srl_clock_dxgi.h"
 
 __attribute__((visibility("default"))) long CreateDXGIFactory1(const void *iid, void **out)
 {

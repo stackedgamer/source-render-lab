@@ -9,7 +9,8 @@
 //      GetProcAddress get them as well: what LD_PRELOAD does on Linux;
 //   3. hooks the game's IShaderDevice::Present (vtable slot 9 of shaderapivk's
 //      "ShaderDevice001"), which the material system calls on the main thread
-//      at the end of every frame and which calls the D3D9 device's Present.
+//      at the end of every frame and which calls the D3D9 device's Present;
+//      Strata (Momentum) instead: srl_clock_strata_win.h.
 // Nothing outside this process and nothing on disk is touched.
 
 #include <psapi.h>
@@ -219,6 +220,8 @@ static int hook_shader_device(void)
 }
 
 #include "srl_clock_screen.h"
+#include "srl_clock_strata_win.h"
+#include "srl_clock_dsound_win.h"
 
 // Called by the capture layer when the game creates its Vulkan instance.
 // Returns 1 if the clock is installed.
@@ -229,9 +232,7 @@ EXPORT int srl_clock_install(void)
 		return done > 0;
 	done = -1;
 	// Same rule as the layer: never inside a game that wasn't started with -insecure.
-	const char *cl = GetCommandLineA();
-	const char *p = strstr(cl, "-insecure");
-	if (!p || (p[9] != ' ' && p[9] != '\0') || (p != cl && p[-1] != ' '))
+	if (!started_insecure_win())
 	{
 		fprintf(stderr, "[srl_clock] refusing: the process wasn't started with -insecure\n");
 		return 0;
@@ -239,6 +240,8 @@ EXPORT int srl_clock_install(void)
 	init_settings();
 	if (g_rate <= 0.0)
 		return 0;
+	// Unbuffered: a game that is killed (Momentum) would lose what's buffered.
+	setvbuf(stderr, NULL, _IONBF, 0);
 	HMODULE t0 = GetModuleHandleA("tier0.dll");
 	if (!t0)
 	{
@@ -249,7 +252,10 @@ EXPORT int srl_clock_install(void)
 	HMODULE t0s = GetModuleHandleA("tier0_s64.dll");
 	if (t0s)
 		redirect_tier0(t0s);
-	if (!real_float || !real_ms || !real_us || !hook_shader_device())
+	if (!real_float || !real_ms || !real_us)
+		return 0;
+	// Strata (Momentum): its frames end at the DXGI swap chain's Present (srl_clock_strata_win.h).
+	if (GetModuleHandleA("shaderapidx11.dll") ? !hook_strata() : !hook_shader_device())
 		return 0;
 	screen_redirect();
 	atexit(timing_report);

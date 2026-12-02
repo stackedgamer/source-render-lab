@@ -18,8 +18,9 @@ pub struct Profile {
     pub install_env: &'static str,
     exe_linux: &'static str,
     exe_windows: &'static str,
-    /// Linux: the program's folder under the install ("" for the install itself).
+    /// The program's folder under the install ("" for the install itself).
     exe_dir_linux: &'static str,
+    exe_dir_windows: &'static str,
     pub app_id: &'static str,
     /// Linux: the install's start script, or None to start the program
     /// directly (TF2's tf.sh refuses to run outside Steam's sniper container;
@@ -68,6 +69,7 @@ pub const CSS: Profile = Profile {
     exe_windows: "cstrike_win64.exe",
     app_id: "240",
     exe_dir_linux: "",
+    exe_dir_windows: "",
     linux_script: Some("./cstrike.sh"),
     player_resource: "CCSPlayerResource",
     player: "CCSPlayer",
@@ -89,6 +91,7 @@ pub const TF2: Profile = Profile {
     exe_windows: "tf_win64.exe",
     app_id: "440",
     exe_dir_linux: "",
+    exe_dir_windows: "",
     linux_script: None,
     player_resource: "CTFPlayerResource",
     player: "CTFPlayer",
@@ -118,6 +121,7 @@ pub const DODS: Profile = Profile {
     exe_windows: "dod_win64.exe",
     app_id: "300",
     exe_dir_linux: "",
+    exe_dir_windows: "",
     linux_script: None,
     player_resource: "CDODPlayerResource",
     player: "CDODPlayer",
@@ -141,6 +145,7 @@ pub const HL2DM: Profile = Profile {
     exe_windows: "hl2mp_win64.exe",
     app_id: "320",
     exe_dir_linux: "",
+    exe_dir_windows: "",
     linux_script: None,
     player_resource: "CPlayerResource",
     player: "CHL2MP_Player",
@@ -163,6 +168,7 @@ pub const MOMENTUM: Profile = Profile {
     exe_linux: "momentum",
     exe_windows: "momentum.exe",
     exe_dir_linux: "bin/linux64",
+    exe_dir_windows: "bin/win64",
     app_id: "1802710",
     linux_script: None,
     player_resource: "",
@@ -186,10 +192,10 @@ impl Profile {
         }
     }
 
-    /// The program under the install (Linux: in its folder there).
+    /// The program under the install, in its folder there.
     pub fn exe_path(&self) -> PathBuf {
         if cfg!(windows) {
-            PathBuf::from(self.exe_windows)
+            Path::new(self.exe_dir_windows).join(self.exe_windows)
         } else {
             Path::new(self.exe_dir_linux).join(self.exe_linux)
         }

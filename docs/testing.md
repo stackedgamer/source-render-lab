@@ -15,7 +15,7 @@ Camera, movement and world must match; the first-person weapon's animation may v
 
 ## Measuring speed
 - Only on a quiet machine (check `uptime`) with the game window left alone; background load once halved the numbers, and a covered window can be throttled.
-- The capture layer logs its own recording speed (`done: N frames in S s`) and the card's time per video frame by step (blending, effects, the picture, the copy out; `stage_time.rs`); `SRL_CLOCK_TIMING=1` splits a game frame's time; `measure/bench.sh` plays a replay without recording.
+- The capture layer logs its own recording speed (`done: N frames in S s`) and the card's time per video frame by step (blending, effects, the picture, the copy out; `stage_time.rs`); `SRL_CLOCK_TIMING=1` splits a game frame's time (the game's work against Present), also as a line every 60 video frames (Strata games are killed, so they never print the report at exit); `measure/bench.sh` plays a replay without recording.
 - `perf` may be closed to normal users (`kernel.perf_event_paranoid` above 2: `sudo sysctl kernel.perf_event_paranoid=2`, until a reboot); the game's libraries carry few symbols: `measure/perf_names.py` names their functions by the profiling labels they use (record with `perf record -g -p <pid>`). Without it, gdb stack samples (`LD_PRELOAD=measure/ptracer.so`, then `measure/pmp_report.py`). The game's VProf commands exist but print nothing.
 
 ## Gotchas

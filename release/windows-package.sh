@@ -2,7 +2,7 @@
 # Puts together a Windows folder that runs as it is (docs/release.md): the
 # programs from windows-build.sh, the app at its top where people look, the
 # CS:S game folder (our config, Metamod, SourceMod, srl_tickrate, srl_replay),
-# ffmpeg, the readme, guide and licences. Zips it.
+# ffmpeg, DXVK for Momentum, the readme, guide and licences. Zips it.
 # --test adds what a test round on a Windows PC needs: the private test steps
 # and brief, the source as committed (the PC has no git), the test's replay,
 # demo and map, and anything named after --with.
@@ -18,9 +18,12 @@ bin="$w/target/x86_64-pc-windows-msvc/dist"
 # Our own ffmpeg build (ffmpeg-build.sh): ffmpeg and ffprobe share one copy of the libraries.
 ffmpeg="$w/dl/ffmpeg/srl-ffmpeg/bin"
 [ -f "$ffmpeg/ffmpeg.exe" ] || { echo "windows-package: no ffmpeg in $ffmpeg (release/ffmpeg-build.sh windows)"; exit 1; }
+# DXVK's Windows release, for Momentum (it draws with D3D11; docs/release.md): the version Momentum ships on Linux.
+dxvk_dir=downloads/dxvk-2.6.2
+[ -f "$here/$dxvk_dir/dxvk-2.6.2/x64/d3d11.dll" ] || { echo "windows-package: no DXVK in $dxvk_dir (docs/release.md)"; exit 1; }
 stage="$w/package/source-render-lab"
 rm -rf "$w/package"
-mkdir -p "$stage/clock" "$stage/capture/manifest/windows" "$stage/ffmpeg/bin" "$stage/out"
+mkdir -p "$stage/clock" "$stage/capture/manifest/windows" "$stage/ffmpeg/bin" "$stage/out" "$stage/dxvk"
 cd "$here"
 
 # The runner finds the folder from beside the programs (capture/manifest); the layer's manifest points at the top.
@@ -31,10 +34,11 @@ sed 's#"library_path": *"[^"]*"#"library_path": "..\\\\..\\\\..\\\\srl_capture_l
 # The libraries beside them, where Windows looks first.
 cp "$ffmpeg"/ffmpeg.exe "$ffmpeg"/ffprobe.exe "$ffmpeg"/*.dll "$stage/ffmpeg/bin/"
 cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
+cp "$dxvk_dir"/dxvk-2.6.2/x64/dxgi.dll "$dxvk_dir"/dxvk-2.6.2/x64/d3d11.dll "$dxvk_dir"/LICENSE "$stage/dxvk/"
 
-# The game folder: what git tracks, then the add-ons' Windows files (Linux's
+# The game folders (CS:S, Momentum): what git tracks, then the CS:S add-ons' Windows files (Linux's
 # .so, Metamod's own win64/ that bin/x64 copies, SourceMod's compiler and logs left out).
-git ls-files css/cstrike | while read -r f; do mkdir -p "$stage/$(dirname "$f")"; cp "$f" "$stage/$f"; done
+git ls-files css/cstrike momentum | while read -r f; do mkdir -p "$stage/$(dirname "$f")"; cp "$f" "$stage/$f"; done
 g=css/cstrike/addons
 mkdir -p "$stage/$g/srl_tickrate"
 cp "$bin/srl_tickrate.dll" "$stage/$g/srl_tickrate/"

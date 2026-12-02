@@ -3,12 +3,13 @@
 use crate::error::{Kind, RenderError, Result};
 use crate::events::{FileInfo, InputKind};
 use crate::game::encoder::capture_args;
-use crate::game::install::{find_install, find_map, tool, wait_for_no_game};
+use crate::game::install::{find_install, find_map, map_file, tool, wait_for_no_game};
 use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch};
 use crate::game::mux::mux;
 use crate::game::profile::MOMENTUM;
 use crate::game::video::{detail_command, momentum_levels};
 use crate::momentum::file;
+use crate::momentum::volumetrics::map_shows_volumetrics;
 use crate::overlay::data::Track;
 use crate::overlay::feed::Feeds;
 use crate::session::Session;
@@ -48,9 +49,10 @@ pub(crate) const BEEP: &str = "buttons/blip1.wav";
 const SOUND_MIXAHEAD: f64 = 0.4;
 
 /// How far ahead that is: the game's sound buffer, in engine seconds, measured
-/// with test beeps (352 ms at 24, 40 and 64 samples, within 2 ms).
+/// with test beeps. Linux (SDL): 352 ms at 24, 40 and 64 samples, within 2 ms.
+/// Windows (DirectSound, 14 blocks of 512 samples): 156 ms, within 1.5 ms.
 /// The clock leaves it out of the wav, so each sound starts on its frame.
-pub(crate) const SOUND_LATENCY: f64 = 0.352;
+pub(crate) const SOUND_LATENCY: f64 = if cfg!(windows) { 0.156 } else { 0.352 };
 
 #[derive(Clone, Debug)]
 pub struct MomPlan {
@@ -102,9 +104,6 @@ pub fn prepare(
     end: Option<f64>,
 ) -> Result<MomPlan> {
     let bad = |m: &str| RenderError::new(Kind::BadJob, format!("{m} (Momentum replays, for now)"));
-    if cfg!(windows) {
-        return Err(RenderError::new(Kind::Game, "Momentum renders only on Linux for now"));
-    }
     if settings.hash || settings.lossless {
         return Err(bad("no hash or lossless output"));
     }
@@ -164,8 +163,9 @@ pub(crate) fn clock_rate(fps: u32, samples: u32) -> (f64, f64) {
 
 /// The player's own picture settings at the highest levels (`video::momentum_levels`),
 /// and their Panorama storage (without it the first launch shows the legal
-/// consent dialog), copied into our folder before each launch.
-pub(crate) fn copy_player_settings(game_dir: &Path) -> Result<()> {
+/// consent dialog), copied into our folder before each launch. Volumetrics
+/// off where the map has none (`volumetrics.rs`): the same picture, faster.
+pub(crate) fn copy_player_settings(game_dir: &Path, volumetrics: bool) -> Result<()> {
     let real = find_install(&MOMENTUM)?.join(MOMENTUM.folder);
     for f in ["cfg/video.txt", "panorama_storage.db"] {
         if real.join(f).is_file() {
@@ -173,7 +173,7 @@ pub(crate) fn copy_player_settings(game_dir: &Path) -> Result<()> {
                 .map_err(|e| RenderError::io(Kind::Game, "copying the game's settings", e))?;
         }
     }
-    momentum_levels(&game_dir.join("cfg/video.txt"));
+    momentum_levels(&game_dir.join("cfg/video.txt"), volumetrics);
     Ok(())
 }
 
@@ -266,7 +266,9 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     std::fs::create_dir_all(game_dir.join("momtv")).map_err(io("the game folder"))?;
     std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
     std::fs::copy(&plan.input, game_dir.join("momtv").join("render.mtv")).map_err(io("copying the replay"))?;
-    copy_player_settings(&game_dir)?;
+    let map = map_file(&s.lab, &MOMENTUM, &plan.header.map);
+    let volumetrics = map.as_deref().is_none_or(map_shows_volumetrics);
+    copy_player_settings(&game_dir, volumetrics)?;
     let _ = std::fs::remove_file(&start_file);
     let _ = std::fs::remove_file(&clock_file);
     // Sound timing tests (SRL_TEST_BEEPS=<video frames>): a beep
@@ -304,20 +306,22 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
         ("SRL_CLOCK_NO_DUMP", "1".into()),
         ("SRL_CLOCK_KEY_FRAMES", KEY_FRAMES.map(|f| f.to_string()).join(",")),
         ("SRL_CLOCK_RECORD_MARK", MARK.into()),
-        // The game's sound in game time: the clock is its sound device.
-        ("SRL_CLOCK_AUDIO_OUT", wav.display().to_string()),
-        ("SRL_CLOCK_AUDIO_SCALE", num(timescale)),
-        ("SRL_CLOCK_AUDIO_SKIP", num(SOUND_LATENCY)),
     ] {
         env.insert(k.into(), v);
     }
+    sound_env(&mut env, &wav, timescale);
     if let Some(n) = beeps {
         env.insert("SRL_CLOCK_BEEP_EVERY".into(), n.to_string());
     }
     wait_for_no_game(s)?;
     let launch = Launch {
         game: &MOMENTUM,
-        args: vec!["+map".into(), plan.header.map.clone()],
+        // Windows: its sound through DirectSound, which the clock can take in
+        // game time (clock/srl_clock_dsound_win.h), not XAudio2.
+        args: [cfg!(windows).then(|| "-directsound".to_string()), Some("+map".into()), Some(plan.header.map.clone())]
+            .into_iter()
+            .flatten()
+            .collect(),
         log: Some(log),
         env: Some(env),
         size: Some((settings.width, settings.height)),
@@ -340,14 +344,27 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     }
     recorded?;
     s.say(format!("+{:.2}s recording finished", t_launch.elapsed().as_secs_f64()));
-    if !wav.is_file() {
-        return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
-    }
-    to_device_rate(s, &wav, timescale)?;
+    finish_sound(s, &wav, timescale)?;
     mux(s, &video, &wav, out, settings.audio_delay_ms)?;
     let files = [out.clone(), wav].into_iter().chain(feeds.finish(s)?).collect();
     s.say(format!("wrote {}", out.display()));
     Ok(Rendered { files, frames: plan.frames, encoder })
+}
+
+/// The clock's sound settings: it stands in for the game's sound device (Linux
+/// its SDL device, Windows its DirectSound buffer; clock/srl_clock_audio.h).
+pub(crate) fn sound_env(env: &mut std::collections::BTreeMap<String, String>, wav: &Path, timescale: f64) {
+    env.insert("SRL_CLOCK_AUDIO_OUT".into(), wav.display().to_string());
+    env.insert("SRL_CLOCK_AUDIO_SCALE".into(), num(timescale));
+    env.insert("SRL_CLOCK_AUDIO_SKIP".into(), num(SOUND_LATENCY));
+}
+
+/// The recorded wav, resampled to the device's rate.
+pub(crate) fn finish_sound(s: &mut Session, wav: &Path, timescale: f64) -> Result<()> {
+    if !wav.is_file() {
+        return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
+    }
+    to_device_rate(s, wav, timescale)
 }
 
 /// The clock leaves the game's sound latency out of the wav's start, so the

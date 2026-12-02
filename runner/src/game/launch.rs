@@ -158,9 +158,12 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
         ));
     }
     let install = find_install(game)?;
-    if game.strata && cfg!(windows) {
-        return Err(RenderError::new(Kind::Game, format!("{} renders only on Linux for now", game.name)));
-    }
+    // Windows: Strata draws with D3D11 itself; it runs from a mirror of its
+    // install with DXVK's two libraries beside the program, which Windows
+    // then loads instead of its own, so it draws through Vulkan, where the
+    // layer records (game/mirror.rs). The install itself is untouched.
+    let run_from =
+        if game.strata && cfg!(windows) { crate::game::mirror::with_dxvk(s, game, &install)? } else { install.clone() };
     if game.srl_tickrate {
         let missing: Vec<String> =
             Profile::plugin_files(cfg!(windows)).into_iter().filter(|f| !game_dir.join(f).is_file()).collect();
@@ -187,9 +190,13 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
     write_videoconfig(&game_dir, l.detail, l.msaa, l.hdr);
     crate::game::note_font::write(game.folder, &install, &game_dir);
     let mut cmd = if cfg!(windows) {
-        // -vulkan: the game's Vulkan renderer (DXVK, bin/x64/dxvk_d3d9.dll).
-        let mut c = Command::new(install.join(game.exe_path()));
-        c.arg("-game").arg(&game_dir).args(["-insecure", "-vulkan"]);
+        // -vulkan: the game's Vulkan renderer (DXVK, bin/x64/dxvk_d3d9.dll);
+        // Strata has none (DXVK is beside its program in the mirror).
+        let mut c = Command::new(run_from.join(game.exe_path()));
+        c.arg("-game").arg(&game_dir).arg("-insecure");
+        if !game.strata {
+            c.arg("-vulkan");
+        }
         c
     } else {
         let mut c = Command::new(game.linux_script.map_or_else(|| install.join(game.exe_path()), PathBuf::from));
@@ -230,6 +237,9 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
             cmd.env("DXVK_LOG_PATH", &out_dir);
         }
         cmd.env("VK_ADD_LAYER_PATH", lab.join("capture").join("manifest").join("windows"));
+        // No layer the system adds by itself: Steam's overlay drew its
+        // notices into the recorded frames (Momentum, 2026-12-02).
+        cmd.env("VK_LOADER_LAYERS_DISABLE", "~implicit~");
         // The layer loads the game-time clock, which hooks the engine itself
         // (Windows has no LD_PRELOAD; see clock/srl_clock_win.h).
         if clock {
@@ -309,7 +319,7 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
             // HDR applies when a map loads; the command line runs after autoexec.cfg.
             .args(["+mat_hdr_level", if l.hdr { "2" } else { "0" }]);
     }
-    cmd.args(&l.args).current_dir(&install);
+    cmd.args(&l.args).current_dir(&run_from);
     let _ = std::fs::create_dir_all(&out_dir);
     if let Some(log) = l.log {
         let f = File::create(log).map_err(|e| RenderError::io(Kind::Game, "the game's log", e))?;
@@ -503,6 +513,29 @@ impl Stall {
 /// Until the layer says the recording is done (finished_only: the encoder has
 /// exited too); returns the log's text. Reports progress about every 2 s while
 /// the engine's wav grows (seconds: the recording's length).
+/// Strata (no rcon, so nothing to ask): once the game-time clock is on, the
+/// key presses start the recording within seconds. A game that hasn't by
+/// RECORDING_DUE is stuck (a command a game update removed: playdemo in
+/// 0.10.10): the render stops, with the game's complaint.
+const RECORDING_DUE: Duration = Duration::from_secs(60);
+
+fn not_recording(game: &Game, text: &str, clock_on: &mut Option<Instant>) -> Result<()> {
+    if clock_on.is_none() && text.contains("[srl_clock] game-time clock on") {
+        *clock_on = Some(Instant::now());
+    }
+    if text.contains("[srl-capture] recording") || clock_on.is_none_or(|t| t.elapsed() < RECORDING_DUE) {
+        return Ok(());
+    }
+    let console =
+        String::from_utf8_lossy(&std::fs::read(game.dir.join("console.log")).unwrap_or_default()).into_owned();
+    let said: Vec<&str> = console.lines().rev().take(200).filter(|l| l.contains("Unknown command")).take(3).collect();
+    let why = if said.is_empty() { String::new() } else { format!("; the game said: {}", said.join(" / ")) };
+    Err(RenderError::new(
+        Kind::Game,
+        format!("the game didn't start the recording within {} s of its clock starting{why}", RECORDING_DUE.as_secs()),
+    ))
+}
+
 pub fn wait_for_capture(
     s: &mut Session,
     game: &mut Game,
@@ -512,6 +545,7 @@ pub fn wait_for_capture(
 ) -> Result<String> {
     let mut last: Option<Instant> = None;
     let mut stall = Stall::new();
+    let mut clock_on: Option<Instant> = None;
     let wav_dir = game.dir.clone();
     let read = || String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
     let ended =
@@ -531,6 +565,9 @@ pub fn wait_for_capture(
             return Err(RenderError::new(Kind::Game, "the game exited before the recording was done (see the log)"));
         }
         stall.check(game)?;
+        if game.strata {
+            not_recording(game, &text, &mut clock_on)?;
+        }
         if seconds > 0.0 && last.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
             if let Some(len) = find_any_case(&wav_dir, "srlmovie.wav").and_then(|w| std::fs::metadata(w).ok()) {
                 let done = (len.len().saturating_sub(44)) as f64 / WAV_BYTES_PER_SECOND / seconds;

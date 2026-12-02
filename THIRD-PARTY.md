@@ -9,6 +9,7 @@ Source Render Lab is GPL-3.0 ([LICENSE](LICENSE)). These are the other people's 
 | Built into it: dav1d, zlib | `ffmpeg/` | BSD-2-Clause; zlib licence. Source: code.videolan.org/videolan/dav1d, github.com/madler/zlib |
 | Built into it: nv-codec-headers, AMF headers, libvpl | `ffmpeg/` | MIT. Source: github.com/FFmpeg/nv-codec-headers, github.com/GPUOpen-LibrariesAndSDKs/AMF, github.com/intel/libvpl |
 | Built into it (Linux): stand-ins for libva and libdrm made by Implib.so | `ffmpeg/lib/` | MIT. Source: github.com/yugr/Implib.so, github.com/intel/libva, gitlab.freedesktop.org/mesa/drm |
+| DXVK 2.6.2 (Windows download): its `dxgi.dll` and `d3d11.dll`, loaded into Momentum Mod | `dxvk/` | zlib/libpng licence; `dxvk/LICENSE`. Source: github.com/doitsujin/dxvk |
 | Metamod:Source 1.12 | `css/cstrike/addons/metamod/` | zlib/libpng licence; source: github.com/alliedmodders/metamod-source |
 | SourceMod 1.12 | `css/cstrike/addons/sourcemod/` | GPL-3.0 with the SourceMod exception; `addons/sourcemod/LICENSE.txt`, `GPLv3.txt`. Source: github.com/alliedmodders/sourcemod |
 
