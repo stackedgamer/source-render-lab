@@ -6,3 +6,4 @@ pub mod frames;
 pub mod props;
 pub mod render;
 pub mod stream;
+mod volumetrics;
