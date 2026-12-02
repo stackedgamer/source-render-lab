@@ -6,7 +6,7 @@
 // (flips it), level <0-4>, samples <n>, exposure <x>, reset <field>, range
 // <start> <end> (the selected clip), render (Render all / Stop), quit.
 // SourceJump and maps: run <id or link> (the run box), map <n> (row n's
-// missing-map button), make-replay <n> (row n's Make a replay), rows (prints the queue). Momentum leaderboards (a
+// missing-map button), make-replay <n> (row n's Make a replay), copy-replay <n> <map> (an old replay's Make a copy), rows (prints the queue). Momentum leaderboards (a
 // map in the run box): mom [n] (prints it, n rows), mom-add <n>, mom-board
 // <-1|1> (mode and style), mom-more, mom-close, mom-folder <0|1> (yours,
 // watched); until board (loaded). Waiting: until <n>
@@ -56,6 +56,10 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
         },
         "select" => ui.state().invoke_select(arg.parse().unwrap_or(0)),
         "make-replay" => ui.state().invoke_make_replay(arg.parse().unwrap_or(0)),
+        "copy-replay" => {
+            let (row, map) = arg.split_once(' ').unwrap_or((&arg, ""));
+            ui.state().invoke_copy_replay(row.parse().unwrap_or(0), map.into())
+        }
         "mode" => ui.state().set_mode(arg.parse().unwrap_or(0)),
         // The header's update notice as a newer release would show it (no network).
         "update" => ui.state().set_update_version(arg.as_str().into()),

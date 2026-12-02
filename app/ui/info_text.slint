@@ -1,6 +1,11 @@
 // The info cards' texts (InfoDot, widgets.slint): the full story behind a row, in one place.
 
 export global InfoText {
+    out property <string> copy-title: "Old replay";
+    out property <string> copy: "This replay is from an old timer version (shavit before 2019, or btimes) that didn't save which map the run is on, so Render Lab can't tell, and it has to be converted before it can be rendered.\n\n"
+        + "What to do: select the row, type the map's name exactly (like bhop_badges) and click Make a copy.\n\n"
+        + "Render Lab then saves a copy in today's format beside the file, with the map in it, and this row switches to the copy. Your original file isn't changed.\n\n"
+        + "Files this old also miss other things, which are worked out when the copy is made: the tickrate, and on the oldest ones where the player touched the ground (for footsteps and the jump animation). A few landings can be missed.";
     out property <string> replay-title: "Make a replay";
     out property <string> replay: "Turns the demo into a replay of one player and adds it to the queue, under the demo, with the same part, settings and camera.\n\n"
         + "SourceTV demos: pick the player first. Click their name in the timeline under the preview; the button works once someone is picked. The replay covers the part you've selected.\n\n"

@@ -7,9 +7,10 @@ use slint::Weak;
 use srl_runner::replay::race::MAX_RUNNERS;
 use std::path::{Path, PathBuf};
 
-/// A row that can join a race: a shavit replay (or one made from a demo) once read, not rendering.
+/// A row that can join a race: a shavit replay (or one made from a demo) once read, not rendering, its map known
+/// (an old replay without one waits for its copy).
 fn joins(it: &Item) -> bool {
-    it.holds_weapon() && !it.map.is_empty() && it.state != State::Rendering && it.restored.is_none()
+    it.holds_weapon() && !it.map.is_empty() && !it.needs_map && it.state != State::Rendering && it.restored.is_none()
 }
 
 /// The rows of each map that could race, by the first row of each: (that row, every row of the map).

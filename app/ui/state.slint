@@ -125,6 +125,9 @@ export struct QueueRow {
     // A CS:S demo's Make a replay button ("" = none); greyed out until it can (a SourceTV demo: no player picked yet).
     replay-button: string,
     replay-ready: bool,
+    // A replay too old to name its map: a short line and its ?, and (selected) a field for the map and Make a copy.
+    old-replay: bool,
+    map-copy: bool,
     // Its camera paths, and a line about them ("3 camera paths · 2 rendered"; "" none).
     paths: [CamPathRow],
     paths-line: string,
@@ -222,6 +225,8 @@ export global AppState {
     callback add-files();
     callback map-action(int);                 // a queue row's missing-map button
     callback make-replay(int);                // a demo row's Make a replay
+    callback copy-replay(int, string);        // an old replay row's Make a copy, on the map typed
+    in-out property <string> copy-map-input;
     callback race-follow(int, int);           // row, runner: the camera follows that runner
     callback race-remove(int, int);           // row, runner: out of the race
     callback race-colour(int, int);           // row, runner: the next colour

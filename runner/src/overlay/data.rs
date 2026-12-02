@@ -100,8 +100,10 @@ pub fn one_track(
 }
 
 impl Track {
-    /// From a shavit replay (format 12): every recorded tick.
+    /// From a shavit replay (older formats read as 12): every recorded tick.
     pub fn from_replay(bytes: &[u8], clip_start: i64) -> Result<Track, String> {
+        let (bytes, _) = crate::replay::upgrade::current(bytes).map_err(|e| e.to_string())?;
+        let bytes: &[u8] = &bytes;
         let bad = || "not a shavit replay in format 12".to_string();
         let magic = b"12:{SHAVITREPLAYFORMAT}{FINAL}\n";
         if !bytes.starts_with(magic) {
