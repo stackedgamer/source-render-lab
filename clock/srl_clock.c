@@ -239,7 +239,6 @@ static void init_settings(void)
 	g_beep_every = be && atoll(be) > 0 ? (uint64_t)atoll(be) : 0;
 	const char *fps = getenv("SRL_CAPTURE_FPS");
 	g_fps = fps ? atof(fps) : 0;
-#ifndef _WIN32
 	g_audio_out = getenv("SRL_CLOCK_AUDIO_OUT");
 	if (g_audio_out && !*g_audio_out)
 		g_audio_out = NULL;
@@ -248,7 +247,6 @@ static void init_settings(void)
 		g_audio_scale = atof(as);
 	const char *ask = getenv("SRL_CLOCK_AUDIO_SKIP");
 	g_audio_skip = ask && atof(ask) > 0 ? atof(ask) : 0;
-#endif
 	if (!g_own_frametime)
 		speed_load(getenv("SRL_CLOCK_SPEED"));
 }
@@ -299,9 +297,10 @@ static atomic_int g_mark_seen;        // the game has opened the record mark
 
 #include "srl_clock_slots.h"
 #include "srl_clock_view.h"
+#include "srl_clock_audio.h"
 #ifndef _WIN32
 #include "srl_clock_cue.h"
-#include "srl_clock_audio.h"
+#include "srl_clock_audio_sdl.h"
 #include "srl_clock_screen.h"
 #endif
 
@@ -421,9 +420,7 @@ static void frame_end(void)
 			(unsigned long long)atomic_load(&g_steps_done), skip ? "; frame skipping on" : "");
 	}
 
-#ifndef _WIN32
 	audio_frame(steps_ended, from >= 0);
-#endif
 
 	// Steps for the next frame: with frame skipping, the frame after the last
 	// blended one covers the rest of the video frame's time.

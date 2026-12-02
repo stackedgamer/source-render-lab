@@ -221,6 +221,7 @@ static int hook_shader_device(void)
 
 #include "srl_clock_screen.h"
 #include "srl_clock_strata_win.h"
+#include "srl_clock_dsound_win.h"
 
 // Called by the capture layer when the game creates its Vulkan instance.
 // Returns 1 if the clock is installed.

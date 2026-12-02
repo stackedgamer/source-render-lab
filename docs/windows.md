@@ -34,7 +34,7 @@ Playback sound goes through WASAPI (cpal; nothing to install).
 ### Momentum on Windows
 - Momentum draws with D3D11 itself and ships no DXVK. The runner makes `momentum/install`, a mirror of its install: `bin/win64` hard-linked file by file (copied on another drive; redone where the install changed), the other folders junctions into it, plus DXVK 2.6.2's `dxgi.dll` and `d3d11.dll` (the download's `dxvk/`, the version Momentum ships on Linux). Started from there, Windows loads DXVK beside the program instead of its own D3D11, and the game draws through Vulkan, where the layer records; the layer loads the clock as for CS:S. Nothing is written into the install (the game's own crash-report files there are removed, `SRL_CLEAN_INSTALL`).
 - Loading DXVK into the game instead (started suspended, `LoadLibraryW` on a thread made in it) worked, but Defender quarantined `srl-render.exe` as `Behavior:Win32/DefenseEvasion.A!ml` (2026-12-02): nothing may write into or start threads in another process.
-- No game sound yet: Windows Momentum plays through XAudio2, not SDL (`game-hooks.md`), so the video gets a silent track.
+- Its sound: started with `-directsound`, it plays through DirectSound, whose play cursor the clock moves in game time (`game-hooks.md`); XAudio2's own thread takes sound in real time. Beeps land 156 ms (engine time) after their frame, within 1.5 ms, which the wav leaves out.
 - The player's notices (playtest, anti-cheat, consent) are answered once by starting Momentum from Steam and quitting from its menu: `panorama_storage.db` is copied in before each launch.
 
 ## Open

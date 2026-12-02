@@ -11,7 +11,7 @@
 // is posted to the game window as a key down and up, which the game reads at
 // the start of its next frame, as Linux's SDL_PollEvent hand-over. The mark
 // file (SRL_CLOCK_RECORD_MARK) is seen when the game's file system opens it,
-// through CreateFileA/W in its import tables.
+// through CreateFileA/W in its import tables. Its sound: srl_clock_dsound_win.h.
 
 static int started_insecure_win(void)
 {
@@ -207,6 +207,8 @@ static int redirect_export(HMODULE lib, const char *name, void **real_fn, void *
 	return imports > 0 || exported;
 }
 
+static void hook_dsound(void);
+
 // From srl_clock_install(): 1 if the frame hook is set up.
 static int hook_strata(void)
 {
@@ -219,5 +221,6 @@ static int hook_strata(void)
 	int ok = redirect_export(d3d11, "D3D11CreateDevice", (void **)&real_create_device11, (void *)hook_create_device11);
 	redirect_export(dxgi, "CreateDXGIFactory1", (void **)&real_factory1, (void *)hook_factory1);
 	hook_file_opens();
+	hook_dsound();
 	return ok;
 }

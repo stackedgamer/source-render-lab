@@ -48,9 +48,10 @@ pub(crate) const BEEP: &str = "buttons/blip1.wav";
 const SOUND_MIXAHEAD: f64 = 0.4;
 
 /// How far ahead that is: the game's sound buffer, in engine seconds, measured
-/// with test beeps (352 ms at 24, 40 and 64 samples, within 2 ms).
+/// with test beeps. Linux (SDL): 352 ms at 24, 40 and 64 samples, within 2 ms.
+/// Windows (DirectSound, 14 blocks of 512 samples): 156 ms, within 1.5 ms.
 /// The clock leaves it out of the wav, so each sound starts on its frame.
-pub(crate) const SOUND_LATENCY: f64 = 0.352;
+pub(crate) const SOUND_LATENCY: f64 = if cfg!(windows) { 0.156 } else { 0.352 };
 
 #[derive(Clone, Debug)]
 pub struct MomPlan {
@@ -311,7 +312,12 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     wait_for_no_game(s)?;
     let launch = Launch {
         game: &MOMENTUM,
-        args: vec!["+map".into(), plan.header.map.clone()],
+        // Windows: its sound through DirectSound, which the clock can take in
+        // game time (clock/srl_clock_dsound_win.h), not XAudio2.
+        args: [cfg!(windows).then(|| "-directsound".to_string()), Some("+map".into()), Some(plan.header.map.clone())]
+            .into_iter()
+            .flatten()
+            .collect(),
         log: Some(log),
         env: Some(env),
         size: Some((settings.width, settings.height)),
@@ -323,7 +329,7 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     let t_launch = Instant::now();
     // The game is killed afterwards, its encoder with it: wait until that has finished.
     let recorded = wait_for_capture(s, &mut game, log, true, 0.0);
-    if recorded.is_ok() && GAME_SOUND {
+    if recorded.is_ok() {
         wait_for_sound(s, &mut game, log)?;
     }
     game.close(s);
@@ -341,32 +347,20 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     Ok(Rendered { files, frames: plan.frames, encoder })
 }
 
-/// The game's sound is taken from its SDL sound device (clock/srl_clock_audio.h),
-/// which only Linux has; on Windows the game plays through XAudio2.
-pub(crate) const GAME_SOUND: bool = cfg!(not(windows));
-
-/// The clock's sound settings (it stands in for the game's sound device), where it can.
+/// The clock's sound settings: it stands in for the game's sound device (Linux
+/// its SDL device, Windows its DirectSound buffer; clock/srl_clock_audio.h).
 pub(crate) fn sound_env(env: &mut std::collections::BTreeMap<String, String>, wav: &Path, timescale: f64) {
-    if GAME_SOUND {
-        env.insert("SRL_CLOCK_AUDIO_OUT".into(), wav.display().to_string());
-        env.insert("SRL_CLOCK_AUDIO_SCALE".into(), num(timescale));
-        env.insert("SRL_CLOCK_AUDIO_SKIP".into(), num(SOUND_LATENCY));
-    }
+    env.insert("SRL_CLOCK_AUDIO_OUT".into(), wav.display().to_string());
+    env.insert("SRL_CLOCK_AUDIO_SCALE".into(), num(timescale));
+    env.insert("SRL_CLOCK_AUDIO_SKIP".into(), num(SOUND_LATENCY));
 }
 
-/// The recorded wav at the device's rate; without the game's sound, a short
-/// silent one, which the mux pads to the video's length.
+/// The recorded wav, resampled to the device's rate.
 pub(crate) fn finish_sound(s: &mut Session, wav: &Path, timescale: f64) -> Result<()> {
-    if GAME_SOUND {
-        if !wav.is_file() {
-            return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
-        }
-        return to_device_rate(s, wav, timescale);
+    if !wav.is_file() {
+        return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
     }
-    let a = crate::replay::steps::wav::Audio { channels: 2, samples: vec![0.0; 2 * 4410] };
-    crate::replay::steps::wav::write(wav, &a).map_err(|e| RenderError::new(Kind::Audio, e))?;
-    s.say("no game sound on Windows yet: the video's sound track is silent".to_string());
-    Ok(())
+    to_device_rate(s, wav, timescale)
 }
 
 /// The clock leaves the game's sound latency out of the wav's start, so the
