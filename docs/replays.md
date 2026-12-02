@@ -1,7 +1,7 @@
 # Replays
-How a shavit replay file (format 12, as SourceJump serves it) becomes a render: the srl_replay plugin, the start sequence, footsteps, fall damage and sync.
+How a shavit replay file (format 12, as SourceJump serves it; older formats are brought to it) becomes a render: the srl_replay plugin, the start sequence, footsteps, fall damage and sync.
 
-**Key files:** `replay-plugin/srl_replay.sp` (other runners in `srl_replay_ghosts.sp`, `race.md`; footsteps and the fall-damage sound in `srl_replay_steps.sp`, surfaces in `srl_replay_surfaces.sp`, the jump animation in `srl_replay_body.sp`; `replay-plugin/build.sh` compiles it into the game folder), `runner/src/replay/` (`render.rs` plan and render, `file.rs` the replay header and stub nav, `steps/` the footstep mix: `archives.rs` VPK and map pak, `wav.rs`), `runner/stub.nav` (built into the program), `css/cstrike/cfg/srl_render.cfg`.
+**Key files:** `replay-plugin/srl_replay.sp` (other runners in `srl_replay_ghosts.sp`, `race.md`; footsteps and the fall-damage sound in `srl_replay_steps.sp`, surfaces in `srl_replay_surfaces.sp`, the jump animation in `srl_replay_body.sp`; `replay-plugin/build.sh` compiles it into the game folder), `runner/src/replay/` (`render.rs` plan and render, `file.rs` the replay header and stub nav, `formats.rs` and `upgrade.rs` older formats (`old-replays.md`), `steps/` the footstep mix: `archives.rs` VPK and map pak, `wav.rs`), `runner/stub.nav` (built into the program), `css/cstrike/cfg/srl_render.cfg`.
 
 ## How it works
 - The game starts on the replay's map at one game frame per tick; rcon runs `srl_render.cfg` (one bot that stands still, the round never ends, no idle kick (`mp_autokick 0`: the watcher would go after 18 min), HUD off, 100 updates a second with one tick of interpolation, `sv_clockcorrection_msecs 0`, `sv_noclipspeed 5`) and the plugin loads the replay and holds the bot on its first tick, the player spectating it in first person.

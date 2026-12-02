@@ -214,3 +214,21 @@ pub fn demo_to_replay(args: &[String]) -> ExitCode {
         Err(e) => fail(format!("demo-to-replay: {e}")),
     }
 }
+
+/// srl-render upgrade-replay <old.replay> <map> [out.replay]
+pub fn upgrade_replay(args: &[String]) -> ExitCode {
+    let (old, map, out) = match args {
+        [old, map] => (Path::new(old), map, None),
+        [old, map, out] => (Path::new(old), map, Some(Path::new(out))),
+        _ => return fail("usage: srl-render upgrade-replay <old.replay> <map> [out.replay]"),
+    };
+    let elsewhere = srl_runner::session::Lab::from_env().root.join("data").join("replays");
+    let out = out.map_or_else(|| srl_runner::replay::upgrade::copy_path(old, map, &elsewhere), Path::to_path_buf);
+    match srl_runner::replay::upgrade::save_copy(old, map, &out) {
+        Ok(what) => {
+            println!("wrote {} from {what}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => fail(format!("upgrade-replay: {e}")),
+    }
+}

@@ -19,6 +19,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
             .map(|(i, it)| {
                 let (map_note, map_button, map_progress) = map_row(&a, it);
                 let (replay_button, replay_ready) = super::to_replay::row(it, a.sel == Some(i), a.render.is_some());
+                let map_copy = super::upgrade::offered(it, a.sel == Some(i), a.render.is_some());
                 let (paths, paths_line) = crate::editor::camera::queue_rows(it);
                 let (group_head, group_button) = super::race_group::heading(&a.items, i);
                 QueueRow {
@@ -29,6 +30,8 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     group_button: group_button.into(),
                     runners: ModelRc::new(VecModel::from(super::race::rows(it))),
                     replay_ready,
+                    map_copy,
+                    old_replay: super::upgrade::old(it),
                     replay_button: replay_button.into(),
                     map_note: map_note.into(),
                     map_button: map_button.into(),
@@ -36,7 +39,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     name: it.name.clone().into(),
                     // A file that couldn't be read whole (no map yet, or not read
                     // since the app started) has no length to show.
-                    meta: if it.missing_map.is_some() || it.restored.is_some() {
+                    meta: if it.missing_map.is_some() || it.needs_map || it.restored.is_some() {
                         format!("{} · {}", it.game.name, it.map)
                     } else {
                         format!("{} · {} · {}", it.game.name, it.map, fmt_time(it.clip_secs(), false))

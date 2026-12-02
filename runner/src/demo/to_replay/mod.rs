@@ -278,7 +278,7 @@ fn tickrate_of(interval: f64) -> f32 {
 }
 
 /// Inside a Steam game's install (`steamapps/common/...`), which stays read-only.
-fn in_a_game_install(path: &Path) -> bool {
+pub(crate) fn in_a_game_install(path: &Path) -> bool {
     path.ancestors().any(|d| {
         d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("common"))
             && d.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("steamapps"))
@@ -342,6 +342,12 @@ fn player_of_bot(name: &str) -> String {
 /// The info file beside a replay: `<replay without .replay>.json` (SourceJump's run<id>.json, or a demo's player).
 pub fn player_file(replay: &Path) -> PathBuf {
     replay.with_extension("json")
+}
+
+/// The file a replay made here was made from, in its info file.
+pub fn made_from(replay: &Path) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(player_file(replay)).ok()?).ok()?;
+    v["made_from"].as_str().map(str::to_string)
 }
 
 /// The player's name in a replay's info file, if it has one.

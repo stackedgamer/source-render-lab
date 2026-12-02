@@ -1,4 +1,4 @@
-// Writing a shavit replay (format 12): the header and frames srl_replay and SourceJump read, for demos made into replays.
+// Writing a shavit replay (format 12): the header and frames srl_replay and SourceJump read, for demos made into replays and older replays brought up to date.
 
 use crate::replay::file::REPLAY_MAGIC;
 
@@ -36,38 +36,62 @@ pub struct NewReplay {
     pub frames: Vec<Frame>,
 }
 
+/// Format 12's header after its first line.
+pub struct Header<'a> {
+    pub map: &'a str,
+    pub style: u8,
+    pub track: u8,
+    pub pre: u32,
+    pub run: u32,
+    pub time: f32,
+    pub account: u32,
+    pub post: u32,
+    pub tickrate: f32,
+    pub zone_offsets: [f32; 2],
+    pub written: u32,
+}
+
+/// A format 12 file: the header, then each tick's ten cells.
+pub fn replay_bytes(h: &Header, frames: &[[u32; 10]]) -> Vec<u8> {
+    let mut b = Vec::with_capacity(REPLAY_MAGIC.len() + h.map.len() + 40 + frames.len() * 40);
+    b.extend_from_slice(REPLAY_MAGIC);
+    b.extend_from_slice(h.map.as_bytes());
+    b.extend_from_slice(&[0, h.style, h.track]);
+    let [a, z] = h.zone_offsets;
+    let words = [h.pre, h.run, h.time.to_bits(), h.account, h.post, h.tickrate.to_bits(), a.to_bits(), z.to_bits()];
+    for w in words.into_iter().chain([h.written]).chain(frames.iter().flatten().copied()) {
+        b.extend_from_slice(&w.to_le_bytes());
+    }
+    b
+}
+
 impl NewReplay {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut b = Vec::with_capacity(REPLAY_MAGIC.len() + self.map.len() + 40 + self.frames.len() * 40);
-        b.extend_from_slice(REPLAY_MAGIC);
-        b.extend_from_slice(self.map.as_bytes());
-        b.push(0);
-        b.push(0); // style
-        b.push(CONVERTED_TRACK);
         let run = self.frames.len() as u32;
-        let time = run as f32 / self.tickrate;
-        for word in [0, run, time.to_bits(), self.account, 0, self.tickrate.to_bits(), 0, 0, self.written] {
-            // pre frames, run frames, time, account, post frames, tickrate, two zone offsets, written
-            b.extend_from_slice(&word.to_le_bytes());
-        }
-        for f in &self.frames {
-            let cells = [
-                f.pos[0].to_bits(),
-                f.pos[1].to_bits(),
-                f.pos[2].to_bits(),
-                f.angles[0].to_bits(),
-                f.angles[1].to_bits(),
-                f.buttons,
-                f.flags,
-                f.move_type,
-                0, // mouse
-                0, // keys
-            ];
-            for c in cells {
-                b.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        b
+        let header = Header {
+            map: &self.map,
+            style: 0,
+            track: CONVERTED_TRACK,
+            pre: 0,
+            run,
+            time: run as f32 / self.tickrate,
+            account: self.account,
+            post: 0,
+            tickrate: self.tickrate,
+            zone_offsets: [0.0; 2],
+            written: self.written,
+        };
+        let cells: Vec<[u32; 10]> = self
+            .frames
+            .iter()
+            .map(|f| {
+                let [x, y, z] = f.pos.map(f32::to_bits);
+                let [pitch, yaw] = f.angles.map(f32::to_bits);
+                // Mouse and keys: none.
+                [x, y, z, pitch, yaw, f.buttons, f.flags, f.move_type, 0, 0]
+            })
+            .collect();
+        replay_bytes(&header, &cells)
     }
 }
 

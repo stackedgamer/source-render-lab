@@ -1,9 +1,11 @@
-// What an input file is (replay or demo, by its first bytes), the replay's header, and the bot's stub navigation mesh.
+// What an input file is (replay or demo, by its first bytes), the replay's header (older formats read as 12, `upgrade.rs`), and the bot's stub navigation mesh.
 
 use crate::error::{Kind, RenderError, Result};
 use crate::events::InputKind;
 use crate::game::profile::CSS;
+use crate::replay::upgrade::UpgradeError;
 use crate::session::Session;
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::Path;
 
@@ -33,21 +35,16 @@ pub fn input_kind(path: &Path) -> Result<InputKind> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dem")) {
         return Err(RenderError::new(Kind::NotADemo, format!("{name} is not a CS:S demo (no HL2DEMO header)")));
     }
-    let version = head.split(|&b| b == b':').next().unwrap_or(&[]);
-    let text = String::from_utf8_lossy(&head);
-    if !version.is_empty() && version.iter().all(u8::is_ascii_digit) && text.contains("SHAVITREPLAYFORMAT") {
-        return Err(RenderError::new(
-            Kind::NotAReplay,
-            format!(
-                "{name} is a shavit replay in another format ({}); only format 12 is read",
-                String::from_utf8_lossy(version)
-            ),
-        ));
+    // An older shavit format by its first line; btimes' and the 2015 text
+    // format have none, so a .replay file is read whole to tell.
+    let first_line = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_string();
+    let older = first_line.contains(":{SHAVITREPLAYFORMAT}")
+        || (path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay"))
+            && std::fs::read(path).is_ok_and(|b| crate::replay::formats::parse(&b).is_ok()));
+    if older {
+        return Ok(InputKind::Replay);
     }
-    Err(RenderError::new(
-        Kind::NotAReplay,
-        format!("{name} is neither a shavit replay (format 12), a Momentum replay nor a demo"),
-    ))
+    Err(RenderError::new(Kind::NotAReplay, format!("{name} is neither a shavit replay, a Momentum replay nor a demo")))
 }
 
 /// Whether a replay is Momentum's (.mtv) rather than shavit's.
@@ -72,12 +69,31 @@ pub struct ReplayHeader {
     /// The part of the tick before the first run frame the timer already ran
     /// (shavit's start zone offset): its timer started `pre - start_offset` ticks in.
     pub start_offset: f32,
-    /// Made from a demo here (`replay/write.rs`), not recorded by shavit.
+    /// Made here (`replay/write.rs`) from a demo or a replay that didn't name its map, not recorded by shavit.
     pub converted: bool,
+    /// An older format read as 12: what it was and what was worked out (`upgrade.rs`).
+    pub upgraded: Option<String>,
+}
+
+/// A replay's bytes in format 12 (older formats brought to it in memory).
+pub fn replay_bytes(path: &Path) -> Result<(Vec<u8>, Option<String>)> {
+    let b = std::fs::read(path).map_err(|e| RenderError::io(Kind::MissingInput, &path.display().to_string(), e))?;
+    let (up, what) = match crate::replay::upgrade::current(&b) {
+        Ok((Cow::Borrowed(_), what)) => (None, what),
+        Ok((Cow::Owned(up), what)) => (Some(up), what),
+        Err(e) => {
+            let kind = match e {
+                UpgradeError::NoMap(_) => Kind::ReplayWithoutMap,
+                UpgradeError::Bad(_) => Kind::NotAReplay,
+            };
+            return Err(RenderError::new(kind, format!("{}: {e}", file_name(path))));
+        }
+    };
+    Ok((up.unwrap_or(b), what))
 }
 
 pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
-    let b = std::fs::read(path).map_err(|e| RenderError::io(Kind::MissingInput, &path.display().to_string(), e))?;
+    let (b, upgraded) = replay_bytes(path)?;
     let bad = || RenderError::new(Kind::NotAReplay, "not a shavit replay in format 12");
     if !b.starts_with(REPLAY_MAGIC) {
         return Err(bad());
@@ -102,6 +118,7 @@ pub fn read_replay(path: &Path) -> Result<ReplayHeader> {
         time,
         start_offset,
         converted: track == Some(crate::replay::write::CONVERTED_TRACK),
+        upgraded,
     })
 }
 

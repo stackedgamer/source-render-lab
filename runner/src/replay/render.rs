@@ -37,6 +37,8 @@ pub struct ReplayPlan {
     pub summary: String,
     /// Made from a demo here (`demo/to_replay.rs`), not recorded by shavit.
     pub converted: bool,
+    /// An older format read as 12: what it was and what was worked out.
+    pub upgraded: Option<String>,
     /// A race (`replays` in a job file, `race.rs`): every runner lined up,
     /// this replay first; empty for one replay.
     pub race: Vec<Lined>,
@@ -58,14 +60,15 @@ impl ReplayPlan {
             length: self.ticks as f64 / self.tickrate as f64,
             start,
             end: start + self.seconds,
-            recorder: None,
+            // An older format: what it was (the app's row says it).
+            recorder: self.upgraded.clone(),
             follow: None,
         }
     }
 
     pub fn what(&self) -> String {
         let a = self.start_frame as f64 / self.tickrate as f64;
-        let what = if self.converted { "replay (made from a demo)" } else { "replay" };
+        let what = if self.converted { "replay (converted)" } else { "replay" };
         format!("{what} on {}, {:.2}-{:.2} s ({} frames)", self.map, a, a + self.seconds, self.frames)
     }
 }
@@ -121,8 +124,9 @@ pub fn prepare(
     let frames = settings.speed.frames(frames, settings.fps);
     let from = if start_frame > 0 { format!(" from recorded tick {start_frame}") } else { String::new() };
     let slowed = if settings.speed.is_on() { " (speed keys)" } else { "" };
+    let upgraded = h.upgraded.as_ref().map(|w| format!(" (read from {w})")).unwrap_or_default();
     let summary = format!(
-        "{}, {ticks} ticks at {} tick ({length:.2} s) -> {frames} frames at {fps} fps{from}{slowed}",
+        "{}, {ticks} ticks at {} tick ({length:.2} s) -> {frames} frames at {fps} fps{from}{slowed}{upgraded}",
         h.map, h.tickrate
     );
     Ok(ReplayPlan {
@@ -136,6 +140,7 @@ pub fn prepare(
         seconds,
         summary,
         converted: h.converted,
+        upgraded: h.upgraded,
         race: Vec::new(),
         notes: Vec::new(),
     })
@@ -151,7 +156,9 @@ pub(crate) fn copy_replays(plan: &ReplayPlan, game_dir: &Path) -> Result<()> {
     }
     let others = plan.race.iter().skip(1).map(|r| &r.file);
     for (p, name) in std::iter::once(&plan.input).chain(others).zip(replay_files(plan)) {
-        std::fs::copy(p, game_dir.join(name)).map_err(io)?;
+        // In format 12, whatever the file's own (srl_replay reads only that).
+        let (bytes, _) = crate::replay::file::replay_bytes(p)?;
+        std::fs::write(game_dir.join(name), bytes).map_err(io)?;
     }
     Ok(())
 }
