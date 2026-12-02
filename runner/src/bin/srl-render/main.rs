@@ -31,6 +31,8 @@ srl-render: renders SourceJump and Momentum replays and Source game demos (CS:S,
   srl-render demo-players <demo.dem> [--out prefix] [--max-tick N] [--every N] [--views entity file]
   srl-render demo-to-replay <demo.dem> [out.replay] [start-tick end-tick] [--player <steam id | bot user id>]
       a CS:S player's demo as a shavit replay beside it (<demo>.dem.replay)
+  srl-render upgrade-replay <old.replay> <map> [out.replay]
+      a replay too old to name its map (before format 3) as format 12 beside it (<name>.<map>.replay)
   srl-render mix-steps <steps> <engine.wav> <out.wav> <map.bsp> [--gain G] [--offset-ms MS]
   srl-render mix-steps --fit <steps> <wav with the steps played in the game> <map.bsp>
   srl-render overlay-still <out.png> <width> <height> <overlays JSON>
@@ -137,6 +139,7 @@ fn main() -> ExitCode {
         "demo-info" => tools::demo_info(rest),
         "demo-players" => players::demo_players(rest),
         "demo-to-replay" => tools::demo_to_replay(rest),
+        "upgrade-replay" => tools::upgrade_replay(rest),
         "mix-steps" => tools::mix_steps(rest),
         "overlay-still" => tools::overlay_still(rest),
         "-h" | "--help" | "help" => {

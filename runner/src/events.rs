@@ -17,7 +17,8 @@ pub struct FileInfo {
     pub length: f64,
     pub start: f64,
     pub end: f64,
-    /// Demos: who recorded it ("SourceTV Demo" for SourceTV).
+    /// Demos: who recorded it ("SourceTV Demo" for SourceTV); Momentum replays: the player; a shavit
+    /// replay in an older format: which, and what was worked out.
     pub recorder: Option<String>,
     /// SourceTV: the player followed.
     pub follow: Option<String>,

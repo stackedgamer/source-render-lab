@@ -54,7 +54,11 @@ pub(crate) fn read_runner(path: &Path, colour: [u8; 3]) -> Option<(String, RaceR
     let name = name.unwrap_or_else(|| clean_name(&stem));
     let source = match crate::sourcejump::run_of(path) {
         Some(id) => format!("SourceJump run {id}"),
-        None if h.converted => "from a demo".into(),
+        // Made here: from the file its info file names (a demo made into a
+        // replay without a player's name has none).
+        None if h.converted => {
+            srl_runner::demo::to_replay::made_from(path).map_or_else(|| "from a demo".into(), |f| format!("from {f}"))
+        }
         None => "replay".into(),
     };
     let t = h.time as f64;

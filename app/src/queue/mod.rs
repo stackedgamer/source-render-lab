@@ -15,6 +15,7 @@ pub(crate) mod race;
 mod race_group;
 mod shown;
 mod to_replay;
+mod upgrade;
 pub(crate) use shown::refresh;
 
 #[derive(Clone, PartialEq)]
@@ -80,6 +81,8 @@ pub(crate) struct Item {
     pub(crate) restored: Option<(f64, f64)>,
     /// Being made into a replay (to_replay.rs).
     pub(crate) converting: bool,
+    /// A replay too old to name its map: it takes one, for a copy (upgrade.rs).
+    pub(crate) needs_map: bool,
     /// A race (race.rs): its runners, two or more (empty: one replay, `path`), and which is followed (`path` is
     /// its file).
     pub(crate) race: Vec<race::RaceRunner>,
@@ -186,6 +189,7 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         status: String::new(),
         output: None,
         missing_map: None,
+        needs_map: false,
         run_line: None,
         restored: None,
         converting: false,
@@ -286,6 +290,10 @@ pub(crate) fn wire(ui: &AppWindow) {
     ui.state().on_make_replay({
         let weak = weak.clone();
         move |i| to_replay::make_replay(weak.clone(), i as usize)
+    });
+    ui.state().on_copy_replay({
+        let weak = weak.clone();
+        move |i, map| upgrade::copy_replay(weak.clone(), i as usize, &map)
     });
     ui.state().on_select({
         let weak = weak.clone();

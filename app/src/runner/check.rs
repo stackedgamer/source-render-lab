@@ -73,6 +73,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
             let Some(it) = a.items.iter_mut().find(|it| it.id == id) else { continue };
             let Event::Checked { outcome, .. } = e else { continue };
             it.missing_map = None;
+            it.needs_map = false;
             match outcome {
                 Ok(c) => {
                     let info = c.info;
@@ -97,6 +98,8 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                     };
                     it.recorder = match it.kind {
                         Kind::Replay if it.game.strata => format!("{} replay by {recorder}", it.game.name),
+                        // An older shavit format, read as today's: which.
+                        Kind::Replay if !recorder.is_empty() => format!("Older replay: {recorder}"),
                         Kind::Replay => "SourceJump replay".into(),
                         Kind::SourceTv => overview::sourcetv_line(&it.follow),
                         Kind::Demo => format!("recorded by {recorder}"),
@@ -133,6 +136,14 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                     }
                     it.status = format!("The map {m} isn't on this PC");
                     look_up.push((it.game, m));
+                }
+                Err(e) if e.kind == ErrorKind::ReplayWithoutMap => {
+                    it.state = State::Failed;
+                    it.kind = Kind::Replay;
+                    it.needs_map = true;
+                    it.map = "map unknown".into();
+                    // The row's own line and its ? say it (queue.slint), the runner's message is long.
+                    it.status.clear();
                 }
                 Err(e) => {
                     it.state = State::Failed;

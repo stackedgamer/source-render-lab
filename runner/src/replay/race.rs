@@ -232,10 +232,10 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
                 notes.push(format!("{who} lined up on the start line: passes {off:.0} units from its point"))
             }
             LinedBy::Place { off, .. } => {
-                notes.push(format!("{who}, made from a demo, lined up by place: passes {off:.0} units from the start"))
+                notes.push(format!("{who}, converted, lined up by place: passes {off:.0} units from the start"))
             }
             LinedBy::FirstFrame if h.converted => {
-                notes.push(format!("{who}, made from a demo, starts on its first frame: nothing to line it up on"))
+                notes.push(format!("{who}, converted, starts on its first frame: nothing to line it up on"))
             }
             _ => {}
         }

@@ -35,6 +35,9 @@ The **preview** shows what each setting does, without starting the game: a test 
 ### Make a replay (CS:S demos)
 A CS:S demo's row offers **Make a replay**: the player's run, turned into a replay file beside the demo. Replays play back smoothly, seek fast, and draw an animated player with their weapon. For SourceTV demos, pick the player and the stretch first. Converted replays are marked as converted, so record sites can refuse them.
 
+### Old replays
+Replays from older shavit versions (back to 2015) and from btimes open like any other. The oldest ones (shavit before 2019, and btimes) don't record which map they're on: the row asks for it once, then **Make a copy** saves an up-to-date copy beside the file and uses that. Where those files lack the tickrate or when the player was on the ground, it's worked out from the run itself; a few footsteps can be missing.
+
 ## Camera paths
 A camera path re-renders part of a video with your own camera work: chase and orbit shots, camera moves by hand, slow motion and freezes. Select a row and press **New camera path ›**. Each path renders into a video of its own, and the row lists them. Camera paths work in CS:S and TF2, not yet in Momentum Mod.
 
