@@ -55,7 +55,7 @@ The full guide, from settings to camera paths and the editor: **[docs/guide.md](
 ## Requirements
 - Windows 10 or 11, or a 64-bit desktop Linux from about 2020 on (glibc 2.31 or newer).
 - A graphics card with Vulkan. Games run through their Vulkan renderer (`-vulkan` on Windows).
-- The game installed through Steam. Momentum Mod renders on Linux only for now. VAC-secured servers are never involved: renders run offline in a local game started with `-insecure`.
+- The game installed through Steam. VAC-secured servers are never involved: renders run offline in a local game started with `-insecure`.
 
 ## Command line
 Everything the app does also works without it:
