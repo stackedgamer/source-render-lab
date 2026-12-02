@@ -98,6 +98,10 @@ pub fn prepare(
     let h = read_header(&bytes).map_err(bad)?;
     let game = Profile::of_demo(&h.game)
         .ok_or_else(|| bad(format!("recorded in \"{}\"; {} demos can be rendered", h.game, Profile::demo_names())))?;
+    // Momentum 0.10.10 (2026-12-02) has no playdemo; its own replays (.mtv) render.
+    if game.strata {
+        return Err(bad(format!("a {} demo, which the game can't play any more; render its .mtv replay", game.name)));
+    }
     let cam = views(&bytes, &h).map_err(bad)?;
     let demo_data = Demo { bytes, header: h.clone() };
     let interval = demo_data.tick_interval().map_err(bad)?;
@@ -127,7 +131,7 @@ pub fn prepare(
     let seconds = frames as f64 / fps as f64;
     // Slow motion: the same game time, more video frames.
     let frames = settings.speed.frames(frames, settings.fps);
-    if (settings.camera.is_on() || settings.speed.is_on()) && (game.strata || !game.srl_tickrate) {
+    if (settings.camera.is_on() || settings.speed.is_on()) && !game.srl_tickrate {
         return Err(RenderError::new(
             Kind::BadJob,
             format!("camera and speed keys need srl_tickrate, which {} demos don't have yet", game.name),
@@ -135,9 +139,6 @@ pub fn prepare(
     }
     find_map(s, game, &h.map, false)?;
     let sourcetv = h.client == "SourceTV Demo";
-    if sourcetv && game.strata {
-        return Err(bad(format!("a SourceTV demo; only a player's own {} demos render for now", game.name)));
-    }
     let mut commands = settings.demo_commands.clone();
     let mut warnings = vec![];
     let mut follow = None;
@@ -224,11 +225,7 @@ pub fn prepare(
         frames,
         seconds,
         camera_entity,
-        smooth_view: settings.smooth_demo_camera
-            && !sourcetv
-            && !game.strata
-            && !settings.camera.is_on()
-            && settings.clock,
+        smooth_view: settings.smooth_demo_camera && !sourcetv && !settings.camera.is_on() && settings.clock,
         first_tick: first,
         last_tick: last,
         commands,
@@ -320,9 +317,6 @@ pub(crate) fn interp_commands(tick_interval: f32) -> [String; 3] {
 /// host_framerate to the render's rate, start the clock, startmovie on the
 /// start tick, endmovie and quit at the end. The audio is the demo's own.
 pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path) -> Result<Rendered> {
-    if plan.game.strata {
-        return crate::momentum::demo::render(s, plan, settings, log);
-    }
     let out = &plan.out;
     let stem = out.with_extension("");
     // Before anything is written beside the video (camera paths).

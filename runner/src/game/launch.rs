@@ -515,8 +515,8 @@ impl Stall {
 /// the engine's wav grows (seconds: the recording's length).
 /// Strata (no rcon, so nothing to ask): once the game-time clock is on, the
 /// key presses start the recording within seconds. A game that hasn't by
-/// RECORDING_DUE is stuck (the game's update made playdemo unknown, a frame
-/// limit waiting on game time): the render stops, with the game's complaint.
+/// RECORDING_DUE is stuck (a command a game update removed: playdemo in
+/// 0.10.10): the render stops, with the game's complaint.
 const RECORDING_DUE: Duration = Duration::from_secs(60);
 
 fn not_recording(game: &Game, text: &str, clock_on: &mut Option<Instant>) -> Result<()> {
