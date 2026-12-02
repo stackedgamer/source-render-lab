@@ -23,8 +23,9 @@ struct Open {
     ready: bool,
     show: Show,
     previewing: bool,
-    /// Where the playhead was when the preview started (it follows the preview, then goes back).
-    back: f64,
+    /// Where the playhead was when the preview started, and how far into a freeze there (it follows the
+    /// preview, then goes back).
+    back: (f64, f64),
     fps: f64,
     /// The camera last drawn (x y z pitch yaw roll fov).
     cam: [f64; 7],
@@ -204,7 +205,7 @@ fn open_game(ui: &AppWindow) {
                 ready: false,
                 show: Show::Shots,
                 previewing: false,
-                back: 0.0,
+                back: (0.0, 0.0),
                 fps: 0.0,
                 cam: [0.0; 7],
                 tickrate: 0.0,
@@ -391,6 +392,11 @@ pub(crate) fn settings_changed(ui: &AppWindow) {
 
 /// A race's runner nudged, or the race lined up again (its start changed): the game lines them up as the
 /// lanes show at the paused moment (it skips one that changes nothing).
+/// Test input to the game window, as `srl-render live`'s `input` line (SDL's event types, `srl_clock_fly.h`).
+pub(super) fn input(ui: &AppWindow, kind: u32, a: i32, b: i32) {
+    send(ui, Cmd::Input(kind, a, b));
+}
+
 pub(super) fn line_up(ui: &AppWindow) {
     if !ready() {
         return;
@@ -477,7 +483,8 @@ fn change_hold(ui: &AppWindow, h: i32) {
     send(ui, Cmd::ChangeHold { key, hold });
 }
 
-/// Plays the selected shot (a second either side), else from the playhead to the end, in the game.
+/// Plays the selected shot or section (a second either side), else to the end, in the game; from the
+/// playhead when it's inside that (in a freeze, from where it is in it).
 fn preview(ui: &AppWindow) {
     {
         if OPEN.with(|o| o.borrow().as_ref().is_some_and(|o| o.previewing)) {
@@ -487,25 +494,29 @@ fn preview(ui: &AppWindow) {
         let range = PAGE.with(|p| {
             let p = p.borrow();
             let p = p.as_ref()?;
+            // In lane time: a shot's already; a section's ends from the run's, a freeze its whole stretch.
+            let u = |t: f64, into: f64| super::lane::u_of(&p.sections, t, into);
             let (from, to) = match p.sel {
                 Some(Sel::Shot(i)) if i < p.shots.len() => (p.shots[i].from - 1.0, p.shots[i].to + 1.0),
                 Some(Sel::Slow(i)) if i < p.sections.len() => {
                     let s = &p.sections[i];
-                    (s.from - s.ease_in - 1.0, s.to + s.ease_out + 1.0)
+                    (u(s.from - s.ease_in, 0.0) - 1.0, u(s.to + s.ease_out, s.freeze) + 1.0)
                 }
                 _ => (p.head, p.lane_len()),
             };
-            let run = |u: f64| super::lane::at(&p.sections, u).0;
-            let (from, to) = if matches!(p.sel, Some(Sel::Slow(_))) { (from, to) } else { (run(from), run(to)) };
-            Some((from.max(0.0), to.min(p.run)))
+            // The playhead inside what plays: from there, as one expects of Play.
+            let from = if p.head > from && p.head < to { p.head } else { from };
+            let lane = |u: f64| super::lane::at(&p.sections, u.max(0.0));
+            let ((from, into), to) = (lane(from), lane(to).0);
+            Some((from.max(0.0), into, to.min(p.run)))
         });
-        let Some((from, to)) = range else { return };
-        let Some((camera, speed, back, _, _)) = keys() else { return };
-        send(ui, Cmd::Preview { camera, speed, from, to, back });
+        let Some((from, into, to)) = range else { return };
+        let Some((camera, speed, back, _, back_into)) = keys() else { return };
+        send(ui, Cmd::Preview { camera, speed, from, into, to, back });
         OPEN.with(|o| {
             o.borrow_mut().as_mut().map(|o| {
                 o.previewing = true;
-                o.back = back
+                o.back = (back, back_into)
             })
         });
         ui.camera().set_previewing(true);
@@ -603,8 +614,8 @@ fn event(weak: &Weak<AppWindow>, e: srl_runner::live::Event) {
                 })
             });
             s.set_previewing(false);
-            if let Some(t) = back {
-                to_moment(&ui, t, 0.0);
+            if let Some((t, into)) = back {
+                to_moment(&ui, t, into);
             }
             shots_changed(&ui);
             push(&ui);

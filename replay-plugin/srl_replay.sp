@@ -861,6 +861,20 @@ bool WeaponWanted()
 	return name[0] != '\0' && !StrEqual(name, "0");
 }
 
+// The watching player's view of the bot's view model doesn't play the draw
+// animation: it holds the draw's first frame, the gun below the screen, until
+// the weapon plays its idle. The USP's idle never plays one, so its view model
+// is put in its idle pose (sequences of v_pist_usp.mdl: 0 idle with the
+// silencer, 8 without).
+void ShowViewModelIdle(int weapon, const char[] classname)
+{
+	int vm = GetEntPropEnt(g_Bot, Prop_Send, "m_hViewModel", 0);
+	if (vm > MaxClients && StrEqual(classname, "weapon_usp") && GetEntPropEnt(vm, Prop_Send, "m_hWeapon") == weapon)
+	{
+		SetEntProp(vm, Prop_Send, "m_nSequence", GetEntProp(weapon, Prop_Send, "m_bSilencerOn") ? 0 : 8);
+	}
+}
+
 // Gives the bot the chosen weapon (if it doesn't hold it already) and switches
 // to it.
 void EquipWeapon()
@@ -898,7 +912,14 @@ void EquipWeapon()
 	}
 	EquipPlayerWeapon(g_Bot, weapon);
 	g_WeaponGiven = true;
-	SetEntPropEnt(g_Bot, Prop_Send, "m_hActiveWeapon", weapon);
+	// A real switch (holster, deploy) moves the view model onto the weapon;
+	// setting the active weapon alone leaves it on the knife, hidden.
+	FakeClientCommand(g_Bot, "use %s", classname);
+	if (GetEntPropEnt(g_Bot, Prop_Send, "m_hActiveWeapon") != weapon)
+	{
+		SetEntPropEnt(g_Bot, Prop_Send, "m_hActiveWeapon", weapon);
+	}
+	ShowViewModelIdle(weapon, classname);
 	g_WeaponClip = HasEntProp(weapon, Prop_Send, "m_iClip1") ? GetEntProp(weapon, Prop_Send, "m_iClip1") : -1;
 	PrintToServer("[srl_replay] the bot holds %s%s", classname, g_WeaponFire.BoolValue ? " and fires as recorded (clip kept full)" : "");
 }

@@ -146,6 +146,9 @@ pub(super) fn settings_json(s: &Settings, mask: u64) -> Map<String, Value> {
         put("weapon", WEAPONS[s.weapon.clamp(0, 13) as usize].into());
         put("player_model", s.player_model.as_str().into());
     }
+    if has(41) {
+        put("weapon_fire", s.weapon_fire.into());
+    }
     if has(16) {
         put("output_folder", s.out_folder.as_str().into());
     }
@@ -292,6 +295,10 @@ pub(super) fn read_settings(m: &Map<String, Value>, base: &Settings, problems: &
                 "weapon" => {
                     s.weapon = index(&WEAPONS.map(Value::from)).ok_or("\"\" or a weapon from the list, e.g. usp")?;
                     31
+                }
+                "weapon_fire" => {
+                    s.weapon_fire = v.as_bool().ok_or("true or false")?;
+                    41
                 }
                 "player_model" => {
                     let name = v.as_str().filter(|n| srl_runner::camera::player_model(n).is_ok());

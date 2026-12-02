@@ -69,6 +69,9 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 let (model, weapon) = worn(it, s);
                 if !weapon.is_empty() {
                     j["weapon"] = weapon.into();
+                    if s.weapon_fire {
+                        j["weapon_fire"] = true.into();
+                    }
                 }
                 if !model.is_empty() {
                     j["player_model"] = model.into();

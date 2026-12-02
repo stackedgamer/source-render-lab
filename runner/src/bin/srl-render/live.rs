@@ -36,7 +36,7 @@ fn parse(line: &str) -> Result<Option<Command>, String> {
         Some("preview") => {
             let (camera, speed) = keys(w.get(1).ok_or("preview <camera.json>")?, (w.len() > 4).then(|| w[2]))?;
             let (from, to) = (num(w.len() - 2)?, num(w.len() - 1)?);
-            Command::Preview { camera, speed, from, to, back: from }
+            Command::Preview { camera, speed, from, into: 0.0, to, back: from }
         }
         Some("wear") => Command::Wear {
             player_model: w.get(1).filter(|m| **m != "-").unwrap_or(&"").to_string(),

@@ -110,8 +110,9 @@ pub(crate) fn edit_key(s: &mut Shot, k: usize, f: impl Fn(&mut CameraKey)) {
     }
 }
 
-/// Takes key `k` out of shot `i` (by hand), the shot keeping its length: its start then holds the
-/// next key, a key between goes, its end holds the key before. Its only key: the shot goes.
+/// Takes key `k` out of shot `i` (by hand): its first, and the shot starts at its next key (the
+/// camera eases into it from what is before, over the longer gap); a key between goes; its last, and
+/// its end holds the key before. Its only key: the shot goes.
 pub(crate) fn remove_key(shots: &mut Vec<Shot>, i: usize, k: usize) {
     let n = times(&shots[i]).len();
     if n <= 1 {
@@ -121,8 +122,11 @@ pub(crate) fn remove_key(shots: &mut Vec<Shot>, i: usize, k: usize) {
     let s = &mut shots[i];
     let was_held = held(s);
     if k == 0 {
+        // Its next key: one between, else its end (the shot then a moment there).
         let next = if s.mid.is_empty() { s.b.clone() } else { s.mid.remove(0) };
-        s.a = CameraKey { t: s.from, ..next };
+        s.from = next.t;
+        s.a = next;
+        return;
     } else if k <= s.mid.len() {
         s.mid.remove(k - 1);
     }
@@ -202,12 +206,19 @@ mod tests {
         // The only one: the shot goes, the player's view all the way.
         remove_key(&mut s, 1, 0);
         assert!(s.iter().all(|x| x.kind() == Kind::Player));
-        // The first: the start holds the next key, the shot as long as before.
+        // The first: gone, the shot starting at the next key (eased into from the player's view before).
         let mut s = vec![];
         set_key(&mut s, key(3.0, 10.0), 12.0, Kind::Player);
         set_key(&mut s, key(5.0, 20.0), 12.0, Kind::Player);
+        let before = s[0].to;
         remove_key(&mut s, 1, 0);
-        assert_eq!((s[1].from, times(&s[1]), s[1].a.yaw, s[1].b.yaw), (3.0, vec![3.0], 20.0, 20.0));
+        assert_eq!((s[1].from, times(&s[1]), s[1].a.yaw, s[1].b.yaw), (5.0, vec![5.0], 20.0, 20.0));
+        assert_eq!(s[0].to, before);
+        // A shot by hand ending on its own last key: its first out, a moment at that key.
+        let mut s = vec![Shot { from: 3.0, to: 5.0, a: key(3.0, 10.0), b: key(5.0, 20.0), mid: vec![] }];
+        assert!(!held(&s[0]));
+        remove_key(&mut s, 0, 0);
+        assert_eq!((s[0].from, s[0].to, times(&s[0]), s[0].a.yaw), (5.0, 5.0, vec![5.0], 20.0));
     }
 
     #[test]
