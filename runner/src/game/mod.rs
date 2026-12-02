@@ -3,6 +3,7 @@
 pub mod encoder;
 pub mod install;
 pub mod launch;
+pub mod mirror;
 pub mod mux;
 pub mod note_font;
 pub mod player_models;

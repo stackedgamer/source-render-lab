@@ -31,9 +31,9 @@ cp "$ffmpeg"/ffmpeg "$ffmpeg"/ffprobe "$stage/ffmpeg/bin/"
 cp "$ffmpeg"/../lib/lib*.so.* "$stage/ffmpeg/lib/"
 cp "$ffmpeg"/../LICENSE.txt "$stage/ffmpeg/"
 
-# The game folder: what git tracks, then the add-ons' Linux files (Windows' .dll and SourceMod's compiler and logs
+# The game folders (CS:S, Momentum): what git tracks, then the CS:S add-ons' Linux files (Windows' .dll and SourceMod's compiler and logs
 # left out), and srl_tickrate built for older systems.
-git ls-files css/cstrike | while read -r f; do mkdir -p "$stage/$(dirname "$f")"; cp "$f" "$stage/$f"; done
+git ls-files css/cstrike momentum | while read -r f; do mkdir -p "$stage/$(dirname "$f")"; cp "$f" "$stage/$f"; done
 g=css/cstrike/addons
 mkdir -p "$stage/$g/srl_tickrate" "$stage/css/cstrike/maps"
 cp "$l/game/srl_tickrate.so" "$stage/$g/srl_tickrate/"

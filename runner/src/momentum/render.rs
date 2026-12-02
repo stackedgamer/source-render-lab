@@ -102,9 +102,6 @@ pub fn prepare(
     end: Option<f64>,
 ) -> Result<MomPlan> {
     let bad = |m: &str| RenderError::new(Kind::BadJob, format!("{m} (Momentum replays, for now)"));
-    if cfg!(windows) {
-        return Err(RenderError::new(Kind::Game, "Momentum renders only on Linux for now"));
-    }
     if settings.hash || settings.lossless {
         return Err(bad("no hash or lossless output"));
     }
@@ -304,13 +301,10 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
         ("SRL_CLOCK_NO_DUMP", "1".into()),
         ("SRL_CLOCK_KEY_FRAMES", KEY_FRAMES.map(|f| f.to_string()).join(",")),
         ("SRL_CLOCK_RECORD_MARK", MARK.into()),
-        // The game's sound in game time: the clock is its sound device.
-        ("SRL_CLOCK_AUDIO_OUT", wav.display().to_string()),
-        ("SRL_CLOCK_AUDIO_SCALE", num(timescale)),
-        ("SRL_CLOCK_AUDIO_SKIP", num(SOUND_LATENCY)),
     ] {
         env.insert(k.into(), v);
     }
+    sound_env(&mut env, &wav, timescale);
     if let Some(n) = beeps {
         env.insert("SRL_CLOCK_BEEP_EVERY".into(), n.to_string());
     }
@@ -329,7 +323,7 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     let t_launch = Instant::now();
     // The game is killed afterwards, its encoder with it: wait until that has finished.
     let recorded = wait_for_capture(s, &mut game, log, true, 0.0);
-    if recorded.is_ok() {
+    if recorded.is_ok() && GAME_SOUND {
         wait_for_sound(s, &mut game, log)?;
     }
     game.close(s);
@@ -340,14 +334,39 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     }
     recorded?;
     s.say(format!("+{:.2}s recording finished", t_launch.elapsed().as_secs_f64()));
-    if !wav.is_file() {
-        return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
-    }
-    to_device_rate(s, &wav, timescale)?;
+    finish_sound(s, &wav, timescale)?;
     mux(s, &video, &wav, out, settings.audio_delay_ms)?;
     let files = [out.clone(), wav].into_iter().chain(feeds.finish(s)?).collect();
     s.say(format!("wrote {}", out.display()));
     Ok(Rendered { files, frames: plan.frames, encoder })
+}
+
+/// The game's sound is taken from its SDL sound device (clock/srl_clock_audio.h),
+/// which only Linux has; on Windows the game plays through XAudio2.
+pub(crate) const GAME_SOUND: bool = cfg!(not(windows));
+
+/// The clock's sound settings (it stands in for the game's sound device), where it can.
+pub(crate) fn sound_env(env: &mut std::collections::BTreeMap<String, String>, wav: &Path, timescale: f64) {
+    if GAME_SOUND {
+        env.insert("SRL_CLOCK_AUDIO_OUT".into(), wav.display().to_string());
+        env.insert("SRL_CLOCK_AUDIO_SCALE".into(), num(timescale));
+        env.insert("SRL_CLOCK_AUDIO_SKIP".into(), num(SOUND_LATENCY));
+    }
+}
+
+/// The recorded wav at the device's rate; without the game's sound, a short
+/// silent one, which the mux pads to the video's length.
+pub(crate) fn finish_sound(s: &mut Session, wav: &Path, timescale: f64) -> Result<()> {
+    if GAME_SOUND {
+        if !wav.is_file() {
+            return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
+        }
+        return to_device_rate(s, wav, timescale);
+    }
+    let a = crate::replay::steps::wav::Audio { channels: 2, samples: vec![0.0; 2 * 4410] };
+    crate::replay::steps::wav::write(wav, &a).map_err(|e| RenderError::new(Kind::Audio, e))?;
+    s.say("no game sound on Windows yet: the video's sound track is silent".to_string());
+    Ok(())
 }
 
 /// The clock leaves the game's sound latency out of the wav's start, so the

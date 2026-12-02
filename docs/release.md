@@ -12,6 +12,7 @@ Everything big lives in one folder, `SRL_WIN_BUILD` (about 1.6 GB; put it on a r
 - `tools/bin/cargo-xwin` (`cargo install --locked --root <SRL_WIN_BUILD>/tools cargo-xwin`).
 - `xwin/`: Microsoft's C runtime and Windows SDK, downloaded by cargo-xwin on the first build (`XWIN_ACCEPT_LICENSE=1` accepts Microsoft's licence; read it first).
 - `dl/ffmpeg/srl-ffmpeg/`: `release/ffmpeg-build.sh windows` (below).
+- In the project's `downloads/dxvk-2.6.2/`: DXVK's release `dxvk-2.6.2.tar.gz` unpacked there and its `LICENSE` (github.com/doitsujin/dxvk, tag v2.6.2), the version Momentum ships on Linux. The download carries its 64-bit `dxgi.dll` and `d3d11.dll` in `dxvk/` (`windows.md`, Momentum).
 - `SRL_WIN_BUILD=<folder> release/windows-build.sh`: the Rust workspace (`dist` profile) for `x86_64-pc-windows-msvc` with the C runtime inside (`+crt-static`: no VCRUNTIME140.dll needed), then `srl_clock.dll` and `srl_tickrate.dll` (CS:S) with clang-cl, as the MSVC scripts in `clock/` and `tickrate/` do. clang needs `-D__restrict=` for the SDK's `bitbuf.h`. About 7 minutes.
 - `SRL_WIN_BUILD=<folder> release/windows-package.sh out/source-render-lab-windows.zip`. `--test` adds a test round's files (local) for checking a build on a Windows PC that has no git or Rust.
 

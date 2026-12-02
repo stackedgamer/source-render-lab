@@ -8,8 +8,8 @@ use crate::game::install::{find_map, wait_for_no_game};
 use crate::game::launch::{game_env, run_game, wait_for_capture, Launch};
 use crate::game::mux::mux;
 use crate::momentum::render::{
-    clock_rate, copy_player_settings, settings_cfg, to_device_rate, wait_for_sound, BEEP, MARK, MARK_NOTE,
-    SOUND_LATENCY,
+    clock_rate, copy_player_settings, finish_sound, settings_cfg, sound_env, wait_for_sound, BEEP, GAME_SOUND, MARK,
+    MARK_NOTE,
 };
 use crate::overlay::data::Track;
 use crate::overlay::feed::Feeds;
@@ -118,12 +118,10 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
         ("SRL_CLOCK_NO_DUMP", "1".into()),
         ("SRL_CLOCK_RECORD_MARK", MARK.into()),
         ("SRL_CLOCK_KEY_FRAMES", PLAY_KEY_FRAME.to_string()),
-        ("SRL_CLOCK_AUDIO_OUT", wav.display().to_string()),
-        ("SRL_CLOCK_AUDIO_SCALE", num(timescale)),
-        ("SRL_CLOCK_AUDIO_SKIP", num(SOUND_LATENCY)),
     ] {
         env.insert(k.into(), v);
     }
+    sound_env(&mut env, &wav, timescale);
     wait_for_no_game(s)?;
     let launch = Launch {
         game: plan.game,
@@ -138,7 +136,7 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     let mut game = run_game(s, launch)?;
     let t_launch = Instant::now();
     let recorded = wait_for_capture(s, &mut game, log, true, 0.0);
-    if recorded.is_ok() {
+    if recorded.is_ok() && GAME_SOUND {
         wait_for_sound(s, &mut game, log)?;
     }
     game.close(s);
@@ -148,10 +146,7 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     }
     recorded?;
     s.say(format!("+{:.2}s recording finished", t_launch.elapsed().as_secs_f64()));
-    if !wav.is_file() {
-        return Err(RenderError::new(Kind::Game, "the game's sound wasn't recorded (see the log)"));
-    }
-    to_device_rate(s, &wav, timescale)?;
+    finish_sound(s, &wav, timescale)?;
     mux(s, &video, &wav, out, settings.audio_delay_ms)?;
     let files = [out.clone(), wav].into_iter().chain(feeds.finish(s)?).collect();
     s.say(format!("wrote {}", out.display()));
