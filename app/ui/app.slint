@@ -40,16 +40,36 @@ export component AppWindow inherits Window {
     // too (Ctrl+S while typing a title). Esc leaves a text field; pressing a
     // control gives the keys back as well (KeyFocus, widgets.slint).
     forward-focus: keys-scope;
+    pure function nudge-x(ev: KeyEvent) -> int {
+        (ev.text == Key.LeftArrow ? -1 : ev.text == Key.RightArrow ? 1 : 0) * (ev.modifiers.shift ? 10 : 1)
+    }
+    pure function nudge-y(ev: KeyEvent) -> int {
+        (ev.text == Key.UpArrow ? -1 : ev.text == Key.DownArrow ? 1 : 0) * (ev.modifiers.shift ? 10 : 1)
+    }
     property <int> keys-back: KeyFocus.back;
     changed keys-back => { keys-scope.focus(); }
     keys-scope := FocusScope {
         key-pressed(ev) => {
             if ev.text == Key.Escape {
-                if Info.open { Info.open = false; }
+                if AppState.ov-dragging { AppState.ov-dragging = false; AppState.ov-cancel(); }
+                else if EditorState.viewer-moving { EditorState.viewer-moving = false; EditorState.viewer-cancel(); }
+                else if Info.open { Info.open = false; }
                 else if CameraState.open && CameraState.previewing { CameraState.stop-preview(); }
                 else if CameraState.open { CameraState.select(-1, -1); }
                 keys-scope.focus();
                 return accept;
+            }
+            // Alt+arrows nudge the overlay whose page is open, or the selected clip, a pixel (with Shift, ten).
+            if ev.modifiers.alt && !CameraState.open
+                && (ev.text == Key.LeftArrow || ev.text == Key.RightArrow || ev.text == Key.UpArrow || ev.text == Key.DownArrow) {
+                if AppState.mode == 0 && (AppState.page == 1 || AppState.page == 2 || AppState.page == 3 || AppState.page == 11) {
+                    AppState.ov-nudge(AppState.sel-ov, root.nudge-x(ev), root.nudge-y(ev));
+                    return accept;
+                }
+                if AppState.mode != 0 && EditorState.sel-box.length == 4 {
+                    EditorState.viewer-nudge(root.nudge-x(ev), root.nudge-y(ev));
+                    return accept;
+                }
             }
             if AppState.mode == 0 { return reject; }
             // The Camera page: its own undo and Delete, the arrows and , . to step, and with the game open K, Space, Up / Down (the step); the rest is the edit's.

@@ -170,7 +170,14 @@ export global EditorState {
     // The picture in the viewer: drag a clip (its box, shares of the picture) to move it.
     in property <[float]> sel-box: [];  // the selected clip's box at the playhead (x0, y0, x1, y1), [] if none showing
     callback viewer-press(float, float); // shares of the picture: picks the clip there (front first)
-    callback viewer-drag(float, float, bool); // moved by (shares of the picture), done on release
+    // moved by (shares of the picture); straight (Shift), snap (no Ctrl), how near a line catches (shares across, down); done on release
+    callback viewer-drag(float, float, bool, bool, float, float, bool);
+    in-out property <bool> viewer-moving;  // a clip is being dragged in the viewer (Esc puts it back)
+    callback viewer-cancel();
+    in property <float> guide-x: -1;       // the line across / down a dragged clip caught on (shares), -1 none
+    in property <float> guide-y: -1;
+    callback viewer-resize(bool);          // Ctrl+wheel: the selected clip a step bigger (true) or smaller
+    callback viewer-nudge(int, int);       // Alt+arrows: the selected clip moved by pixels of the video
     callback key-jump(int);            // -1 the key before, 1 the key after
     // its speed at the playhead (a file's picture or sound, not a title)
     in property <bool> sel-speedable;
