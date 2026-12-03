@@ -12,6 +12,7 @@ pub mod profile;
 pub mod rcon;
 pub mod sun;
 pub mod video;
+pub mod video_registry;
 pub mod window_size;
 
 use crate::error::{Kind, RenderError, Result};

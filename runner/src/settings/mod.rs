@@ -230,7 +230,7 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("demo_commands", "demos: console commands just before the start ([])"),
     ("clock", "the game-time clock (true)"),
     ("skip_readback", "skip startmovie's own readback (true)"),
-    ("threaded_drawing", "the game draws on a second thread while recording; needs the clock, Linux only (true)"),
+    ("threaded_drawing", "the game draws on a second thread while recording; needs the clock (true)"),
     ("smooth_demo_camera", "player demos: the camera moves every game frame, not once per demo tick, so the blur streaks (true)"),
     ("fast_files", "cheaper reads from the game's install, same files; Linux only (true)"),
     ("capture_args", "ffmpeg arguments for the capture layer, a path with spaces in double quotes; overrides encoder and hash (\"\")"),
@@ -417,10 +417,9 @@ impl Settings {
     }
 
     /// Whether this render draws on a second thread. It needs the clock to end
-    /// its frames on the main thread (srl_tickrate's SwapBuffers hook), which
-    /// the Windows build doesn't have yet.
+    /// its frames on the main thread (srl_tickrate's SwapBuffers hook).
     pub fn threaded(&self) -> bool {
-        self.threaded_drawing && self.clock && !cfg!(windows)
+        self.threaded_drawing && self.clock
     }
 }
 
