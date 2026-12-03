@@ -24,7 +24,7 @@ Select a row to see its timeline:
 Settings apply to every video unless you change them for one. Changed settings get a dot and a **reset** link, and **Make these my defaults** keeps them for every new video. The **?** next to a row explains it in full.
 - **Motion blur:** Smoothness (samples) and Blur length (exposure); **Soft ends** fades each streak's ends.
 - **Look:** game HUD, weapon, text messages; weapon and **player model** (stock or custom models from your install); Detail; Smooth edges; Edges from blur; HDR lighting; the depth effects (ambient occlusion, depth of field, distance haze, light shafts, bounced light), each with **Edit ›** for its strength and colour; **Colour**: exposure, contrast, saturation, colour wheels and presets (Vivid, Cinematic…), the editor's, shown in the open game as you drag. **Custom** takes console commands, one per line, for anything else.
-- **Overlays:** speed, keys and timer. Drag them in the preview to place them; style them on their own pages. Under Output, choose whether they go into the video, into a separate transparent `.overlay.mov`, or both.
+- **Overlays:** speed, keys and timer. Drag them in the preview to place them (hold Shift to keep a drag straight; they catch on the picture's edges and middle, Ctrl drags freely, Esc puts one back; Ctrl+wheel resizes, Alt+arrows nudge the one whose page is open); style them on their own pages. Under Output, choose whether they go into the video, into a separate transparent `.overlay.mov`, or both.
 - **Output:** video size, frame rate, 8- or 10-bit colour, map sounds, fall damage (CS:S replays only; hard landings play the hurt sound; turn it off for the silence of bhop servers, which block fall damage), and **Save to** (the folder for the videos; `out/app` otherwise).
 
 The **preview** shows what each setting does, without starting the game: a test scene drawn with the same blur as the render. Its **Preview** menu turns it off, pauses it, or changes how fast the scene moves.
@@ -67,6 +67,7 @@ Press **Render** on the page to render the path.
 ## The Edit screen
 The **Edit** switch at the top opens the editor. Finished renders appear in its media list; you can also drop in other videos and sound.
 
+- **Viewer:** drag text or a picture to move it, with the same Shift, snapping, Ctrl and Esc as the overlays; Ctrl+wheel resizes it, Alt+arrows nudge it.
 - **Timeline:** add clips, drag them, trim their edges, split them (S). A video's sound is its own clip, linked to the picture.
 - **Clip column:** a selected clip's place, size, speed, volume, **Colour** and **Look** (glow, vignette, grain, clarity…). Text clips (T) have their font, size, colour, box and outline.
 - **Crossfades and fades:** Ctrl+T crossfades two touching clips.
@@ -76,7 +77,7 @@ The **Edit** switch at the top opens the editor. Finished renders appear in its 
 - **Export:** presets **YouTube** (H.264 .mp4), **Original** (HEVC .mkv at the render's quality) and **Size limit** (fits a file size, e.g. 10 MB). **Settings ›** for the details.
 - **Projects** save by themselves; the project's name is its menu (new, open, save as).
 
-Keys: Space play/pause, K stop, L play, J back a second, arrows a frame, Home/End, S split, T text, E effects on/off, I/O export range, Ctrl+C/X/V, Ctrl+T crossfade, Ctrl+L link/unlink, Delete, Shift+Delete ripple delete, Ctrl+Z / Ctrl+Shift+Z undo/redo, Ctrl+S save, +/- zoom.
+Keys: Space play/pause, K stop, L play, J back a second, arrows a frame, Home/End, S split, T text, E effects on/off, I/O export range, Ctrl+C/X/V, Ctrl+T crossfade, Ctrl+L link/unlink, Delete, Shift+Delete ripple delete, Ctrl+Z / Ctrl+Shift+Z undo/redo, Ctrl+S save, +/- zoom, Alt+arrows nudge the selected clip (Shift: ten pixels).
 
 ## Job files and the command line
 For many videos, or scripts: a job file lists videos and their settings ([jobs/example.json](../jobs/example.json); every setting: [runner.md](runner.md)).

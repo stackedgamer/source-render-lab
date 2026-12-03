@@ -1,10 +1,12 @@
 // Dragging clips in the viewer: a press picks the clip in front under the
 // mouse (text before pictures) and a drag moves it, as the X and Y
-// sliders do (a key at the playhead once it is animated). The selected clip's
-// box is outlined on the picture.
+// sliders do (a key at the playhead once it is animated); Esc puts it back.
+// Ctrl+wheel resizes the selected clip, Alt+arrows nudge it. Its box is
+// outlined on the picture.
 
 use super::inspector::place_edit;
-use super::{EditorOf, ED};
+use super::{refresh, show_playhead, viewer, EditorOf, ED};
+use crate::drag_snap::{land, Step};
 use crate::AppWindow;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use srl_editor::compose::{self, Titles};
@@ -18,8 +20,15 @@ const AT_W: u32 = 1280;
 
 thread_local! {
     static TITLES: RefCell<Titles> = RefCell::default();
-    /// The clip being dragged and its X and Y when the press came.
-    static DRAGGING: Cell<Option<(f64, f64)>> = const { Cell::new(None) };
+    /// The clip being dragged: its X and Y when the press came, and its box then.
+    static DRAGGING: Cell<Option<Press>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy)]
+struct Press {
+    x: f64,
+    y: f64,
+    b: [f64; 4],
 }
 
 fn boxes(p: &Project, t: Time) -> Vec<(ClipId, [f64; 4])> {
@@ -50,11 +59,10 @@ pub(super) fn wire(ui: &AppWindow) {
                 let e = e.borrow();
                 let picked = boxes(&e.project, e.playhead)
                     .into_iter()
-                    .find(|(_, b)| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3])
-                    .map(|(id, _)| id);
+                    .find(|(_, b)| x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]);
                 (picked, e.playhead, e.selected)
             });
-            let Some(id) = picked else {
+            let Some((id, b)) = picked else {
                 DRAGGING.set(None);
                 return;
             };
@@ -63,21 +71,86 @@ pub(super) fn wire(ui: &AppWindow) {
             }
             let at = ED.with(|e| {
                 let p = &e.borrow().project;
-                let c = p.clip(id)?;
-                let s = c.source(p.rate.snap(t).clamp(c.at, c.end() - p.rate.frame()));
-                Some((c.placement.x.at(s), c.placement.y.at(s)))
+                Some(Press { x: setting_at(p, id, t, Setting::X)?, y: setting_at(p, id, t, Setting::Y)?, b })
             });
             DRAGGING.set(at);
         }
     });
-    ui.editor().on_viewer_drag(move |dx, dy, done| {
-        let (Some(ui), Some((x0, y0))) = (weak.upgrade(), DRAGGING.get()) else { return };
-        place_edit(&ui, done, |p, id, t| {
-            ops::set_setting(p, id, Setting::X, t, x0 + dx as f64);
-            ops::set_setting(p, id, Setting::Y, t, y0 + dy as f64)
-        });
-        if done {
-            DRAGGING.set(None);
+    ui.editor().on_viewer_drag({
+        let weak = weak.clone();
+        move |dx, dy, straight, snap, reach_x, reach_y, done| {
+            let (Some(ui), Some(press)) = (weak.upgrade(), DRAGGING.get()) else { return };
+            let step = Step {
+                b: press.b,
+                dx: dx as f64,
+                dy: dy as f64,
+                straight,
+                snap,
+                reach: (reach_x as f64, reach_y as f64),
+            };
+            let l = land(&step);
+            place_edit(&ui, done, |p, id, t| {
+                ops::set_setting(p, id, Setting::X, t, press.x + l.dx);
+                ops::set_setting(p, id, Setting::Y, t, press.y + l.dy)
+            });
+            let guide = |g: Option<f64>| if done { -1.0 } else { g.map_or(-1.0, |g| g as f32) };
+            ui.editor().set_guide_x(guide(l.guide_x));
+            ui.editor().set_guide_y(guide(l.guide_y));
+            if done {
+                DRAGGING.set(None);
+            }
         }
     });
+    ui.editor().on_viewer_cancel({
+        let weak = weak.clone();
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            DRAGGING.set(None);
+            ui.editor().set_guide_x(-1.0);
+            ui.editor().set_guide_y(-1.0);
+            viewer().stop();
+            ED.with(|e| {
+                let e = &mut *e.borrow_mut();
+                if let Some(before) = e.drag.take() {
+                    e.project = before;
+                }
+            });
+            refresh(&ui);
+            show_playhead(&ui, true);
+        }
+    });
+    ui.editor().on_viewer_resize({
+        let weak = weak.clone();
+        move |grow| {
+            let Some(ui) = weak.upgrade() else { return };
+            let by = if grow { 1.1 } else { 1.0 / 1.1 };
+            place_edit(&ui, true, |p, id, t| {
+                let Some(size) = setting_at(p, id, t, Setting::Size) else { return false };
+                ops::set_setting(p, id, Setting::Size, t, (size * by).clamp(0.05, 4.0))
+            });
+        }
+    });
+    ui.editor().on_viewer_nudge(move |px, py| {
+        let Some(ui) = weak.upgrade() else { return };
+        place_edit(&ui, true, |p, id, t| {
+            let (w, h) = (p.width.max(1) as f64, p.height.max(1) as f64);
+            let (Some(x), Some(y)) = (setting_at(p, id, t, Setting::X), setting_at(p, id, t, Setting::Y)) else {
+                return false;
+            };
+            ops::set_setting(p, id, Setting::X, t, x + px as f64 / w);
+            ops::set_setting(p, id, Setting::Y, t, y + py as f64 / h)
+        });
+    });
+}
+
+/// A clip's setting as it shows at the timeline's `t` (smoothed between keys if so).
+fn setting_at(p: &Project, id: ClipId, t: Time, s: Setting) -> Option<f64> {
+    let c = p.clip(id)?;
+    let v = c.placement.at(c.source(p.rate.snap(t).clamp(c.at, c.end() - p.rate.frame())));
+    Some(match s {
+        Setting::X => v.x,
+        Setting::Y => v.y,
+        Setting::Size => v.size,
+        Setting::Opacity => v.opacity,
+    })
 }
