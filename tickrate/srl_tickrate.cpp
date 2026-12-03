@@ -120,7 +120,8 @@ static float CommandLineTickrate()
 // code, see docs/windows.md. -1: not found yet, readback left on.
 static const int kGetRenderContextSlot = SRL_WIN_GETRENDERCONTEXT_SLOT;
 static const int kReadPixelsAndStretchSlot = SRL_WIN_READPIXELS_SLOT;
-static const int kSwapBuffersSlot = -1;  // not read from materialsystem.dll yet: no threaded drawing
+// IMaterialSystem has no overloads or destructor before it, so MSVC's slot is GCC's (as 98 and 101 above).
+static const int kSwapBuffersSlot = 40;
 #else
 static const int kGetRenderContextSlot = 98;
 static const int kReadPixelsAndStretchSlot = 101;

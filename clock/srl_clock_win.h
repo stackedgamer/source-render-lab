@@ -28,11 +28,18 @@ static void hook_shader_present(void *self)
 		g_timing = getenv("SRL_CLOCK_TIMING") != NULL;
 	double t0 = g_timing ? mono_ms() : 0.0;
 	real_shader_present(self);
-	if (g_timing)
+	if (g_timing && !atomic_load(&g_queued))
 		timing_frame(t0, mono_ms());
 	if (atomic_fetch_add(&g_present_calls, 1) == 0)
 		fprintf(stderr, "[srl_clock] the game presents with IShaderDevice::Present\n");
-	frame_end();
+	// Threaded drawing: Present runs on the material system's thread, so frames end on the main thread instead
+	// (srl_clock_main_frame, from srl_tickrate's SwapBuffers hook), as on Linux.
+	uintptr_t main_thread = atomic_load(&g_main_thread);
+	if (main_thread && main_thread != this_thread() && !atomic_exchange(&g_queued, 1))
+		fprintf(stderr, "[srl_clock] Present runs off the main thread (threaded drawing): frames end on the main thread%s\n",
+			atomic_load(&g_virtual) ? "; TOO LATE, the clock is already running: this render is wrong" : "");
+	if (!atomic_load(&g_queued))
+		frame_end();
 }
 
 static int write_ptr(void **where, void *value)

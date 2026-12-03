@@ -187,7 +187,7 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
         }
     }
     reset_config(&game_dir);
-    write_videoconfig(&game_dir, l.detail, l.msaa, l.hdr);
+    write_videoconfig(&game_dir, l.detail, l.msaa, l.hdr).map_err(|e| RenderError::new(Kind::Game, e))?;
     crate::game::note_font::write(game.folder, &install, &game_dir);
     let mut cmd = if cfg!(windows) {
         // -vulkan: the game's Vulkan renderer (DXVK, bin/x64/dxvk_d3d9.dll);

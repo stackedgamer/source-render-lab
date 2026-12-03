@@ -41,8 +41,8 @@ pub struct Profile {
     /// Where the app looks for a map the game is missing.
     pub map_site: MapSite,
     /// A Strata Source game (Momentum Mod): D3D11 through DXVK, no rcon, no
-    /// Metamod, ignores SIGTERM. Renders replays only, on Linux only
-    /// (`momentum/`, docs/runner.md).
+    /// Metamod, ignores SIGTERM. Renders replays only
+    /// (`momentum/`, docs/runner.md; on Windows from a mirror with DXVK, docs/windows.md).
     pub strata: bool,
 }
 

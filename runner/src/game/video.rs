@@ -88,29 +88,30 @@ const MOMENTUM_LEVELS: &[(&str, &str)] = &[
     ("mat_forceaniso", "16"),
 ];
 
-/// Writes videoconfig_linux.cfg for this render: the base one with the detail,
-/// MSAA and HDR. (On Windows the game keeps these in the registry; there only
-/// the live commands and the launch's +mat_hdr_level apply.)
-pub fn write_videoconfig(game_dir: &Path, detail: Detail, msaa: u32, hdr: bool) {
-    let path = game_dir.join("videoconfig_linux.cfg");
-    let base = game_dir.join("videoconfig_linux.base.cfg");
-    if cfg!(windows) {
-        return;
-    }
-    let Ok(mut text) = std::fs::read_to_string(&base) else { return };
+/// This render's video config: the best picture, the detail's shadows, MSAA (the game reads it only at launch) and HDR.
+fn video_values(detail: Detail, msaa: u32, hdr: bool) -> Vec<(&'static str, String)> {
     let mut values: Vec<(&str, String)> = VIDEOCONFIG.iter().map(|(k, v)| (*k, v.to_string())).collect();
     values.push(("r_shadowrendertotexture", detail.shadow_shapes().to_string()));
-    if msaa > 0 {
-        for (k, v) in [("ScreenMSAA", msaa), ("ScreenMSAAQuality", 0), ("mat_antialias", msaa), ("mat_aaquality", 0)] {
-            values.retain(|(x, _)| *x != k);
-            values.push((k, v.to_string()));
-        }
+    for (k, v) in [("ScreenMSAA", msaa), ("ScreenMSAAQuality", 0), ("mat_antialias", msaa), ("mat_aaquality", 0)] {
+        values.push((k, v.to_string()));
     }
     values.push(("mat_hdr_level", if hdr { "2" } else { "0" }.to_string()));
+    values
+}
+
+/// Writes this render's video config where the game reads it: videoconfig_linux.cfg from the base one on Linux, our
+/// folder's own registry key on Windows. Games without a base one (Momentum) keep their own.
+pub fn write_videoconfig(game_dir: &Path, detail: Detail, msaa: u32, hdr: bool) -> Result<(), String> {
+    let base = game_dir.join("videoconfig_linux.base.cfg");
+    let Ok(mut text) = std::fs::read_to_string(&base) else { return Ok(()) };
+    let values = video_values(detail, msaa, hdr);
+    if cfg!(windows) {
+        return crate::game::video_registry::write(game_dir, &values);
+    }
     for (k, v) in values {
         text = set_value(&text, k, &v);
     }
-    let _ = std::fs::write(path, text);
+    std::fs::write(game_dir.join("videoconfig_linux.cfg"), text).map_err(|e| format!("writing the video config: {e}"))
 }
 
 /// The detail's one live difference (Momentum adds it to its own commands).
@@ -196,6 +197,14 @@ mod tests {
         momentum_levels(&f, false);
         assert!(std::fs::read_to_string(&f).unwrap().contains("\t\"setting.volumetrics_quality_level\"\t\t\"0\"\n"));
         let _ = std::fs::remove_file(&f);
+    }
+
+    #[test]
+    fn msaa_is_always_written() {
+        // The registry keeps the last render's 8x: 0 must be written too.
+        let off = video_values(Detail::Maximum, 0, true);
+        assert!(off.contains(&("ScreenMSAA", "0".into())) && off.contains(&("mat_hdr_level", "2".into())));
+        assert!(video_values(Detail::Maximum, 4, false).contains(&("ScreenMSAA", "4".into())));
     }
 
     #[test]
