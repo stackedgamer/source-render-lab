@@ -25,7 +25,7 @@ srl-render: renders SourceJump and Momentum replays and Source game demos (CS:S,
   srl-render run-tf2|run-dods|run-hl2dm [game args...]   the same for TF2, DoD:S, HL2DM
   srl-render pick-encoder               the encoder a render would use
   srl-render rcon \"command; another\" ...
-  srl-render live <jobs.json>           the live camera viewfinder on its first job (Linux),
+  srl-render live <jobs.json>           the live camera viewfinder on its first job,
       driven by lines on stdin (seek, own, pose, shots, preview, key, wait, quit)
   srl-render demo-info <demo.dem> [--views out.tsv]
   srl-render demo-players <demo.dem> [--out prefix] [--max-tick N] [--every N] [--views entity file]
