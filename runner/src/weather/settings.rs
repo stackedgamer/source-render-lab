@@ -75,6 +75,22 @@ impl Weather {
         }
     }
 
+    /// Motion blur's game steps per video frame and exposure with a spare
+    /// frame for the plain frame (motion blur's long one, never blended in,
+    /// which srl_tickrate draws plain when it covers more than one step):
+    /// with the shutter open all frame ("Very long") two more steps, the
+    /// shutter 2/n shorter (64 samples: 66, 64 blended, a long frame over
+    /// two); with motion blur off three, one shown unblurred, a long one plain.
+    /// Either way one more frame drawn.
+    pub fn blur_with_spare(samples: u32, exposure: f64) -> (u32, f64) {
+        let blended = ((samples as f64 * exposure).round() as u32).clamp(1, samples.max(1));
+        match samples {
+            0 | 1 => (3, 1.0 / 3.0),
+            n if blended + 1 >= n => (blended + 2, blended as f64 / (blended + 2) as f64),
+            n => (n, exposure),
+        }
+    }
+
     /// The same variables read back (`srl-render render`).
     pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Weather, String> {
         let read = |k: &str| -> Result<Option<f64>, String> {
@@ -108,6 +124,15 @@ mod tests {
         let mut env = std::collections::BTreeMap::new();
         build.env(|k, v| _ = env.insert(k.to_string(), v));
         assert_eq!(Weather::from_env(|k| env.get(k).cloned()).unwrap(), build);
+        assert_eq!(Weather::blur_with_spare(64, 0.25), (64, 0.25));
+        assert_eq!(Weather::blur_with_spare(64, 1.0), (66, 64.0 / 66.0));
+        assert_eq!(Weather::blur_with_spare(1, 1.0), (3, 1.0 / 3.0));
+        for (n, e) in
+            [Weather::blur_with_spare(16, 1.0), Weather::blur_with_spare(1, 1.0), Weather::blur_with_spare(8, 0.95)]
+        {
+            let blended = (n as f64 * e).round() as u32;
+            assert!(n - blended >= 2, "a long frame over two steps or more: {n} {e}");
+        }
         let mut none = Vec::new();
         Weather::default().env(|k, _| none.push(k.to_string()));
         assert!(none.is_empty());

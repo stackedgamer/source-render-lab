@@ -17,15 +17,17 @@ fn shelter(x: f32, y: f32) -> i32 {
     return bitcast<i32>(select(word << 16u, word, (k & 1u) == 1u)) >> 16u;
 }
 
-// Whether the column at the map's (x, y) shelters a point at height `z`
-// (2 units' slack).
-fn covered(x: f32, y: f32, z: f32) -> bool {
+// Whether the column at the map's (x, y), `d` units from a point at height
+// `z`, shelters it: its cover is higher above the point than it is far
+// (weather falls at up to 45 degrees), 2 units' slack; a raised rim beside a
+// platform's top doesn't, a roof over it does.
+fn covered(x: f32, y: f32, z: f32, d: f32) -> bool {
     let h = shelter(x, y);
-    return h != OPEN && z < f32(h) - 2.0;
+    return h != OPEN && f32(h) - z > 2.0 + d;
 }
 
 // How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
-// sheltered). A point is open at or above its column's shelter, read a cell
+// sheltered), read where its edge wanders (below). A point is open at or above its column's shelter, read a cell
 // and a half out along the surface's facing (a wall goes by the column in
 // front of it, not by the roof edge its top meets). Under shelter there or a
 // cell around it, it gets none: the solid inside an outer wall has no ceiling
@@ -36,10 +38,16 @@ fn covered(x: f32, y: f32, z: f32) -> bool {
 // cover's height (it falls slanted: a high overhang shelters softly, a low
 // roof crisply). A sloped surface may climb that far under the cover.
 fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
-    let base = w.xy + n.xy * 1.5 * p.sky_cell;
+    // On surfaces facing up, where the shelter is read wanders up to 14 units
+    // on world-space noise (48 units across), so snow ends in an uneven line,
+    // not a roof's straight edge: in under cover here, short of it there.
+    // Walls don't (blobs of sky on a sheltered pillar).
+    let wander = (vec2(value_noise(w / 48.0), value_noise(w / 48.0 + 19.0)) - 0.5) * 28.0 * smoothstep(0.5, 0.9, n.z);
+    let base = w.xy + n.xy * 1.5 * p.sky_cell + wander;
     let c = p.sky_cell;
-    if (covered(base.x, base.y, w.z) || covered(base.x + c, base.y, w.z) || covered(base.x - c, base.y, w.z)
-        || covered(base.x, base.y + c, w.z) || covered(base.x, base.y - c, w.z)) {
+    let d = length(wander);
+    if (covered(base.x, base.y, w.z, d) || covered(base.x + c, base.y, w.z, d + c) || covered(base.x - c, base.y, w.z, d + c)
+        || covered(base.x, base.y + c, w.z, d + c) || covered(base.x, base.y - c, w.z, d + c)) {
         return 0.0;
     }
     let slope = sqrt(max(1.0 - n.z * n.z, 0.0)) / max(abs(n.z), 0.2);

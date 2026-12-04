@@ -154,35 +154,47 @@ fn sky_near(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
 // change it for the overcast (rgb, the picture is multiplied by it). The grey
 // sky's light is the open surfaces' average (so the picture keeps its
 // brightness), more on surfaces facing up than on walls. Returns the light
-// (rgb; -1 not known) and writes the change.
-fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> vec3<f32> {
+// (rgb) and how far it can be trusted (w, 0-1: not in the plain frame, at an
+// edge or on a near-black material, where the ratio runs wild), and writes
+// the change and how far it is trusted: where the light can't be trusted
+// the open surfaces' average change, at 0.8 of its tint (all of it gave a
+// shaded wall a teal cast, half left doorways' sides gold); the recording
+// prefers trusted neighbours there.
+fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> vec4<f32> {
     let kept = look[overcast_kept()];
     let plain = plain_colour(w);
-    let k = p.overcast * open;
+    // How much the grey sky reaches: open sky, or for a sheltered point near an
+    // opening (under an arch, a doorway's sides) a share by how much sky is near.
+    var near = 0.0;
+    var reach = open;
+    if (p.overcast > 0.0 && open < 1.0) {
+        near = sky_near(w, n, x, y);
+        reach = max(open, (1.0 - open) * smoothstep(0.0, 0.5, near));
+    }
+    let average = max(dot(kept.rgb, LUMA), 1e-3);
+    let fallback = mix(vec3(1.0), average * mix(vec3(1.0), kept.rgb / average, 0.8), reach * p.overcast);
     if (plain.w == 0.0) {
-        // Not in the plain frame: the open surfaces' average change.
-        look[relight_base() + i] = vec4(mix(vec3(1.0), kept.rgb, open), 1.0);
-        return vec3(-1.0);
+        look[relight_base() + i] = vec4(fallback, 0.0);
+        return vec4(0.0);
     }
     // Per channel and unclamped: a low sun is so orange that any limit on the
-    // light's tint left the walls olive (a faint fringe can show where the
-    // plain colour came from an edge's far side).
+    // light's tint left the walls olive.
     let light = min(block_colour(x, y) / max(plain.rgb, vec3(0.02)), vec3(8.0));
+    let trust = smoothstep(0.6, 1.0, plain.w) * smoothstep(0.015, 0.06, dot(plain.rgb, LUMA));
     var change = vec3(1.0);
     if (p.overcast > 0.0 && kept.w > 0.0) {
         let sky = vec3(0.96, 1.0, 1.05) * kept.w * (0.6 + 0.4 * n.z) / 0.8;
-        var lit = mix(light, sky, k);
+        var lit = mix(light, sky, p.overcast * open);
         if (open < 1.0) {
-            let near = sky_near(w, n, x, y);
             lit = mix(lit, sky * (0.3 + 0.4 * near), p.overcast * (1.0 - open) * smoothstep(0.0, 0.5, near));
         }
-        change = clamp(lit / max(light, vec3(0.02)), vec3(0.0), vec3(4.0));
-        // At an edge (only some plain points matched) the ratio's hue is
-        // unreliable (fringes): lean on the open surfaces' average change.
-        change = mix(mix(vec3(1.0), kept.rgb, open), change, smoothstep(0.6, 1.0, plain.w));
+        // At most 4x, scaled evenly: capping each channel left a deep
+        // shadow's orange bounce in and multiplied it (doorways' sides gold).
+        change = lit / max(light, vec3(0.02));
+        change *= min(1.0, 4.0 / max(max(change.r, change.g), max(change.b, 1e-4)));
     }
-    look[relight_base() + i] = vec4(change, 1.0);
-    return light;
+    look[relight_base() + i] = vec4(mix(fallback, change, trust), trust);
+    return vec4(light, trust);
 }
 
 // The sky (and the 3D skybox's scenery) under the overcast: its colour

@@ -235,10 +235,16 @@ const SKY: f32 = 1e6;
 // The direction a surface faces, from its neighbours, taking on each axis the
 // one nearer in depth so edges don't bend it; toward the camera.
 fn normal_at(x: i32, y: i32, c: vec3<f32>) -> vec3<f32> {
-    let l = view_pos(x - 1, y);
-    let r = view_pos(x + 1, y);
-    let u = view_pos(x, y - 1);
-    let b = view_pos(x, y + 1);
+    return normal_over(x, y, c, 1);
+}
+
+// The same from the neighbours `k` points away: over a wider patch small
+// bumps (lego studs) don't count.
+fn normal_over(x: i32, y: i32, c: vec3<f32>, k: i32) -> vec3<f32> {
+    let l = view_pos(x - k, y);
+    let r = view_pos(x + k, y);
+    let u = view_pos(x, y - k);
+    let b = view_pos(x, y + k);
     let dx = select(c - l, r - c, abs(r.z - c.z) < abs(c.z - l.z));
     let dy = select(c - u, b - c, abs(b.z - c.z) < abs(c.z - u.z));
     var n = normalize(cross(dx, dy));
@@ -554,19 +560,23 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
             let n = ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z;
             v.x = open_sky(at, n, x, y);
-            v.y = snow_cover(at, n, v.x);
-            var light = vec3(-1.0);
+            // Snow settles over small bumps: it goes by the facing over 8
+            // pixels too, whichever faces up more.
+            let wide = normal_over(x, y, c, 4);
+            let nw = ax.right * wide.x + ax.up * wide.y + ax.forward * wide.z;
+            v.y = snow_cover(at, select(n, nw, nw.z > n.z), v.x);
+            var light = vec4(0.0);
             if (p.plain != 0u) {
                 light = overcast(i, x, y, at, n, v.x);
             }
-            if (light.x >= 0.0) {
-                v.w = max(dot(light, LUMA), 1e-4);
+            if (light.w > 0.5) {
+                v.w = max(dot(light.rgb, LUMA), 1e-4);
             }
             if (v.y > 0.0) {
                 // The snow takes the light as the video shows it: the
-                // overcast's, the game's, or without the plain frame a guess.
-                if (light.x >= 0.0) {
-                    v.z = v.y * min(dot(light * look[relight_base() + i].rgb, LUMA), 1.0 / 0.86);
+                // overcast's, the game's, or where that isn't known a guess.
+                if (light.w > 0.5) {
+                    v.z = v.y * min(dot(light.rgb * look[relight_base() + i].rgb, LUMA), 1.0 / 0.86);
                 } else {
                     v.z = v.y * snow_light(x, y, c.z);
                 }

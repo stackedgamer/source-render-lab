@@ -235,7 +235,7 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
                 snow_from: amount("SRL_CAPTURE_WEATHER_SNOW_FROM"),
                 show_open: var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1"),
                 overcast: amount("SRL_CAPTURE_WEATHER_OVERCAST").unwrap_or(0.0),
-                plain: var("SRL_PLAIN_FRAME").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
+                plain: var("SRL_PLAIN_FRAME").is_some_and(|v| v == "1") && CONFIG.blur_mult > CONFIG.blur_frames,
             };
             let any = w.snow > 0.0 || w.snow_from.is_some_and(|a| a > 0.0) || w.show_open || w.overcast > 0.0;
             (OPEN_SKY.is_some() && any).then_some(w)

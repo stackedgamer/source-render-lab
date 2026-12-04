@@ -156,15 +156,17 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
 
 // The weather's values at a full-resolution pixel (depth.wgsl `look_at`).
 fn weather_at(x: u32, y: u32) -> vec4<f32> {
-    return up_by_depth(p.weather_base, x, y);
+    return up_by_depth(p.weather_base, x, y, false);
 }
 
 // The per-point values that start at `base` at a full-resolution pixel, from
 // the 3x3 half-resolution points around it, the ones that looked at the
 // pixel's own distance counting most (each point worked at its block's top
 // left pixel), so snow and the overcast's light don't smear across a doorway's
-// or a ledge's edge.
-fn up_by_depth(base: u32, x: u32, y: u32) -> vec4<f32> {
+// or a ledge's edge. With `by_trust` also by each point's w (the overcast's
+// trust in its light), so a doorway's side or an edge takes its trusted
+// neighbours' change.
+fn up_by_depth(base: u32, x: u32, y: u32, by_trust: bool) -> vec4<f32> {
     let hw = half_w();
     let hh = half_h();
     let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
@@ -179,8 +181,12 @@ fn up_by_depth(base: u32, x: u32, y: u32) -> vec4<f32> {
         let qi = u32(q.y) * hw + u32(q.x);
         let rel = abs(look[p.pixels_base + qi].x - z) / max(z, 1.0) / 0.03;
         let w = (near.x * near.y + 1e-4) / (1.0 + rel * rel * rel * rel);
-        sum += look[base + qi] * w;
-        weight += w;
+        let v = look[base + qi];
+        // By trust the nearness counts at least 0.05, so trusted neighbours
+        // outweigh an untrusted point under the pixel.
+        let wt = select(w, max(near.x * near.y, 0.05) / (1.0 + rel * rel * rel * rel) * (0.02 + v.w), by_trust);
+        sum += v * wt;
+        weight += wt;
     }
     return sum / max(weight, 1e-12);
 }
@@ -257,7 +263,7 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     if ((p.look & 2048u) != 0u) {
         // The overcast: the light changed to a grey sky's on open surfaces
         // (after the weather's points and the scene's brightness).
-        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y).rgb;
+        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, true).rgb;
     }
     if ((p.look & 1024u) != 0u) {
         // Settled snow over the surface, lit as the video lights it there.
