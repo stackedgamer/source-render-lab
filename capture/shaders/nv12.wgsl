@@ -59,7 +59,7 @@ struct Params {
     bounce_light: f32,
     bounce_radius: f32,
     gap_base: u32, // where the gap fill's per-point motion starts in `look` (after its camera)
-    dof_base: u32, // where the depth of field's per-point 2x2 pixel distances start in `look`
+    pixels_base: u32, // where the per-point 2x2 pixel distances start in `look` (depth of field, weather)
     // The viewfinder's note (clock_link.rs `note_boxes`), left out of the effects: its left and first
     // line's top, line pitch and height (16 bits each), the 8 lines' widths (two a word; all 0: none).
     note_at: u32,
@@ -136,7 +136,7 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let hh = half_h();
     let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
-    let z = look[p.dof_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
+    let z = look[p.pixels_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
     let at = (vec2(f32(x), f32(y)) + 0.5) * 0.5;
     var sum = vec4(0.0);
     var weight = 0.0;
@@ -145,9 +145,34 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
         let off = abs(at - (vec2<f32>(q) + 0.5));
         let near = max(vec2(1.0) - off, vec2(0.0));
         let qi = u32(q.y) * hw + u32(q.x);
-        let rel = abs(nearest(look[p.dof_base + qi]) - z) / max(z, 1.0) / 0.05;
+        let rel = abs(nearest(look[p.pixels_base + qi]) - z) / max(z, 1.0) / 0.05;
         let w = near.x * near.y / (1.0 + rel * rel);
         sum += dof[hw * hh + qi] * w;
+        weight += w;
+    }
+    return sum / max(weight, 1e-12);
+}
+
+// The weather's values at a full-resolution pixel, from the 3x3
+// half-resolution points around it, the ones that looked at the pixel's own
+// distance counting most (each point worked at its block's top left pixel),
+// so snow doesn't smear across a doorway's or a ledge's edge.
+fn weather_at(x: u32, y: u32) -> vec4<f32> {
+    let hw = half_w();
+    let hh = half_h();
+    let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
+    let z = look[p.pixels_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
+    let at = vec2(f32(x), f32(y)) * 0.5;
+    var sum = vec4(0.0);
+    var weight = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+        let q = clamp(b + vec2(i32(k % 3u) - 1, i32(k / 3u) - 1), vec2(0), vec2(i32(hw) - 1, i32(hh) - 1));
+        let off = abs(at - vec2<f32>(q));
+        let near = max(vec2(1.0) - off, vec2(0.0));
+        let qi = u32(q.y) * hw + u32(q.x);
+        let rel = abs(look[p.pixels_base + qi].x - z) / max(z, 1.0) / 0.03;
+        let w = (near.x * near.y + 1e-4) / (1.0 + rel * rel * rel * rel);
+        sum += look[p.weather_base + qi] * w;
         weight += w;
     }
     return sum / max(weight, 1e-12);
@@ -224,7 +249,7 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 1024u) != 0u) {
         // Settled snow over the surface, lit as the game lights it there.
-        let w = up_from(p.weather_base, x, y);
+        let w = weather_at(x, y);
         o = o * (1.0 - w.y) + SNOW * w.z;
     }
     if ((p.look & 1u) != 0u) {
@@ -234,7 +259,7 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
         o = mix(o, look[half_w() * half_h()].rgb, l.y);
     }
     if ((p.look & 512u) != 0u) {
-        o *= mix(vec3(0.35, 0.5, 1.0), vec3(1.0), up_from(p.weather_base, x, y).x);
+        o *= mix(vec3(0.35, 0.5, 1.0), vec3(1.0), weather_at(x, y).x);
     }
     return o;
 }
@@ -487,7 +512,7 @@ fn dof_down(@builtin(global_invocation_id) id: vec3<u32>) {
     let x = min(id.x * 2u, p.width - 2u);
     let y = min(id.y * 2u, p.height - 2u);
     let i = id.y * hw + id.x;
-    let px = look[p.dof_base + i];
+    let px = look[p.pixels_base + i];
     let keep = select(vec4(0.0), vec4(1.0), px <= vec4(nearest(px) * 1.05 + 1.0));
     let c = acc[y * p.width + x].rgb * keep.x + acc[y * p.width + x + 1u].rgb * keep.y
         + acc[(y + 1u) * p.width + x].rgb * keep.z + acc[(y + 1u) * p.width + x + 1u].rgb * keep.w;

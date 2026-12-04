@@ -473,7 +473,7 @@ impl Capture {
         if room.dof.is_some() {
             // Each point's 2x2 pixel distances, for `resolve` to keep in-focus pixels sharp.
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
-            params[64..68].copy_from_slice(&(room.dof_base(points) as u32).to_ne_bytes());
+            params[64..68].copy_from_slice(&(room.pixels_base(points) as u32).to_ne_bytes());
         }
         if room.weather.is_some() {
             // Each point's weather (depth.wgsl `look_at`): how open the sky is above it, its snow.

@@ -128,16 +128,17 @@ impl Look {
         if self.bounce.is_some() { 2 * points + 4 } else { points + 3 }
     }
 
-    /// Where the depth of field's per-pixel distances start (depth.wgsl
-    /// `dof_base`): after the gap fill's part.
-    pub(crate) fn dof_base(&self, points: u64) -> u64 {
+    /// Where the per-pixel distances start (depth.wgsl `pixels_base`), which
+    /// keep depth of field and weather sharp at full resolution: after the
+    /// gap fill's part.
+    pub(crate) fn pixels_base(&self, points: u64) -> u64 {
         self.gap_base(points) + if self.gap { 4 + points } else { 0 }
     }
 
     /// Where the weather's per-point values start (depth.wgsl `look_at`):
-    /// after the depth of field's.
+    /// after the per-pixel distances.
     pub(crate) fn weather_base(&self, points: u64) -> u64 {
-        self.dof_base(points) + if self.dof.is_some() { points } else { 0 }
+        self.pixels_base(points) + if self.dof.is_some() || self.weather.is_some() { points } else { 0 }
     }
 
     /// The depth's buffer's size in vec4s.

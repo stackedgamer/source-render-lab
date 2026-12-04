@@ -18,27 +18,34 @@ fn shelter(x: f32, y: f32) -> i32 {
 }
 
 // How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
-// sheltered). A point is open at or above its column's shelter, read a cell
-// and a half out along the surface's facing (a wall goes by the column in
-// front of it, not by the roof edge its top meets), at four points turned per
-// pixel and frame, so roof edges come out soft in the blend: within 8 units,
-// and 0.2 x the cover's height more (weather falls slanted, so a high
-// overhang shelters softly, a low roof crisply). A sloped surface may climb
-// that far under the cover.
+// sheltered). A point is open at or above its column's shelter (2 units'
+// slack), read a cell and a half out along the surface's facing (a wall goes
+// by the column in front of it, not by the roof edge its top meets); under its
+// own column's shelter it gets none, so nothing shows along the inside of an
+// outer wall or a doorway. An open point near cover is softened by four points
+// turned per pixel and frame, so roof edges come out soft in the blend, on the
+// open side only: within 8 units, and 0.2 x the cover's height more (weather
+// falls slanted, so a high overhang shelters softly, a low roof crisply). A
+// sloped surface may climb that far under the cover.
 fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
     let base = w.xy + n.xy * 1.5 * p.sky_cell;
-    let over = shelter(base.x, base.y);
-    let high = select(clamp(f32(over) - w.z, 0.0, 512.0), 0.0, over == OPEN);
-    let reach = 8.0 + 0.2 * high;
+    let own = shelter(base.x, base.y);
+    if (own != OPEN && w.z < f32(own) - 2.0) {
+        return 0.0;
+    }
     let slope = sqrt(max(1.0 - n.z * n.z, 0.0)) / max(abs(n.z), 0.2);
     let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
     let turn = (noise + f32(p.frame % 64u) * 0.618034) * 6.2831853;
     var open = 0.0;
     for (var k = 0u; k < 4u; k++) {
         let a = turn + f32(k) * 1.5707963;
-        let r = reach * sqrt((f32(k) + 0.5) / 4.0);
-        let q = base + vec2(cos(a), sin(a)) * r;
-        let h = shelter(q.x, q.y);
+        let u = sqrt((f32(k) + 0.5) / 4.0);
+        let dir = vec2(cos(a), sin(a));
+        // How high the cover is that way decides how far it reaches.
+        let near = shelter(base.x + dir.x * 8.0 * u, base.y + dir.y * 8.0 * u);
+        let high = select(clamp(f32(near) - w.z, 0.0, 512.0), 0.0, near == OPEN);
+        let r = (8.0 + 0.2 * high) * u;
+        let h = shelter(base.x + dir.x * r, base.y + dir.y * r);
         if (h == OPEN || w.z >= f32(h) - 2.0 - r * slope) {
             open += 0.25;
         }
@@ -103,14 +110,21 @@ fn scene_light_at() -> u32 {
 // The light the game's own picture shows around a half-resolution point: its
 // brightness over 8x8 pixels, as if the surfaces there were a mid grey
 // (0.3, linear), so the game's shadows and shading carry into the snow; by
-// brightness alone, as a ratio per channel tints the snow. A dark material
-// (a black platform) would make dark snow: at least most of the scene's
-// brightness counts (0.8). At most what keeps the snow at white.
-fn snow_light(x: i32, y: i32) -> f32 {
+// brightness alone, as a ratio per channel tints the snow. Only pixels at
+// about the point's distance count, so a dark room beyond a doorway or under
+// a ledge doesn't grey the snow at its edge. A dark material (a black
+// platform) would make dark snow: at least most of the scene's brightness
+// counts (0.8). At most what keeps the snow at white.
+fn snow_light(x: i32, y: i32, z: f32) -> f32 {
     var sum = 0.0;
+    var count = 0.0;
     for (var k = 0; k < 16; k++) {
-        sum += brightness(vec2(2 * x + 2 * (k % 4) - 3, 2 * y + 2 * (k / 4) - 3));
+        let q = vec2(x + k % 4 - 2, y + k / 4 - 2);
+        if (abs(view_pos(q.x, q.y).z - z) < 0.1 * z) {
+            sum += brightness(vec2(2 * q.x + 1, 2 * q.y + 1));
+            count += 1.0;
+        }
     }
     let least = 0.8 * look[scene_light_at()].x;
-    return min(max(sum / 16.0, least) / 0.3, 1.0 / 0.86);
+    return min(max(sum / max(count, 1.0), least) / 0.3, 1.0 / 0.86);
 }

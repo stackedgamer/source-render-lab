@@ -96,7 +96,7 @@ var<immediate> p: Params;
 // With weather, `look_at` works out per point how open the sky is over it, from
 // the map's open-sky grid (binding 5), how much snow covers it and the snow's
 // light times that (weather_base).
-// With depth of field then (`dof_base`) per point its 2x2 pixels' distances.
+// With depth of field or weather then (`pixels_base`) per point its 2x2 pixels' distances.
 @group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
 // The open-sky grid's heights, two to a word (the first in the low half),
 // OPEN where nothing shelters the cell.
@@ -139,9 +139,9 @@ fn depth_ms(@builtin(global_invocation_id) id: vec3<u32>) {
         if (id.x < hs.x && id.y < hs.y) {
             let q = half_source(id.xy);
             dst[id.y * hs.x + id.x] = distance(textureLoad(ms, q, 0));
-            if (p.dof_radius > 0.0) {
+            if (p.dof_radius > 0.0 || p.weather_base != 0u) {
                 let e = block_corner(q);
-                look[dof_base() + id.y * hs.x + id.x] = vec4(
+                look[pixels_base() + id.y * hs.x + id.x] = vec4(
                     distance(textureLoad(ms, q, 0)), distance(textureLoad(ms, vec2(e.x, q.y), 0)),
                     distance(textureLoad(ms, vec2(q.x, e.y), 0)), distance(textureLoad(ms, e, 0)));
             }
@@ -161,9 +161,9 @@ fn depth_one(@builtin(global_invocation_id) id: vec3<u32>) {
         if (id.x < hs.x && id.y < hs.y) {
             let q = half_source(id.xy);
             dst[id.y * hs.x + id.x] = distance(textureLoad(one, q, 0));
-            if (p.dof_radius > 0.0) {
+            if (p.dof_radius > 0.0 || p.weather_base != 0u) {
                 let e = block_corner(q);
-                look[dof_base() + id.y * hs.x + id.x] = vec4(
+                look[pixels_base() + id.y * hs.x + id.x] = vec4(
                     distance(textureLoad(one, q, 0)), distance(textureLoad(one, vec2(e.x, q.y), 0)),
                     distance(textureLoad(one, vec2(q.x, e.y), 0)), distance(textureLoad(one, e, 0)));
             }
@@ -194,10 +194,11 @@ fn gap_base() -> u32 {
     return select(n + 3u, 2u * n + 4u, p.bounce != 0u);
 }
 
-// Where the depth of field's part of `look` starts: per point the distances
-// of its 2x2 pixels (top left, top right, bottom left, bottom right), so the
-// recording can keep in-focus pixels sharp at full resolution.
-fn dof_base() -> u32 {
+// Where the per-pixel distances start in `look`: per point the distances of
+// its 2x2 pixels (top left, top right, bottom left, bottom right), so the
+// recording can keep in-focus pixels and the snow's edges sharp at full
+// resolution.
+fn pixels_base() -> u32 {
     let n = half_size().x * half_size().y;
     return gap_base() + select(0u, 4u + n, p.gap != 0u);
 }
@@ -487,7 +488,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.dof_radius > 0.0) {
         // The block's nearest pixel decides, so a block an in-focus edge
         // touches stays sharp and no far blur is gathered over it.
-        let px = look[dof_base() + i];
+        let px = look[pixels_base() + i];
         blur = blur_radius(min(min(px.x, px.y), min(px.z, px.w)), look[hs.x * hs.y + 1u].x);
     }
     look[i] = vec4(occ, haze, blur, select(0.0, 1.0, sky));
@@ -505,7 +506,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             v.x = open_sky(at, n, x, y);
             v.y = snow_cover(at, n, v.x);
             if (v.y > 0.0) {
-                v.z = v.y * snow_light(x, y);
+                v.z = v.y * snow_light(x, y, c.z);
             }
         }
         look[p.weather_base + i] = v;
