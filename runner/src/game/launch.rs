@@ -165,6 +165,9 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
             "Steam isn't running; start it first (steam -silent starts it without a window)",
         ));
     }
+    if crate::game::elevation::elevated() {
+        return Err(RenderError::new(Kind::Game, crate::game::elevation::REFUSAL));
+    }
     let game_dir = s.lab.game_dir(game);
     let out_dir = s.lab.out_dir();
     // out/ may be a link to another drive; say so plainly when that drive
@@ -340,6 +343,14 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
     }
     cmd.args(&l.args).current_dir(&run_from);
     let _ = std::fs::create_dir_all(&out_dir);
+    // DXVK reads a dxvk.conf in the folder the game starts from (the install) unless told a file: a player's
+    // there (d3d9.shaderModel 0) stopped every render. Renders use this empty one.
+    let dxvk_conf = out_dir.join("dxvk.conf");
+    let _ = std::fs::write(
+        &dxvk_conf,
+        "# Source Render Lab: DXVK's settings for renders (none; the install's dxvk.conf is ignored).\n",
+    );
+    cmd.env("DXVK_CONFIG_FILE", &dxvk_conf).env_remove("DXVK_CONFIG");
     if let Some(log) = l.log {
         let f = File::create(log).map_err(|e| RenderError::io(Kind::Game, "the game's log", e))?;
         let f2 = f.try_clone().map_err(|e| RenderError::io(Kind::Game, "the game's log", e))?;

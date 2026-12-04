@@ -24,6 +24,7 @@ mod player_models;
 mod preview;
 mod queue;
 mod race_start;
+mod relaunch;
 mod runner;
 mod saved;
 mod settings;
@@ -64,6 +65,8 @@ pub(crate) fn out_dir() -> PathBuf {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Before anything else: as administrator it reopens itself as a normal program and exits here.
+    let mut args = relaunch::args_or_reopen();
     // Before the window's OpenGL: the export draws in a context of its own beside it.
     srl_editor::compose::gpu::headless::prepare();
     let ui = AppWindow::new()?;
@@ -88,7 +91,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Files given on the command line go straight into the queue; a video
     // (--edit file.mkv) goes onto the editor's timeline.
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(k) = args.iter().position(|a| a == "--edit") {
         if let Some(v) = args.get(k + 1).cloned() {
             ui.state().set_mode(1);
