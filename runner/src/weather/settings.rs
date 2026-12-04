@@ -8,6 +8,9 @@ pub struct Weather {
     /// end; `snow_from` at its start, building up in between.
     pub snow: f64,
     pub snow_from: Option<f64>,
+    /// The sky made overcast, 0 (the map's own light) to 1: the sun's light
+    /// and shadows on open surfaces swapped for a grey sky's.
+    pub overcast: f64,
 }
 
 fn amount(v: &Value) -> Result<f64, String> {
@@ -15,8 +18,8 @@ fn amount(v: &Value) -> Result<f64, String> {
 }
 
 impl Weather {
-    /// `{"snow": 0.8}`, or `{"snow": [0.2, 0.9]}` to build up over the clip;
-    /// `false` or `null`: none.
+    /// `{"snow": 0.8, "overcast": 1}`, or `{"snow": [0.2, 0.9]}` to build up
+    /// over the clip; `false` or `null`: none.
     pub fn from_json(v: &Value) -> Result<Weather, String> {
         if v.is_null() || v == &Value::Bool(false) {
             return Ok(Weather::default());
@@ -33,32 +36,42 @@ impl Weather {
                     Some(_) => return Err("\"snow\" must be an amount or [from, to]".into()),
                     None => w.snow = amount(v).map_err(|e| format!("\"snow\": {e}"))?,
                 },
-                _ => return Err(format!("\"{k}\" isn't one of its settings (snow)")),
+                "overcast" => w.overcast = amount(v).map_err(|e| format!("\"overcast\": {e}"))?,
+                _ => return Err(format!("\"{k}\" isn't one of its settings (snow, overcast)")),
             }
         }
         Ok(w)
     }
 
     pub fn to_json(&self) -> Value {
-        match self.snow_from {
+        let mut v = match self.snow_from {
             Some(from) => json!({"snow": [from, self.snow]}),
             None => json!({"snow": self.snow}),
+        };
+        if self.overcast > 0.0 {
+            v["overcast"] = json!(self.overcast);
         }
+        v
     }
 
     /// Whether there is any (the layer then needs the map's open-sky grid).
     pub fn any(&self) -> bool {
-        self.snow > 0.0 || self.snow_from.is_some_and(|a| a > 0.0)
+        self.snow > 0.0 || self.snow_from.is_some_and(|a| a > 0.0) || self.overcast > 0.0
     }
 
-    /// The capture layer's variables for it.
+    /// The capture layer's variables for it, and srl_tickrate's plain frame
+    /// (each surface's own colour, which lights the snow and the overcast sky).
     pub fn env(&self, mut set: impl FnMut(&str, String)) {
         if !self.any() {
             return;
         }
+        set("SRL_PLAIN_FRAME", "1".into());
         set("SRL_CAPTURE_WEATHER_SNOW", format!("{}", self.snow));
         if let Some(from) = self.snow_from {
             set("SRL_CAPTURE_WEATHER_SNOW_FROM", format!("{from}"));
+        }
+        if self.overcast > 0.0 {
+            set("SRL_CAPTURE_WEATHER_OVERCAST", format!("{}", self.overcast));
         }
     }
 
@@ -72,6 +85,7 @@ impl Weather {
         Ok(Weather {
             snow: read("SRL_CAPTURE_WEATHER_SNOW")?.unwrap_or(0.0),
             snow_from: read("SRL_CAPTURE_WEATHER_SNOW_FROM")?,
+            overcast: read("SRL_CAPTURE_WEATHER_OVERCAST")?.unwrap_or(0.0),
         })
     }
 }
@@ -82,9 +96,10 @@ mod tests {
 
     #[test]
     fn parses_round_trips_and_checks() {
-        assert_eq!(Weather::from_json(&json!({"snow": 0.8})).unwrap(), Weather { snow: 0.8, snow_from: None });
-        let build = Weather::from_json(&json!({"snow": [0.2, 0.9]})).unwrap();
-        assert_eq!(build, Weather { snow: 0.9, snow_from: Some(0.2) });
+        assert_eq!(Weather::from_json(&json!({"snow": 0.8})).unwrap(), Weather { snow: 0.8, ..Default::default() });
+        let build = Weather::from_json(&json!({"snow": [0.2, 0.9], "overcast": 0.7})).unwrap();
+        assert_eq!(build, Weather { snow: 0.9, snow_from: Some(0.2), overcast: 0.7 });
+        assert!(Weather::from_json(&json!({"overcast": 1})).unwrap().any());
         assert_eq!(Weather::from_json(&build.to_json()).unwrap(), build);
         assert!(!Weather::from_json(&json!(false)).unwrap().any());
         assert!(Weather::from_json(&json!({"snow": 2})).is_err());

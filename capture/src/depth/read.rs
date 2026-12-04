@@ -6,6 +6,17 @@ use crate::DeviceData;
 use crate::config::CONFIG;
 use ash::vk::{self, Handle};
 
+/// What a read of the depth is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Read {
+    /// The effects of a frame the video uses.
+    Effects,
+    /// Keeping the plain frame (overcast.wgsl `plain_keep`).
+    Plain,
+    /// Saving the depth and the frame as pictures.
+    Dump,
+}
+
 impl Depth {
     unsafe fn view(&mut self, d: &ash::Device, img: &DepthImage) -> Result<vk::ImageView, String> {
         if let Some(v) = self.views.get(&img.image.as_raw()) {
@@ -74,16 +85,17 @@ impl Depth {
         Ok(set)
     }
 
-    /// Reads `img` (and, for a dump, the presented frame) on the GPU and,
-    /// unless dumping, works out the effects from it if any is on; timed.
+    /// Reads `img` (and, for a dump, the presented frame) on the GPU and
+    /// works out the effects from it, keeps the plain frame, or saves it; timed.
     pub(super) unsafe fn read(
         &mut self,
         dd: &DeviceData,
         queue: vk::Queue,
         img: &DepthImage,
         frame: (vk::Image, vk::ImageView),
-        dump: bool,
+        what: Read,
     ) -> Result<(), String> {
+        let (dump, plain) = (what == Read::Dump, what == Read::Plain);
         let d = &dd.d;
         let (w, h) = (img.extent.width, img.extent.height);
         let size = w as u64 * h as u64 * 8;
@@ -166,7 +178,8 @@ impl Depth {
         // distance is read for them there. The haze's auto colour follows the sky's and the far scene's.
         let half = !dump && self.look.is_some();
         let sky = half && look::LOOK.haze.as_ref().is_some_and(|h| h.colour.is_none());
-        if dump || sky {
+        // The weather reads the frame's colour too (the snow's light, the plain frame's).
+        if dump || sky || (half && look::LOOK.weather.is_some()) {
             to_read.push(frame_barrier(
                 vk::ImageLayout::PRESENT_SRC_KHR,
                 vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
@@ -200,6 +213,19 @@ impl Depth {
             let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
             d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.gap_base(points) * 16, &bytes);
         }
+        // The plain frame's camera and distances, for the frames after to find
+        // its colours: the next frame's, one game step later (overcast.wgsl
+        // `plain_keep`).
+        let plain_due = !plain && half && self.plain_camera_due;
+        if plain {
+            self.plain_camera_due = true;
+        } else if half && self.plain_camera_due {
+            self.plain_camera_due = false;
+            let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+            let words = super::plain::camera(&self.view, w, h);
+            let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
+            d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.plain_camera_at(points) * 16, &bytes);
+        }
         // The game's frame is finished before the clock starts, so the time is
         // the read alone, layout changes included.
         let mem = [vk::MemoryBarrier::default().src_access_mask(mw).dst_access_mask(mr)];
@@ -223,11 +249,19 @@ impl Depth {
             srgb: self.srgb,
             view: self.view,
             progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
+            plain_due,
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let (gw, gh) = if half { (w.div_ceil(2), h.div_ceil(2)) } else { (w, h) };
         d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
-        if half {
+        if plain {
+            let written = [vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::SHADER_READ)];
+            d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[4]);
+            d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+        } else if half {
             let written = [vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::SHADER_READ)];

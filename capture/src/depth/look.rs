@@ -69,6 +69,11 @@ pub(crate) struct Weather {
     pub snow_from: Option<f32>,
     /// `SRL_CAPTURE_OPEN_SKY_SHOW=1`: sheltered surfaces tinted blue (for checking the grid).
     pub show_open: bool,
+    /// The sky made overcast, 0-1 (overcast.wgsl).
+    pub overcast: f32,
+    /// srl_tickrate draws motion blur's long frame plain (`SRL_PLAIN_FRAME=1`),
+    /// which lights the snow and the overcast: room for it.
+    pub plain: bool,
 }
 
 impl Weather {
@@ -141,9 +146,25 @@ impl Look {
         self.pixels_base(points) + if self.dof.is_some() || self.weather.is_some() { points } else { 0 }
     }
 
+    /// Whether the plain frame's parts are in the depth's buffer (overcast.wgsl).
+    pub(crate) fn plain_room(&self) -> bool {
+        self.weather.as_ref().is_some_and(|w| w.plain)
+    }
+
+    /// Where the plain frame's camera goes (overcast.wgsl `plain_camera`):
+    /// after the weather's points, the scene's brightness, each point's
+    /// change to its light and each point's plain colour.
+    pub(crate) fn plain_camera_at(&self, points: u64) -> u64 {
+        self.weather_base(points) + 3 * points + 1
+    }
+
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        // The weather's points, then the scene's brightness (depth.wgsl `scene_light_at`).
+        // The weather's points, then the scene's brightness (depth.wgsl `scene_light_at`);
+        // with the plain frame, its parts, its camera and the overcast's followed values.
+        if self.plain_room() {
+            return self.plain_camera_at(points) + 5;
+        }
         self.weather_base(points) + if self.weather.is_some() { points + 1 } else { 0 }
     }
 }
@@ -213,8 +234,11 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
                 snow: amount("SRL_CAPTURE_WEATHER_SNOW").unwrap_or(0.0),
                 snow_from: amount("SRL_CAPTURE_WEATHER_SNOW_FROM"),
                 show_open: var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1"),
+                overcast: amount("SRL_CAPTURE_WEATHER_OVERCAST").unwrap_or(0.0),
+                plain: var("SRL_PLAIN_FRAME").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
             };
-            (OPEN_SKY.is_some() && (w.snow > 0.0 || w.snow_from.is_some_and(|a| a > 0.0) || w.show_open)).then_some(w)
+            let any = w.snow > 0.0 || w.snow_from.is_some_and(|a| a > 0.0) || w.show_open || w.overcast > 0.0;
+            (OPEN_SKY.is_some() && any).then_some(w)
         },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
     }
@@ -246,6 +270,8 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
             snow: 0.0,
             snow_from: None,
             show_open: false,
+            overcast: 0.0,
+            plain: false,
         })),
         tone: set.tone.clone(),
     }
@@ -343,6 +369,12 @@ pub(crate) fn describe() -> Vec<String> {
         }
         if w.show_open {
             v.push("weather: sheltered surfaces tinted blue (the open-sky check)".into());
+        }
+        if w.overcast > 0.0 {
+            v.push(format!("weather: overcast {}", w.overcast));
+        }
+        if w.plain {
+            v.push("weather: lit by the plain frame (motion blur's long frame, drawn fullbright)".into());
         }
     } else if var("SRL_CAPTURE_WEATHER_SNOW").is_some() && OPEN_SKY.is_none() {
         v.push("weather: no open-sky grid for this map, so none".into());

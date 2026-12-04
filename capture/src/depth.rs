@@ -4,7 +4,8 @@ pub(crate) mod gap;
 pub(crate) mod look;
 pub(crate) mod open_sky;
 mod params;
-mod read;
+mod plain;
+pub(crate) mod read;
 mod snapshot;
 pub(crate) mod track;
 
@@ -42,7 +43,7 @@ pub(crate) struct Depth {
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     /// Multisampled depth, single-sampled depth, the followed values, the effects per point.
-    pipes: [vk::Pipeline; 4],
+    pipes: [vk::Pipeline; 5],
     desc_pool: vk::DescriptorPool,
     sets: HashMap<(u64, u64, u64, i32), vk::DescriptorSet>,
     views: HashMap<u64, vk::ImageView>,
@@ -58,6 +59,8 @@ pub(crate) struct Depth {
     look_frames: u64,
     /// The effects' reads since the recording started (weather building up over it).
     recorded_reads: u64,
+    /// A plain frame was kept; its camera goes with the next read (read.rs).
+    plain_camera_due: bool,
     /// The map's open-sky grid (open_sky.rs), with weather on.
     sky: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// The present being read: its camera, and whether its view reads linear;
@@ -193,6 +196,7 @@ impl Depth {
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/depth_one.spv")), c"depth_one")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/follow.spv")), c"follow")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/look_at.spv")), c"look_at")?,
+            pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/plain_keep.spv")), c"plain_keep")?,
         ];
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 192 },
@@ -252,6 +256,7 @@ impl Depth {
             look_zeroed: false,
             look_frames: 0,
             recorded_reads: 0,
+            plain_camera_due: false,
             sky,
             view: look::View::default(),
             before: None,
@@ -341,13 +346,15 @@ impl Depth {
 /// Called at every present before the recording's own work: picks the scene's
 /// depth image and reads it if asked. Returns whether ambient occlusion was
 /// worked out for this frame, for the recording to apply; only for frames the
-/// video `uses`.
+/// video `uses`. A `plain` frame (srl_tickrate's, never blended in) is kept
+/// for the overcast and the snow's light (overcast.wgsl).
 pub(crate) unsafe fn on_present(
     dd: &DeviceData,
     st: &mut DeviceState,
     queue: vk::Queue,
     pi: &vk::PresentInfoKHR,
     uses: bool,
+    plain: bool,
     view: look::View,
 ) -> Result<bool, String> {
     if pi.swapchain_count == 0 {
@@ -395,7 +402,8 @@ pub(crate) unsafe fn on_present(
         log!("depth passes before present {}: {seq}", probe.presents);
     }
     let effects = probe.look.is_some() && uses;
-    if !dump && !effects && !(probe.cost && started) {
+    let plain = plain && probe.look.is_some() && look::LOOK.plain_room();
+    if !dump && !effects && !plain && !(probe.cost && started) {
         return Ok(false);
     }
     let index = *pi.p_image_indices as usize;
@@ -409,11 +417,14 @@ pub(crate) unsafe fn on_present(
     probe.view = view;
     probe.srgb = srgb;
     if effects || probe.cost {
-        probe.read(dd, queue, &img, frame, false)?;
+        probe.read(dd, queue, &img, frame, read::Read::Effects)?;
         probe.recorded_reads += started as u64;
     }
+    if plain {
+        probe.read(dd, queue, &img, frame, read::Read::Plain)?;
+    }
     if dump {
-        probe.read(dd, queue, &img, frame, true)?;
+        probe.read(dd, queue, &img, frame, read::Read::Dump)?;
     }
     Ok(effects)
 }

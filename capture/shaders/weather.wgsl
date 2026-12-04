@@ -17,37 +17,51 @@ fn shelter(x: f32, y: f32) -> i32 {
     return bitcast<i32>(select(word << 16u, word, (k & 1u) == 1u)) >> 16u;
 }
 
+// Whether the column at the map's (x, y) shelters a point at height `z`
+// (2 units' slack).
+fn covered(x: f32, y: f32, z: f32) -> bool {
+    let h = shelter(x, y);
+    return h != OPEN && z < f32(h) - 2.0;
+}
+
 // How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
-// sheltered). A point is open at or above its column's shelter (2 units'
-// slack), read a cell and a half out along the surface's facing (a wall goes
-// by the column in front of it, not by the roof edge its top meets); under its
-// own column's shelter it gets none, so nothing shows along the inside of an
-// outer wall or a doorway. An open point near cover is softened by four points
-// turned per pixel and frame, so roof edges come out soft in the blend, on the
-// open side only: within 8 units, and 0.2 x the cover's height more (weather
-// falls slanted, so a high overhang shelters softly, a low roof crisply). A
-// sloped surface may climb that far under the cover.
+// sheltered). A point is open at or above its column's shelter, read a cell
+// and a half out along the surface's facing (a wall goes by the column in
+// front of it, not by the roof edge its top meets). Under shelter there or a
+// cell around it, it gets none: the solid inside an outer wall has no ceiling
+// over it and reads as open, so a floor where it meets the wall would
+// otherwise take a line of snow. An open point near cover is
+// softened on the open side only, by eight points turned per pixel and frame,
+// so the weather thins out towards cover over 24 units plus 0.3 x the
+// cover's height (it falls slanted: a high overhang shelters softly, a low
+// roof crisply). A sloped surface may climb that far under the cover.
 fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
     let base = w.xy + n.xy * 1.5 * p.sky_cell;
-    let own = shelter(base.x, base.y);
-    if (own != OPEN && w.z < f32(own) - 2.0) {
+    let c = p.sky_cell;
+    if (covered(base.x, base.y, w.z) || covered(base.x + c, base.y, w.z) || covered(base.x - c, base.y, w.z)
+        || covered(base.x, base.y + c, w.z) || covered(base.x, base.y - c, w.z)) {
         return 0.0;
     }
     let slope = sqrt(max(1.0 - n.z * n.z, 0.0)) / max(abs(n.z), 0.2);
     let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
     let turn = (noise + f32(p.frame % 64u) * 0.618034) * 6.2831853;
-    var open = 0.0;
+    // How high the cover around is (four ways, 24 units out) decides how far it reaches.
+    var high = 0.0;
     for (var k = 0u; k < 4u; k++) {
         let a = turn + f32(k) * 1.5707963;
-        let u = sqrt((f32(k) + 0.5) / 4.0);
+        let h = shelter(base.x + cos(a) * 24.0, base.y + sin(a) * 24.0);
+        high = max(high, select(clamp(f32(h) - w.z, 0.0, 512.0), 0.0, h == OPEN));
+    }
+    let reach = 24.0 + 0.3 * high;
+    var open = 0.0;
+    for (var k = 0u; k < 8u; k++) {
+        let a = turn + f32(k) * 2.3999632;
+        let u = sqrt((f32(k) + 0.5) / 8.0);
         let dir = vec2(cos(a), sin(a));
-        // How high the cover is that way decides how far it reaches.
-        let near = shelter(base.x + dir.x * 8.0 * u, base.y + dir.y * 8.0 * u);
-        let high = select(clamp(f32(near) - w.z, 0.0, 512.0), 0.0, near == OPEN);
-        let r = (8.0 + 0.2 * high) * u;
+        let r = reach * u;
         let h = shelter(base.x + dir.x * r, base.y + dir.y * r);
         if (h == OPEN || w.z >= f32(h) - 2.0 - r * slope) {
-            open += 0.25;
+            open += 0.125;
         }
     }
     return open;
@@ -82,24 +96,22 @@ fn fbm(q: vec3<f32>) -> f32 {
 // How much snow covers a surface at `w` facing `n` under `open` sky: on ones
 // facing up (from 0.5 to 0.8 of their up part), in patches by noise at two
 // scales (72 and 10 units) whose threshold falls as the amount rises, flatter
-// surfaces filling first.
+// surfaces filling first. Towards cover the threshold rises, so the snow
+// breaks into thinner patches before it ends, as drifts do, rather than
+// fading evenly into a grey band.
 fn snow_cover(w: vec3<f32>, n: vec3<f32>, open: f32) -> f32 {
     let up = smoothstep(0.5, 0.8, n.z);
     if (p.snow <= 0.0 || up * open <= 0.0) {
         return 0.0;
     }
     let v = (fbm(w / 72.0) * 0.7 + fbm(w / 10.0) * 0.3) * 0.8 + up * 0.2;
-    let edge = 1.05 - p.snow * 0.95;
-    return up * open * smoothstep(edge - 0.06, edge + 0.06, v);
+    let edge = 1.05 - p.snow * 0.95 + (1.0 - open) * 0.35;
+    return up * smoothstep(0.0, 0.4, open) * smoothstep(edge - 0.06, edge + 0.06, v);
 }
 
 // The presented frame's brightness at a pixel (linear).
 fn brightness(q: vec2<i32>) -> f32 {
-    var c = textureLoad(frame, clamp(q, vec2(0), vec2(i32(p.width) - 1, i32(p.height) - 1)), 0).rgb;
-    if (p.srgb == 0u) {
-        c = select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
-    }
-    return dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return dot(frame_linear(q), LUMA);
 }
 
 // Where `follow` keeps the scene's brightness: after the weather's points.

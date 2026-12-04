@@ -44,7 +44,8 @@ struct Params {
     // The effects in `look` to apply: 1 ambient occlusion, 2 show only it,
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
     // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
-    // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow.
+    // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow,
+    // 2048 the overcast (each point's change to its light after the weather's, depth.wgsl).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -153,11 +154,17 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
     return sum / max(weight, 1e-12);
 }
 
-// The weather's values at a full-resolution pixel, from the 3x3
-// half-resolution points around it, the ones that looked at the pixel's own
-// distance counting most (each point worked at its block's top left pixel),
-// so snow doesn't smear across a doorway's or a ledge's edge.
+// The weather's values at a full-resolution pixel (depth.wgsl `look_at`).
 fn weather_at(x: u32, y: u32) -> vec4<f32> {
+    return up_by_depth(p.weather_base, x, y);
+}
+
+// The per-point values that start at `base` at a full-resolution pixel, from
+// the 3x3 half-resolution points around it, the ones that looked at the
+// pixel's own distance counting most (each point worked at its block's top
+// left pixel), so snow and the overcast's light don't smear across a doorway's
+// or a ledge's edge.
+fn up_by_depth(base: u32, x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let hh = half_h();
     let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
@@ -172,7 +179,7 @@ fn weather_at(x: u32, y: u32) -> vec4<f32> {
         let qi = u32(q.y) * hw + u32(q.x);
         let rel = abs(look[p.pixels_base + qi].x - z) / max(z, 1.0) / 0.03;
         let w = (near.x * near.y + 1e-4) / (1.0 + rel * rel * rel * rel);
-        sum += look[p.weather_base + qi] * w;
+        sum += look[base + qi] * w;
         weight += w;
     }
     return sum / max(weight, 1e-12);
@@ -239,7 +246,7 @@ const SNOW = vec3(0.8, 0.82, 0.86);
 
 // The weather, ambient occlusion and haze on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 1543u) == 0u || note_ink(x, y)) {
+    if ((p.look & 3591u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
@@ -247,8 +254,13 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     if ((p.look & 2u) != 0u) {
         return vec3(0.5) * l.x;
     }
+    if ((p.look & 2048u) != 0u) {
+        // The overcast: the light changed to a grey sky's on open surfaces
+        // (after the weather's points and the scene's brightness).
+        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y).rgb;
+    }
     if ((p.look & 1024u) != 0u) {
-        // Settled snow over the surface, lit as the game lights it there.
+        // Settled snow over the surface, lit as the video lights it there.
         let w = weather_at(x, y);
         o = o * (1.0 - w.y) + SNOW * w.z;
     }

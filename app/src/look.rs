@@ -66,11 +66,15 @@ fn read_colour(v: &Value, auto: bool) -> Result<Color, String> {
 /// The runner's `weather`: none while off.
 fn weather(s: &Settings) -> Value {
     let snow = if s.weather { round(s.snow) } else { 0.0 };
-    if s.weather && s.snow_build {
+    let mut v = if s.weather && s.snow_build {
         serde_json::json!({"snow": [round(s.snow_from), snow]})
     } else {
         serde_json::json!({ "snow": snow })
+    };
+    if s.weather && s.overcast > 0.0 {
+        v["overcast"] = round(s.overcast).into();
     }
+    v
 }
 
 /// What a render's job gets: only the effects that are on.
@@ -203,9 +207,10 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
             let w = srl_runner::weather::settings::Weather::from_json(v)?;
             s.weather = w.any();
             if s.weather {
-                s.snow = (w.snow as f32).clamp(0.05, 1.0);
+                s.snow = (w.snow as f32).clamp(0.0, 1.0);
                 s.snow_build = w.snow_from.is_some();
                 s.snow_from = w.snow_from.unwrap_or(0.1) as f32;
+                s.overcast = w.overcast as f32;
             }
             42
         }
@@ -238,6 +243,7 @@ mod tests {
         s.snow = 0.8;
         s.snow_build = true;
         s.snow_from = 0.2;
+        s.overcast = 0.7;
         crate::colour_page::set(&mut s, srl_runner::colour::Colour::presets()[1].1);
         let mut back = crate::settings::default_settings();
         for (k, v) in saved(&s, u64::MAX) {
@@ -252,7 +258,7 @@ mod tests {
                 && back.shafts_colour == s.shafts_colour
         );
         assert!(back.bounce && back.bounce_strength == 2.5);
-        assert!(back.weather && back.snow == 0.8 && back.snow_build && back.snow_from == 0.2);
+        assert!(back.weather && back.snow == 0.8 && back.snow_build && back.snow_from == 0.2 && back.overcast == 0.7);
         assert_eq!(crate::colour_page::of(&back), srl_runner::colour::Colour::presets()[1].1);
         assert!(job(&crate::settings::default_settings()).is_empty(), "off by default: nothing in the job");
         assert!(read(&mut back, "haze_colour", &Value::from("12345")).is_err());

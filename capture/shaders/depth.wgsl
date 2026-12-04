@@ -77,6 +77,10 @@ struct Params {
     weather_base: u32,
     // How much snow lies, 0-1, at this frame (it can build up over the recording).
     snow: f32,
+    // The overcast sky, 0-1 (overcast.wgsl), and whether the plain frame's
+    // parts are in `look` (1; 2: this frame's distances are the plain frame's).
+    overcast: f32,
+    plain: u32,
 }
 
 var<immediate> p: Params;
@@ -97,6 +101,7 @@ var<immediate> p: Params;
 // the map's open-sky grid (binding 5), how much snow covers it and the snow's
 // light times that (weather_base).
 // With depth of field or weather then (`pixels_base`) per point its 2x2 pixels' distances.
+// With the plain frame then the overcast's parts (overcast.wgsl `relight_base`).
 @group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
 // The open-sky grid's heights, two to a word (the first in the low half),
 // OPEN where nothing shelters the cell.
@@ -456,6 +461,47 @@ fn follow(@builtin(local_invocation_index) li: u32) {
         let now = sums[0].x / sums[0].y;
         look[scene_light_at()] = vec4(select(mix(kept.x, now, p.sky_rate), now, kept.y == 0.0), 1.0, 0.0, 0.0);
     }
+    // The overcast's: the open surfaces' average light, then their average change.
+    let overcast_on = p.plain != 0u && p.weather_base != 0u;
+    workgroupBarrier();
+    if (overcast_on) {
+        sums[li] = overcast_sums(li);
+    }
+    workgroupBarrier();
+    for (var step = 128u; step > 0u; step = step / 2u) {
+        if (li < step) {
+            sums[li] += sums[li + step];
+        }
+        workgroupBarrier();
+    }
+    var light = -1.0;
+    if (li == 0u && overcast_on && sums[0].w > 0.0) {
+        light = sums[0].x / sums[0].w;
+    }
+    workgroupBarrier();
+    if (overcast_on) {
+        sums[li] = change_sums(li);
+    }
+    workgroupBarrier();
+    for (var step = 128u; step > 0u; step = step / 2u) {
+        if (li < step) {
+            sums[li] += sums[li + step];
+        }
+        workgroupBarrier();
+    }
+    if (li == 0u && overcast_on) {
+        var kept = look[overcast_kept()];
+        if (light > 0.0) {
+            kept.w = select(mix(kept.w, light, p.sky_rate), light, kept.w == 0.0);
+        }
+        if (sums[0].w > 0.0) {
+            let change = sums[0].rgb / sums[0].w;
+            kept = vec4(select(mix(kept.rgb, change, p.sky_rate), change, all(kept.rgb == vec3(0.0))), kept.w);
+        } else if (all(kept.rgb == vec3(0.0))) {
+            kept = vec4(1.0, 1.0, 1.0, kept.w);
+        }
+        look[overcast_kept()] = kept;
+    }
 }
 
 @compute @workgroup_size(8, 8)
@@ -469,6 +515,9 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
     let y = i32(id.y);
     let c = view_pos(x, y);
     let sky = c.z > SKY;
+    if (p.plain == 2u) {
+        look[plain_base() + i].w = c.z;
+    }
     var occ = 1.0;
     var normal = vec3(0.0, 0.0, -1.0);
     if ((p.ao_strength > 0.0 || p.bounce != 0u || p.weather_base != 0u) && !sky) {
@@ -498,6 +547,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.weather_base != 0u) {
         // How open the sky is, how much snow lies, and that times its light
         // (so the recording's upscaling blends both alike).
+        // (w: the game's light there, with the plain frame; 0 not known.)
         var v = vec4(1.0, 0.0, 0.0, 0.0);
         if (!sky) {
             let ax = camera_axes();
@@ -505,9 +555,24 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             let n = ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z;
             v.x = open_sky(at, n, x, y);
             v.y = snow_cover(at, n, v.x);
-            if (v.y > 0.0) {
-                v.z = v.y * snow_light(x, y, c.z);
+            var light = vec3(-1.0);
+            if (p.plain != 0u) {
+                light = overcast(i, x, y, at, n, v.x);
             }
+            if (light.x >= 0.0) {
+                v.w = max(dot(light, LUMA), 1e-4);
+            }
+            if (v.y > 0.0) {
+                // The snow takes the light as the video shows it: the
+                // overcast's, the game's, or without the plain frame a guess.
+                if (light.x >= 0.0) {
+                    v.z = v.y * min(dot(light * look[relight_base() + i].rgb, LUMA), 1.0 / 0.86);
+                } else {
+                    v.z = v.y * snow_light(x, y, c.z);
+                }
+            }
+        } else if (p.plain != 0u) {
+            look[relight_base() + i] = vec4(overcast_sky(x, y), 1.0);
         }
         look[p.weather_base + i] = v;
     }

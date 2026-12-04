@@ -443,6 +443,7 @@ impl Capture {
                 } else {
                     0
                 }
+                | if room.plain_room() && fx.weather.as_ref().is_some_and(|w| w.overcast > 0.0) { 2048 } else { 0 }
         };
         // The colour needs no depth: on whenever set (nv12.wgsl `grade`).
         let tone = fx.tone.as_ref().zip(self.tone).filter(|_| output);
@@ -470,8 +471,8 @@ impl Capture {
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
             params[60..64].copy_from_slice(&((room.gap_base(points) + 4) as u32).to_ne_bytes());
         }
-        if room.dof.is_some() {
-            // Each point's 2x2 pixel distances, for `resolve` to keep in-focus pixels sharp.
+        if room.dof.is_some() || room.weather.is_some() {
+            // Each point's 2x2 pixel distances, to keep in-focus pixels and the weather's edges sharp.
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
             params[64..68].copy_from_slice(&(room.pixels_base(points) as u32).to_ne_bytes());
         }
@@ -654,6 +655,12 @@ impl Capture {
     /// those outside the exposure).
     pub fn next_is_used(&self) -> bool {
         self.blend.is_none() || self.presented % self.cycle() < CONFIG.blur_frames
+    }
+
+    /// Whether the next game frame is frame skipping's long one (never blended
+    /// in; srl_tickrate may draw it plain, `SRL_PLAIN_FRAME`).
+    pub fn next_is_long(&self) -> bool {
+        self.skip && self.presented % self.cycle() == CONFIG.blur_frames
     }
 
     /// Whether the next game frame is the last one blended into its video frame.

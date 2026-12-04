@@ -148,8 +148,9 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, pi: *const 
     // Whether the depth's effects were worked out for this frame (depth.rs).
     let every = crate::depth::look::LOOK.every_sample();
     let used = st.capture.as_ref().is_none_or(|c| if every { c.next_is_used() } else { c.next_is_last_used() });
+    let plain = st.capture.as_ref().is_some_and(|c| c.next_is_long());
     let look = *crate::depth::track::TRACKING
-        && crate::depth::on_present(&dd, &mut st, queue, &*pi, used, view).unwrap_or_else(|e| {
+        && crate::depth::on_present(&dd, &mut st, queue, &*pi, used, plain, view).unwrap_or_else(|e| {
             log!("depth: {e}");
             false
         });
