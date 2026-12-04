@@ -582,12 +582,13 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             let ax = camera_axes();
             let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
             let n = ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z;
-            v.x = open_sky(at, n, x, y);
+            let open = open_sky(at, n, x, y);
+            v.x = open.x;
             // Snow settles over small bumps: it goes by the facing over 8
             // pixels too, whichever faces up more.
             let wide = normal_over(x, y, c, 4);
             let nw = ax.right * wide.x + ax.up * wide.y + ax.forward * wide.z;
-            v.y = snow_cover(at, select(n, nw, nw.z > n.z), v.x);
+            v.y = snow_cover(at, select(n, nw, nw.z > n.z), v.x, open.y);
             var light = vec4(0.0);
             if (p.plain != 0u) {
                 light = overcast(i, x, y, at, n, v.x);
@@ -597,12 +598,20 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             }
             if (v.y > 0.0) {
                 // The snow takes the light as the video shows it: the
-                // overcast's, the game's, or where that isn't known a guess.
+                // overcast's, the game's, or where that isn't known (an
+                // edge, out of the plain frame) the open surfaces' average,
+                // turned to the grey sky's as the overcast turns the
+                // surfaces' (the picture's brightness as a mid grey's drew
+                // white lines along blocks' edges and tiles' seams); without
+                // the plain frame that guess.
+                var lit = snow_light(x, y, c.z);
+                let kept = look[overcast_kept()].w;
                 if (light.w > 0.5) {
-                    v.z = v.y * min(dot(light.rgb * look[relight_base() + i].rgb, LUMA), 1.0 / 0.86);
-                } else {
-                    v.z = v.y * snow_light(x, y, c.z);
+                    lit = dot(light.rgb * look[relight_base() + i].rgb, LUMA);
+                } else if (p.plain != 0u && kept > 0.0) {
+                    lit = mix(kept, dot(grey_sky(kept, n), LUMA), p.overcast * v.x);
                 }
+                v.z = v.y * min(lit, 1.0 / 0.86);
             }
         } else if (p.plain != 0u) {
             look[relight_base() + i] = vec4(overcast_sky(x, y), 1.0);

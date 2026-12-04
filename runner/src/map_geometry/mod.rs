@@ -17,6 +17,9 @@ pub enum Part {
     Brush,
     /// A static prop's: models often have single-sided roofs and leaf cards.
     Prop,
+    /// A static prop's with a see-through material (alpha-tested or
+    /// translucent): leaf cards mostly, which snow settles among.
+    Leaves,
 }
 
 #[derive(Clone, Copy, Debug)]

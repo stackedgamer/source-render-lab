@@ -158,17 +158,18 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
 
 // The weather's values at a full-resolution pixel (depth.wgsl `look_at`).
 fn weather_at(x: u32, y: u32) -> vec4<f32> {
-    return up_by_depth(p.weather_base, x, y, false);
+    return up_by_depth(p.weather_base, x, y, 2u);
 }
 
 // The per-point values that start at `base` at a full-resolution pixel, from
 // the 3x3 half-resolution points around it, the ones that looked at the
 // pixel's own distance counting most (each point worked at its block's top
 // left pixel), so snow and the overcast's light don't smear across a doorway's
-// or a ledge's edge. With `by_trust` also by each point's w (the overcast's
-// trust in its light), so a doorway's side or an edge takes its trusted
-// neighbours' change.
-fn up_by_depth(base: u32, x: u32, y: u32, by_trust: bool) -> vec4<f32> {
+// or a ledge's edge. `trust` 1: also by each point's w (the overcast's trust
+// in its light), so a doorway's side or an edge takes its trusted neighbours'
+// change; 2: by whether its w is set (the weather's: the light there is
+// known), so an edge's snow takes its neighbours' light.
+fn up_by_depth(base: u32, x: u32, y: u32, trust: u32) -> vec4<f32> {
     let hw = half_w();
     let hh = half_h();
     let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
@@ -186,7 +187,8 @@ fn up_by_depth(base: u32, x: u32, y: u32, by_trust: bool) -> vec4<f32> {
         let v = look[base + qi];
         // By trust the nearness counts at least 0.05, so trusted neighbours
         // outweigh an untrusted point under the pixel.
-        let wt = select(w, max(near.x * near.y, 0.05) / (1.0 + rel * rel * rel * rel) * (0.02 + v.w), by_trust);
+        let known = select(min(v.w, 1.0), select(0.0, 1.0, v.w > 0.0), trust == 2u);
+        let wt = select(max(near.x * near.y, 0.05) / (1.0 + rel * rel * rel * rel) * (0.02 + known), w, trust == 0u);
         sum += v * wt;
         weight += wt;
     }
@@ -269,7 +271,7 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     if ((p.look & 2048u) != 0u) {
         // The overcast: the light changed to a grey sky's on open surfaces
         // (after the weather's points and the scene's brightness).
-        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, true).rgb;
+        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, 1u).rgb;
     }
     if ((p.look & 1024u) != 0u) {
         // Settled snow over the surface, lit as the video lights it there.

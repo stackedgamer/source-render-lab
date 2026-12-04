@@ -17,38 +17,105 @@ fn shelter(x: f32, y: f32) -> i32 {
     return bitcast<i32>(select(word << 16u, word, (k & 1u) == 1u)) >> 16u;
 }
 
-// Whether the column at the map's (x, y), `d` units from a point at height
-// `z`, shelters it: its cover is higher above the point than it is far
-// (weather falls at up to 45 degrees), 2 units' slack; a raised rim beside a
+// A tree's crown over the map's (x, y): its lowest and highest leaf (per two
+// by two cells, where leaves are the top), or x > y where there is none.
+fn crown(x: f32, y: f32) -> vec2<f32> {
+    let i = floor((x - p.sky_x0) / (2.0 * p.sky_cell));
+    let j = floor((y - p.sky_y0) / (2.0 * p.sky_cell));
+    let bw = (p.sky_w + 1u) / 2u;
+    if (i < 0.0 || j < 0.0 || i >= f32(bw) || j >= f32((p.sky_h + 1u) / 2u)) {
+        return vec2(1.0, 0.0);
+    }
+    let word = sky[(p.sky_w * p.sky_h + 1u) / 2u + u32(j) * bw + u32(i)];
+    let lo = bitcast<i32>(word << 16u) >> 16u;
+    if (lo == OPEN) {
+        return vec2(1.0, 0.0);
+    }
+    return vec2(f32(lo), f32(bitcast<i32>(word) >> 16u));
+}
+
+// Whether the cover `h` over the map's (x, y) is a tree's leaves (within its crown).
+fn leafy(x: f32, y: f32, h: i32) -> bool {
+    let band = crown(x, y);
+    return band.y >= band.x && f32(h) >= band.x - 2.0 && f32(h) <= band.y + 2.0;
+}
+
+// Whether a column whose shelter is `h`, `d` units from a point at height `z`,
+// shelters it: its cover is higher above the point than it is far (weather
+// falls at up to 45 degrees), 2 units' slack; a raised rim beside a
 // platform's top doesn't, a roof over it does.
-fn covered(x: f32, y: f32, z: f32, d: f32) -> bool {
-    let h = shelter(x, y);
+fn covers(h: i32, z: f32, d: f32) -> bool {
     return h != OPEN && f32(h) - z > 2.0 + d;
 }
 
-// How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
-// sheltered), read where its edge wanders (below). A point is open at or above its column's shelter, read a cell
-// and a half out along the surface's facing (a wall goes by the column in
-// front of it, not by the roof edge its top meets). Under shelter there or a
-// cell around it, it gets none: the solid inside an outer wall has no ceiling
-// over it and reads as open, so a floor where it meets the wall would
-// otherwise take a line of snow. An open point near cover is
-// softened on the open side only, by eight points turned per pixel and frame,
-// so the weather thins out towards cover over 24 units plus 0.3 x the
-// cover's height (it falls slanted: a high overhang shelters softly, a low
-// roof crisply). A sloped surface may climb that far under the cover.
-fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
+// How far a point at the map's (x, y), height `z`, is under shelter (x) and
+// under a tree's leaves only (y), 0-1, `d` units from where it was asked: the
+// cells around it, each sheltered if it or a cell beside it covers the point
+// (the solid inside an outer wall reads as open), blended by where the point
+// lies between their centres. Cut at a half, the shelter's edge runs as a
+// smooth line, not the cells' steps.
+fn sheltered(x: f32, y: f32, z: f32, d: f32) -> vec2<f32> {
+    let c = p.sky_cell;
+    let g = vec2((x - p.sky_x0) / c - 0.5, (y - p.sky_y0) / c - 0.5);
+    let g0 = floor(g);
+    let f = g - g0;
+    // The 4x4 cells around: the two by two whose centres surround the point, and their neighbours.
+    var h: array<i32, 16>;
+    var leaf: array<bool, 16>;
+    for (var k = 0; k < 16; k++) {
+        let at = vec2(p.sky_x0 + (g0.x + f32(k % 4) + 0.5) * c, p.sky_y0 + (g0.y + f32(k / 4) + 0.5) * c) - c;
+        h[k] = shelter(at.x, at.y);
+        leaf[k] = covers(h[k], z, 0.0) && leafy(at.x, at.y, h[k]);
+    }
+    // Each centre's cell and the four beside it.
+    var beside = array<i32, 5>(0, -1, 1, -4, 4);
+    var s = vec2(0.0);
+    for (var k = 0; k < 4; k++) {
+        let at = (1 + k / 2) * 4 + 1 + k % 2;
+        var solid = false;
+        var leaves = false;
+        for (var m = 0; m < 5; m++) {
+            let o = beside[m];
+            if (covers(h[at + o], z, select(d + c, d, m == 0))) {
+                solid = solid || !leaf[at + o];
+                leaves = leaves || leaf[at + o];
+            }
+        }
+        let wx = select(1.0 - f.x, f.x, k % 2 == 1);
+        let wy = select(1.0 - f.y, f.y, k / 2 == 1);
+        s += wx * wy * vec2(select(0.0, 1.0, solid), select(0.0, 1.0, leaves && !solid));
+    }
+    return s;
+}
+
+// How open the sky is over a surface at `w` in the map facing `n` (x: 1 open,
+// 0 sheltered) and whether it is in a tree's crown (y 1), read where its edge
+// wanders (below). In a crown snow comes through the gaps between the leaves:
+// open at its top, less further in (0.4 at its bottom); under it, open 0.4. A
+// point is open at or above its column's shelter, read a cell and a half out
+// along the surface's facing (a wall goes by the column in front of it, not by
+// the roof edge its top meets). Under shelter there or a cell around it, it
+// gets none: the solid inside an outer wall has no ceiling over it and reads
+// as open, so a floor where it meets the wall would otherwise take a line of
+// snow. An open point near cover is softened on the open side only, by eight
+// points turned per pixel and frame, so the weather thins out towards cover
+// over 24 units plus 0.3 x the cover's height (it falls slanted: a high
+// overhang shelters softly, a low roof crisply). A sloped surface may climb
+// that far under the cover.
+fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> vec2<f32> {
+    let band = crown(w.x, w.y);
+    if (band.y >= band.x && w.z >= band.x - 4.0 && w.z <= band.y + 4.0 && shelter(w.x, w.y) <= i32(band.y) + 4) {
+        return vec2(mix(1.0, 0.4, clamp((band.y - w.z) / max(band.y - band.x, 16.0), 0.0, 1.0)), 1.0);
+    }
     // On surfaces facing up, where the shelter is read wanders up to 14 units
     // on world-space noise (48 units across), so snow ends in an uneven line,
     // not a roof's straight edge: in under cover here, short of it there.
     // Walls don't (blobs of sky on a sheltered pillar).
     let wander = (vec2(value_noise(w / 48.0), value_noise(w / 48.0 + 19.0)) - 0.5) * 28.0 * smoothstep(0.5, 0.9, n.z);
     let base = w.xy + n.xy * 1.5 * p.sky_cell + wander;
-    let c = p.sky_cell;
-    let d = length(wander);
-    if (covered(base.x, base.y, w.z, d) || covered(base.x + c, base.y, w.z, d + c) || covered(base.x - c, base.y, w.z, d + c)
-        || covered(base.x, base.y + c, w.z, d + c) || covered(base.x, base.y - c, w.z, d + c)) {
-        return 0.0;
+    let shut = sheltered(base.x, base.y, w.z, length(wander));
+    if (shut.x >= 0.5) {
+        return vec2(0.0);
     }
     let slope = sqrt(max(1.0 - n.z * n.z, 0.0)) / max(abs(n.z), 0.2);
     let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
@@ -65,14 +132,16 @@ fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
     for (var k = 0u; k < 8u; k++) {
         let a = turn + f32(k) * 2.3999632;
         let u = sqrt((f32(k) + 0.5) / 8.0);
-        let dir = vec2(cos(a), sin(a));
-        let r = reach * u;
-        let h = shelter(base.x + dir.x * r, base.y + dir.y * r);
-        if (h == OPEN || w.z >= f32(h) - 2.0 - r * slope) {
+        let at = base + vec2(cos(a), sin(a)) * reach * u;
+        let h = shelter(at.x, at.y);
+        // Leaves count as open here: under them is `shut.y`'s.
+        if (h == OPEN || w.z >= f32(h) - 2.0 - reach * u * slope || leafy(at.x, at.y, h)) {
             open += 0.125;
         }
     }
-    return open;
+    // Eased out over the last bit before the cut, so the line isn't a pixel
+    // step; under leaves 0.4 of it.
+    return vec2(open * (1.0 - smoothstep(0.3, 0.5, shut.x)) * (1.0 - 0.6 * smoothstep(0.1, 0.6, shut.y)), 0.0);
 }
 
 fn hash3(c: vec3<i32>) -> f32 {
@@ -104,15 +173,18 @@ fn fbm(q: vec3<f32>) -> f32 {
 // How much snow covers a surface at `w` facing `n` under `open` sky: on ones
 // facing up (from 0.5 to 0.8 of their up part), in patches by noise at two
 // scales (72 and 10 units) whose threshold falls as the amount rises, flatter
-// surfaces filling first. Towards cover the threshold rises, so the snow
+// surfaces filling first. In a tree's crown (`leaf` 1) on anything not facing
+// down (the facing read off leaf cards is rough), in clumps of the small
+// noise rather than the large. Towards cover the threshold rises, so the snow
 // breaks into thinner patches before it ends, as drifts do, rather than
 // fading evenly into a grey band.
-fn snow_cover(w: vec3<f32>, n: vec3<f32>, open: f32) -> f32 {
-    let up = smoothstep(0.5, 0.8, n.z);
+fn snow_cover(w: vec3<f32>, n: vec3<f32>, open: f32, leaf: f32) -> f32 {
+    let up = max(smoothstep(0.5, 0.8, n.z), leaf * smoothstep(-0.2, 0.6, n.z));
     if (p.snow <= 0.0 || up * open <= 0.0) {
         return 0.0;
     }
-    let v = (fbm(w / 72.0) * 0.7 + fbm(w / 10.0) * 0.3) * 0.8 + up * 0.2;
+    let small = mix(0.3, 0.8, leaf);
+    let v = (fbm(w / 72.0) * (1.0 - small) + fbm(w / 10.0) * small) * 0.8 + up * 0.2;
     let edge = 1.05 - p.snow * 0.95 + (1.0 - open) * 0.35;
     return up * smoothstep(0.0, 0.4, open) * smoothstep(edge - 0.06, edge + 0.06, v);
 }

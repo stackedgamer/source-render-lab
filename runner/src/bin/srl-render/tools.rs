@@ -234,7 +234,7 @@ pub fn upgrade_replay(args: &[String]) -> ExitCode {
 }
 
 /// srl-render open-sky <map> [picture.png]: the map's open-sky file made (or found in the cache), and as a picture
-/// (north up, lighter = higher shelter, black = open sky).
+/// (north up, lighter = higher shelter, black = open sky, green = a tree's crown).
 pub fn open_sky(args: &[String]) -> ExitCode {
     let (Some(map), picture) = (args.first(), args.get(1)) else {
         return fail("usage: srl-render open-sky <map> [picture.png]");
@@ -262,7 +262,10 @@ pub fn open_sky(args: &[String]) -> ExitCode {
         } else {
             (40.0 + 215.0 * (v as f32 - lo) / (hi - lo).max(1.0)) as u8
         };
-        *px = tiny_skia::PremultipliedColorU8::from_rgba(g, g, g, 255).unwrap();
+        let bw = srl_runner::weather::open_sky::band_size(sky.w, sky.h).0;
+        let crown = sky.leaves[(y / 2 * bw + x / 2) as usize][0] != srl_runner::weather::open_sky::OPEN;
+        let (r, b) = if crown { (g / 3, g / 3) } else { (g, g) };
+        *px = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
     }
     match pix.save_png(picture) {
         Ok(()) => ExitCode::SUCCESS,

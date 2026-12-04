@@ -132,7 +132,9 @@ fn plain_colour(w: vec3<f32>) -> vec4<f32> {
 }
 
 // How much sky is near a sheltered point at `w` facing `n`: six points turned
-// per pixel and frame, 32 to 160 units around it, open or not.
+// per pixel and frame, 32 to 160 units around it, open or not; under a tree's
+// leaves counts as open (the grey sky comes through a crown, the sun under it
+// stayed: trunks and the ground gold).
 fn sky_near(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
     let base = w.xy + n.xy * 1.5 * p.sky_cell;
     let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
@@ -141,8 +143,9 @@ fn sky_near(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
     for (var k = 0u; k < 6u; k++) {
         let a = turn + f32(k) * 2.3999632;
         let r = 32.0 + 128.0 * (f32(k) + 0.5) / 6.0;
-        let h = shelter(base.x + cos(a) * r, base.y + sin(a) * r);
-        if (h == OPEN || w.z >= f32(h) - 2.0) {
+        let at = base + vec2(cos(a), sin(a)) * r;
+        let h = shelter(at.x, at.y);
+        if (h == OPEN || w.z >= f32(h) - 2.0 || leafy(at.x, at.y, h)) {
             near += 1.0 / 6.0;
         }
     }
@@ -183,7 +186,7 @@ fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> ve
     let trust = smoothstep(0.6, 1.0, plain.w) * smoothstep(0.015, 0.06, dot(plain.rgb, LUMA));
     var change = vec3(1.0);
     if (p.overcast > 0.0 && kept.w > 0.0) {
-        let sky = vec3(0.96, 1.0, 1.05) * kept.w * (0.6 + 0.4 * n.z) / 0.8;
+        let sky = grey_sky(kept.w, n);
         var lit = mix(light, sky, p.overcast * open);
         if (open < 1.0) {
             lit = mix(lit, sky * (0.3 + 0.4 * near), p.overcast * (1.0 - open) * smoothstep(0.0, 0.5, near));
@@ -195,6 +198,12 @@ fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> ve
     }
     look[relight_base() + i] = vec4(mix(fallback, change, trust), trust);
     return vec4(light, trust);
+}
+
+// The grey sky's light on a surface facing `n`, the open surfaces' average
+// light being `average`: more on surfaces facing up than on walls, slightly cool.
+fn grey_sky(average: f32, n: vec3<f32>) -> vec3<f32> {
+    return vec3(0.96, 1.0, 1.05) * average * (0.6 + 0.4 * n.z) / 0.8;
 }
 
 // The sky (and the 3D skybox's scenery) under the overcast: its colour

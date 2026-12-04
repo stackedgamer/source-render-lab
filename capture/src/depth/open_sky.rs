@@ -4,7 +4,8 @@ use std::sync::LazyLock;
 
 /// The grid as the shader reads it: the first cell's corner, the cell's side,
 /// columns and rows, and the heights two to a word (the first in the low half;
-/// i16::MIN where the sky is open).
+/// i16::MIN where the sky is open), then the leaf band per two by two cells a
+/// word (bottom in the low half, top in the high; i16::MIN both where none).
 pub(crate) struct OpenSky {
     pub x0: f32,
     pub y0: f32,
@@ -14,9 +15,9 @@ pub(crate) struct OpenSky {
     pub words: Vec<u32>,
 }
 
-const MAGIC: &[u8; 8] = b"SRLOPEN1";
+const MAGIC: &[u8; 8] = b"SRLOPEN2";
 /// The runner's header (runner/src/weather/open_sky.rs): the magic, the map
-/// file's size and time, x0, y0, cell, columns, rows.
+/// file's size and time, x0, y0, cell, columns, rows; the heights, then the leaf band.
 const HEADER: usize = 44;
 /// A map bigger than this many cells is a broken file, not a map.
 const MOST_CELLS: u64 = 64 << 20;
@@ -32,12 +33,16 @@ fn parse(b: &[u8]) -> Option<OpenSky> {
         return None;
     }
     let data = b.get(HEADER..HEADER + 2 * cells as usize)?;
+    let bands = w.div_ceil(2) as usize * h.div_ceil(2) as usize;
+    let band = b.get(HEADER + 2 * cells as usize..HEADER + 2 * cells as usize + 4 * bands)?;
     let mut words: Vec<u32> = data.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
     if cells % 2 == 1 {
         // The last height alone in its word; the open half is never read.
         let last = u16::from_le_bytes([data[data.len() - 2], data[data.len() - 1]]) as u32;
         words.push(last | 0x8000_0000);
     }
+    // The shader finds the band after (cells + 1) / 2 words.
+    words.extend(band.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)));
     let (x0, y0, cell) = (f32::from_le_bytes(word(24)?), f32::from_le_bytes(word(28)?), f32::from_le_bytes(word(32)?));
     (x0.is_finite() && y0.is_finite() && cell > 0.0).then_some(OpenSky { x0, y0, cell, w, h, words })
 }
@@ -67,13 +72,16 @@ mod tests {
         }
         b.extend_from_slice(&3u32.to_le_bytes());
         b.extend_from_slice(&1u32.to_le_bytes());
-        for v in [100i16, i16::MIN, -5] {
+        // Three heights, then two bands (one with leaves from 20 to 90).
+        for v in [100i16, i16::MIN, -5, 20, 90, i16::MIN, i16::MIN] {
             b.extend_from_slice(&v.to_le_bytes());
         }
         let s = parse(&b).unwrap();
         assert_eq!((s.w, s.h, s.cell), (3, 1, 4.0));
         assert_eq!(s.words[0], 100 | (0x8000 << 16));
         assert_eq!(s.words[1] & 0xffff, (-5i16) as u16 as u32);
+        assert_eq!(s.words[2], 20 | (90 << 16));
+        assert_eq!(s.words.len(), 4);
         assert!(parse(&b[..b.len() - 1]).is_none());
     }
 }
