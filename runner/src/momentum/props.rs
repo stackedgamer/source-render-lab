@@ -126,6 +126,7 @@ pub fn width(class: &str, prop: &str) -> Option<Width> {
         "m_vecMinsPreScaled" | "m_vecMaxsPreScaled" => B(96),
         "m_limitedRunSplitsB64" => Width::Text,
         "m_hMyWeapons" => elements(0, 23),
+        "m_iReserveAmmo" => elements(0, 32),
         "m_hViewModel" => Width::Elements { length: 0, item: 23, number: Number::Bits(2) },
         "m_trackIds" => elements(3, 16),
         "m_renderMode" => elements(3, 32),
