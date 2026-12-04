@@ -5,7 +5,7 @@ fn main() {
     // One SPIR-V module per entry point: the direct conversion, the two
     // motion blur passes, depth of field's two, the light shafts' three and bounced light's three; the depth reads and the
     // effects worked out from it.
-    // A module may be several files, joined in order (bounce.wgsl uses nv12.wgsl's bindings, weather.wgsl and overcast.wgsl depth.wgsl's).
+    // A module may be several files, joined in order (bounce.wgsl uses nv12.wgsl's bindings, weather.wgsl, overcast.wgsl and falling.wgsl depth.wgsl's).
     // Path trails are drawn (trail.wgsl: a vertex and two fragment stages).
     let shaders: [(&[&str], &[&str]); 3] = [
         (
@@ -25,7 +25,7 @@ fn main() {
             ],
         ),
         (
-            &["shaders/depth.wgsl", "shaders/weather.wgsl", "shaders/overcast.wgsl"],
+            &["shaders/depth.wgsl", "shaders/weather.wgsl", "shaders/overcast.wgsl", "shaders/falling.wgsl"],
             &["depth_ms", "depth_one", "follow", "look_at", "plain_keep"],
         ),
         (&["shaders/trail.wgsl", "shaders/tag.wgsl"], &["vs", "fs_ms", "fs_one", "vs_tag", "fs_tag_ms", "fs_tag_one"]),

@@ -1,6 +1,6 @@
-// Look's Weather page (page 15): snow lying on surfaces open to the sky and an overcast sky, drawn by the capture layer from the game's depth, the map's open-sky grid and the game's plain frame (docs/weather.md). One field bit (42) covers all of it.
+// Look's Weather page (page 15): snow lying on surfaces open to the sky, an overcast sky and falling snow or rain, drawn by the capture layer from the game's depth, the map's open-sky grid and the game's plain frame (docs/weather.md). One field bit (42) covers all of it.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Toggle, Slider, SettingRow } from "widgets.slint";
+import { Theme, Toggle, Slider, SettingRow, Seg } from "widgets.slint";
 import { AppState } from "state.slint";
 
 component Value inherits Text {
@@ -41,7 +41,7 @@ export component WeatherPage inherits ScrollView {
             padding-left: 13px;
             padding-bottom: 8px;
             Text {
-                text: "Snow lies on the ground and on top of things where the sky is open; none under roofs or indoors. Overcast swaps the sun's light and shadows for a grey sky's. Snow shows in the video and the open game, overcast in the video only; neither in the preview here. Renders take longer.";
+                text: "Snow lies on the ground and on top of things where the sky is open; none under roofs or indoors. Overcast swaps the sun's light and shadows for a grey sky's. Snow or rain can fall where the sky is open. Snow and falling weather show in the video and the open game, overcast in the video only; none in the preview here. Renders take longer.";
                 font-size: 12px;
                 color: Theme.faint;
                 wrap: word-wrap;
@@ -92,6 +92,49 @@ export component WeatherPage inherits ScrollView {
                     changed(v) => { AppState.settings.overcast = v; AppState.edited(); }
                 }
                 Value { text: Math.round(AppState.settings.overcast * 100) + "%"; }
+            }
+            SettingRow {
+                label: "Falling";
+                help: AppState.settings.falling == 2 ? "Rain, crisp streaks" : AppState.settings.falling == 1 ? "Snowflakes" : "Nothing falls";
+                Seg {
+                    y: (Theme.row-h - self.height) / 2;
+                    options: ["None", "Snow", "Rain"];
+                    current: AppState.settings.falling;
+                    picked(i) => { AppState.settings.falling = i; AppState.edited(); }
+                }
+            }
+            if AppState.settings.falling > 0: SettingRow {
+                label: "Amount";
+                help: "How many fall";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0.25; maximum: 3; step: 0.25;
+                    value: AppState.settings.falling-amount;
+                    changed(v) => { AppState.settings.falling-amount = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.falling-amount * 100) + "%"; }
+            }
+            if AppState.settings.falling > 0: SettingRow {
+                label: "Wind";
+                help: AppState.settings.wind > 0 ? "Blowing them sideways" : "Straight down";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 200; step: 10;
+                    value: AppState.settings.wind;
+                    changed(v) => { AppState.settings.wind = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.wind) + ""; }
+            }
+            if AppState.settings.falling > 0 && AppState.settings.wind > 0: SettingRow {
+                label: "Direction";
+                help: "Which way it blows, round the map";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 345; step: 15;
+                    value: AppState.settings.wind-dir;
+                    changed(v) => { AppState.settings.wind-dir = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.wind-dir) + "°"; }
             }
         }
     }

@@ -26,7 +26,15 @@ mod tests {
 
     #[test]
     fn a_point_ahead_projects_to_the_centre() {
-        let v = View { fov: Some(90.0), pitch: 0.0, yaw: 90.0, roll: 0.0, origin: [10.0, 20.0, 30.0], focus: None };
+        let v = View {
+            fov: Some(90.0),
+            pitch: 0.0,
+            yaw: 90.0,
+            roll: 0.0,
+            origin: [10.0, 20.0, 30.0],
+            focus: None,
+            time: None,
+        };
         let c = camera(&v, 1920, 1080);
         // 100 units along +y (yaw 90) from the eye.
         let rel = [0.0f32, 100.0, 0.0];

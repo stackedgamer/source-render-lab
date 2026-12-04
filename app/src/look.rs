@@ -74,6 +74,14 @@ fn weather(s: &Settings) -> Value {
     if s.weather && s.overcast > 0.0 {
         v["overcast"] = round(s.overcast).into();
     }
+    if s.weather && (1..=2).contains(&s.falling) {
+        v["falling"] = (if s.falling == 2 { "rain" } else { "snow" }).into();
+        v["falling_amount"] = round(s.falling_amount).into();
+        if s.wind > 0.0 {
+            let a = s.wind_dir.to_radians();
+            v["wind"] = serde_json::json!([(s.wind * a.cos()).round(), (s.wind * a.sin()).round()]);
+        }
+    }
     v
 }
 
@@ -211,6 +219,14 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
                 s.snow_build = w.snow_from.is_some();
                 s.snow_from = w.snow_from.unwrap_or(0.1) as f32;
                 s.overcast = w.overcast as f32;
+                s.falling = match w.falling {
+                    Some(srl_runner::weather::settings::Falling::Snow) => 1,
+                    Some(srl_runner::weather::settings::Falling::Rain) => 2,
+                    None => 0,
+                };
+                s.falling_amount = w.falling_amount as f32;
+                s.wind = w.wind[0].hypot(w.wind[1]) as f32;
+                s.wind_dir = (w.wind[1].atan2(w.wind[0]).to_degrees().rem_euclid(360.0) as f32).round();
             }
             42
         }
@@ -244,6 +260,10 @@ mod tests {
         s.snow_build = true;
         s.snow_from = 0.2;
         s.overcast = 0.7;
+        s.falling = 2;
+        s.falling_amount = 1.5;
+        s.wind = 50.0;
+        s.wind_dir = 90.0;
         crate::colour_page::set(&mut s, srl_runner::colour::Colour::presets()[1].1);
         let mut back = crate::settings::default_settings();
         for (k, v) in saved(&s, u64::MAX) {
@@ -259,6 +279,7 @@ mod tests {
         );
         assert!(back.bounce && back.bounce_strength == 2.5);
         assert!(back.weather && back.snow == 0.8 && back.snow_build && back.snow_from == 0.2 && back.overcast == 0.7);
+        assert!(back.falling == 2 && back.falling_amount == 1.5 && back.wind == 50.0 && back.wind_dir == 90.0);
         assert_eq!(crate::colour_page::of(&back), srl_runner::colour::Colour::presets()[1].1);
         assert!(job(&crate::settings::default_settings()).is_empty(), "off by default: nothing in the job");
         assert!(read(&mut back, "haze_colour", &Value::from("12345")).is_err());

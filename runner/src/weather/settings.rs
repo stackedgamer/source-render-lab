@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Weather {
     /// Snow lying on open surfaces facing up, 0 (none) to 1, at the clip's
     /// end; `snow_from` at its start, building up in between.
@@ -11,6 +11,42 @@ pub struct Weather {
     /// The sky made overcast, 0 (the map's own light) to 1: the sun's light
     /// and shadows on open surfaces swapped for a grey sky's.
     pub overcast: f64,
+    /// Snow or rain falling where the sky is open.
+    pub falling: Option<Falling>,
+    /// How many fall, 1 the usual, 0.25-3.
+    pub falling_amount: f64,
+    /// The wind blowing them, units a second across the map (x, y).
+    pub wind: [f64; 2],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Falling {
+    Snow,
+    Rain,
+}
+
+impl Falling {
+    pub fn name(self) -> &'static str {
+        match self {
+            Falling::Snow => "snow",
+            Falling::Rain => "rain",
+        }
+    }
+
+    fn parse(v: &str) -> Result<Option<Falling>, String> {
+        match v {
+            "snow" => Ok(Some(Falling::Snow)),
+            "rain" => Ok(Some(Falling::Rain)),
+            "none" => Ok(None),
+            _ => Err(format!("\"falling\" is snow, rain or none, not {v}")),
+        }
+    }
+}
+
+impl Default for Weather {
+    fn default() -> Weather {
+        Weather { snow: 0.0, snow_from: None, overcast: 0.0, falling: None, falling_amount: 1.0, wind: [0.0; 2] }
+    }
 }
 
 fn amount(v: &Value) -> Result<f64, String> {
@@ -19,7 +55,8 @@ fn amount(v: &Value) -> Result<f64, String> {
 
 impl Weather {
     /// `{"snow": 0.8, "overcast": 1}`, or `{"snow": [0.2, 0.9]}` to build up
-    /// over the clip; `false` or `null`: none.
+    /// over the clip, `"falling": "rain"` (or snow) with `"falling_amount"`
+    /// and `"wind": [x, y]`; `false` or `null`: none.
     pub fn from_json(v: &Value) -> Result<Weather, String> {
         if v.is_null() || v == &Value::Bool(false) {
             return Ok(Weather::default());
@@ -37,7 +74,24 @@ impl Weather {
                     None => w.snow = amount(v).map_err(|e| format!("\"snow\": {e}"))?,
                 },
                 "overcast" => w.overcast = amount(v).map_err(|e| format!("\"overcast\": {e}"))?,
-                _ => return Err(format!("\"{k}\" isn't one of its settings (snow, overcast)")),
+                "falling" => w.falling = Falling::parse(v.as_str().ok_or("\"falling\" is snow, rain or none")?)?,
+                "falling_amount" => {
+                    w.falling_amount = v
+                        .as_f64()
+                        .filter(|a| (0.25..=3.0).contains(a))
+                        .ok_or("\"falling_amount\" is 0.25 to 3 (1 the usual)")?
+                }
+                "wind" => {
+                    w.wind = match v.as_array().map(|a| a.iter().map(Value::as_f64).collect::<Vec<_>>()).as_deref() {
+                        Some([Some(x), Some(y)]) if x.abs() <= 400.0 && y.abs() <= 400.0 => [*x, *y],
+                        _ => return Err("\"wind\" is [x, y] in units a second, each within 400".into()),
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "\"{k}\" isn't one of its settings (snow, overcast, falling, falling_amount, wind)"
+                    ));
+                }
             }
         }
         Ok(w)
@@ -51,11 +105,25 @@ impl Weather {
         if self.overcast > 0.0 {
             v["overcast"] = json!(self.overcast);
         }
+        if let Some(f) = self.falling {
+            v["falling"] = json!(f.name());
+            if self.falling_amount != 1.0 {
+                v["falling_amount"] = json!(self.falling_amount);
+            }
+            if self.wind != [0.0; 2] {
+                v["wind"] = json!(self.wind);
+            }
+        }
         v
     }
 
     /// Whether there is any (the layer then needs the map's open-sky grid).
     pub fn any(&self) -> bool {
+        self.lit() || self.falling.is_some()
+    }
+
+    /// Whether it needs srl_tickrate's plain frame (snow lying, the overcast).
+    pub fn lit(&self) -> bool {
         self.snow > 0.0 || self.snow_from.is_some_and(|a| a > 0.0) || self.overcast > 0.0
     }
 
@@ -65,13 +133,20 @@ impl Weather {
         if !self.any() {
             return;
         }
-        set("SRL_PLAIN_FRAME", "1".into());
+        if self.lit() {
+            set("SRL_PLAIN_FRAME", "1".into());
+        }
         set("SRL_CAPTURE_WEATHER_SNOW", format!("{}", self.snow));
         if let Some(from) = self.snow_from {
             set("SRL_CAPTURE_WEATHER_SNOW_FROM", format!("{from}"));
         }
         if self.overcast > 0.0 {
             set("SRL_CAPTURE_WEATHER_OVERCAST", format!("{}", self.overcast));
+        }
+        if let Some(f) = self.falling {
+            set("SRL_CAPTURE_WEATHER_FALLING", f.name().into());
+            set("SRL_CAPTURE_WEATHER_FALLING_AMOUNT", format!("{}", self.falling_amount));
+            set("SRL_CAPTURE_WEATHER_WIND", format!("{} {}", self.wind[0], self.wind[1]));
         }
     }
 
@@ -98,11 +173,25 @@ impl Weather {
             let n = v.trim().parse::<f64>().map_err(|_| format!("{k}: not a number"))?;
             amount(&json!(n)).map(Some).map_err(|e| format!("{k}: {e}"))
         };
-        Ok(Weather {
+        let mut w = Weather {
             snow: read("SRL_CAPTURE_WEATHER_SNOW")?.unwrap_or(0.0),
             snow_from: read("SRL_CAPTURE_WEATHER_SNOW_FROM")?,
             overcast: read("SRL_CAPTURE_WEATHER_OVERCAST")?.unwrap_or(0.0),
-        })
+            ..Default::default()
+        };
+        if let Some(f) = var("SRL_CAPTURE_WEATHER_FALLING") {
+            w.falling = Falling::parse(f.trim())?;
+            if let Some(a) = var("SRL_CAPTURE_WEATHER_FALLING_AMOUNT") {
+                w.falling_amount = a.trim().parse().map_err(|_| "SRL_CAPTURE_WEATHER_FALLING_AMOUNT: not a number")?;
+            }
+            if let Some(v) = var("SRL_CAPTURE_WEATHER_WIND") {
+                let n: Vec<f64> = v.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+                if let [x, y] = n[..] {
+                    w.wind = [x, y];
+                }
+            }
+        }
+        Ok(w)
     }
 }
 
@@ -114,7 +203,16 @@ mod tests {
     fn parses_round_trips_and_checks() {
         assert_eq!(Weather::from_json(&json!({"snow": 0.8})).unwrap(), Weather { snow: 0.8, ..Default::default() });
         let build = Weather::from_json(&json!({"snow": [0.2, 0.9], "overcast": 0.7})).unwrap();
-        assert_eq!(build, Weather { snow: 0.9, snow_from: Some(0.2), overcast: 0.7 });
+        assert_eq!(build, Weather { snow: 0.9, snow_from: Some(0.2), overcast: 0.7, ..Default::default() });
+        let rain = Weather::from_json(&json!({"falling": "rain", "falling_amount": 1.5, "wind": [60, 20]})).unwrap();
+        assert!(rain.any() && !rain.lit() && rain.falling == Some(Falling::Rain));
+        assert_eq!(Weather::from_json(&rain.to_json()).unwrap(), rain);
+        let mut env = std::collections::BTreeMap::new();
+        rain.env(|k, v| _ = env.insert(k.to_string(), v));
+        assert!(!env.contains_key("SRL_PLAIN_FRAME"));
+        assert_eq!(Weather::from_env(|k| env.get(k).cloned()).unwrap(), rain);
+        assert!(Weather::from_json(&json!({"falling": "hail"})).is_err());
+        assert!(Weather::from_json(&json!({"wind": [1000, 0]})).is_err());
         assert!(Weather::from_json(&json!({"overcast": 1})).unwrap().any());
         assert_eq!(Weather::from_json(&build.to_json()).unwrap(), build);
         assert!(!Weather::from_json(&json!(false)).unwrap().any());

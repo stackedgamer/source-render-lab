@@ -94,6 +94,9 @@ fn next(weak: slint::Weak<AppWindow>, steps: std::rc::Rc<Vec<String>>, i: usize)
                 "bounce" => s.bounce = !s.bounce,
                 "weather" => s.weather = !s.weather,
                 b if b.starts_with("snow ") => s.snow = b[5..].trim().parse().unwrap_or(0.6),
+                b if b.starts_with("falling ") => {
+                    s.falling = ["none", "snow", "rain"].iter().position(|k| *k == b[8..].trim()).unwrap_or(0) as i32
+                }
                 "blur" => s.blur_on = !s.blur_on,
                 "keys" => s.keys.on = !s.keys.on,
                 "timer" => s.timer.on = !s.timer.on,

@@ -15,6 +15,7 @@
 static float g_fov[FOV_RING], g_pitch[FOV_RING], g_yaw[FOV_RING], g_roll[FOV_RING];
 static float g_pitch_latest, g_yaw_latest, g_roll_latest;
 static float g_origin[FOV_RING][3], g_origin_latest[3];
+static double g_time[FOV_RING];   // game seconds as drawn, -1 before the clock runs
 static atomic_llong g_fov_frame = -1;   // frame of the last present the layer asked about
 static atomic_uint g_fov_latest_bits = 0xbf800000u;  // -1.0f
 
@@ -195,6 +196,12 @@ static void fov_frame(uint64_t f)
 	g_roll[f % FOV_RING] = roll;
 	g_roll_latest = roll;
 	memcpy(g_origin[f % FOV_RING], origin, sizeof origin);
+	// Game time as the frame was drawn (as the camera's: host_framerate moves the
+	// game on by the frame's steps before drawing), slow motion's scaling included.
+	double t = -1.0;
+	if (atomic_load(&g_virtual))
+		t = now() + (g_own_frametime && !g_rate_hook ? 0.0 : (double)g_cur_steps * g_step * (g_speed_n ? g_cur_speed : 1.0));
+	g_time[f % FOV_RING] = t;
 	memcpy(g_origin_latest, origin, sizeof origin);
 	unsigned bits;
 	memcpy(&bits, &fov, sizeof bits);
@@ -239,4 +246,12 @@ EXPORT void srl_present_origin(float *out)
 {
 	long long f = atomic_load(&g_fov_frame);
 	memcpy(out, f < 0 ? g_origin_latest : g_origin[f % FOV_RING], 3 * sizeof(float));
+}
+
+// The same present's game time in seconds (falling snow and rain move by it),
+// asked after srl_present_view; -1 before the clock runs (the live game).
+EXPORT double srl_present_time(void)
+{
+	long long f = atomic_load(&g_fov_frame);
+	return f < 0 ? -1.0 : g_time[f % FOV_RING];
 }

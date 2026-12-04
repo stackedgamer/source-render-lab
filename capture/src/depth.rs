@@ -1,5 +1,6 @@
-// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light, weather; gap.rs: the camera's motion for motion blur's gap fill; open_sky.rs: where weather can fall); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
+// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light, weather; gap.rs: the camera's motion for motion blur's gap fill; falling.rs: falling snow and rain's camera; open_sky.rs: where weather can fall); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
 
+mod falling;
 pub(crate) mod gap;
 pub(crate) mod look;
 pub(crate) mod open_sky;
@@ -68,6 +69,10 @@ pub(crate) struct Depth {
     view: look::View,
     before: Option<look::View>,
     last: Option<look::View>,
+    /// The present's place in the shutter's blended frames (None: unknown),
+    /// and falling snow and rain's clock (falling.rs).
+    phase: Option<u64>,
+    fall: falling::FallClock,
     srgb: bool,
     dump: Vec<u64>,
     cost: bool,
@@ -257,6 +262,8 @@ impl Depth {
             look_frames: 0,
             recorded_reads: 0,
             plain_camera_due: false,
+            phase: None,
+            fall: Default::default(),
             sky,
             view: look::View::default(),
             before: None,
@@ -347,7 +354,9 @@ impl Depth {
 /// depth image and reads it if asked. Returns whether ambient occlusion was
 /// worked out for this frame, for the recording to apply; only for frames the
 /// video `uses`. A `plain` frame (srl_tickrate's, never blended in) is kept
-/// for the overcast and the snow's light (overcast.wgsl).
+/// for the overcast and the snow's light (overcast.wgsl). `phase`: its place
+/// in the shutter (falling rain's camera).
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn on_present(
     dd: &DeviceData,
     st: &mut DeviceState,
@@ -356,6 +365,7 @@ pub(crate) unsafe fn on_present(
     uses: bool,
     plain: bool,
     view: look::View,
+    phase: Option<u64>,
 ) -> Result<bool, String> {
     if pi.swapchain_count == 0 {
         return Ok(false);
@@ -415,6 +425,7 @@ pub(crate) unsafe fn on_present(
     let img = snapshot_depth().unwrap_or(img);
     let probe = st.depth.as_mut().unwrap();
     probe.view = view;
+    probe.phase = phase;
     probe.srgb = srgb;
     if effects || probe.cost {
         probe.read(dd, queue, &img, frame, read::Read::Effects)?;

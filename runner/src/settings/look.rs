@@ -70,7 +70,7 @@ pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("light_shafts_colour", "the light shafts' colour as rrggbb, or auto: the map's sun's (auto)"),
     ("bounce_light", "lit surfaces tint nearby ones with their colour: strength 0-4, 0 = off (0)"),
     ("bounce_light_radius", "how far bounced light reaches, 16-1024 game units (128)"),
-    ("weather", "snow lying on surfaces open to the sky: {\"snow\": 0.8}, an amount 0-1, or {\"snow\": [0.2, 0.9]} building up over the clip (none)"),
+    ("weather", "snow and rain where the sky is open: {\"snow\": 0.8} lying, an amount 0-1, or [0.2, 0.9] building up over the clip; \"overcast\": 0-1 a grey sky; \"falling\": \"snow\" or \"rain\", with \"falling_amount\" 0.25-3 (1) and \"wind\": [x, y] units a second (none)"),
     ("colour", "the picture's colour as the editor's: {\"exposure\": 30, \"contrast\": 15, \"saturation\": 10, \"vibrance\": 40, \"wheels\": {\"shadows\": [x, y]}}, whole percents; also brightness, shadows, highlights, temperature, the midtones and highlights wheels (none)"),
 ];
 

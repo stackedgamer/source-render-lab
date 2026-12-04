@@ -240,6 +240,13 @@ impl Depth {
         d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[if ms { 0 } else { 1 }]);
         d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[set], &[]);
         self.look_frames += 1;
+        // Falling snow and rain's camera, rain's pulled toward the shutter's middle.
+        let falling = look::now().weather.as_ref().and_then(|w| w.falling.clone()).filter(|_| half && !plain);
+        let phase = self.phase.filter(|p| *p < CONFIG.blur_frames);
+        let fall = falling.map(|f| {
+            let shutter = if f.rain { super::falling::RAIN_SHUTTER } else { 1.0 };
+            self.fall.camera(&self.view, self.before.as_ref(), phase, CONFIG.blur_frames, shutter)
+        });
         let params = super::params::params(&super::params::Frame {
             w,
             h,
@@ -250,6 +257,7 @@ impl Depth {
             view: self.view,
             progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
             plain_due,
+            fall,
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let (gw, gh) = if half { (w.div_ceil(2), h.div_ceil(2)) } else { (w, h) };

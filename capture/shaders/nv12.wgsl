@@ -45,7 +45,8 @@ struct Params {
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
     // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
     // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow,
-    // 2048 the overcast (each point's change to its light after the weather's, depth.wgsl).
+    // 2048 the overcast (each point's change to its light after the weather's, depth.wgsl),
+    // 4096 falling snow, 8192 falling rain (falling.wgsl).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -71,6 +72,7 @@ struct Params {
     note_w67: u32,
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
     weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y snow, z its light x y)
+    falling_base: u32, // where falling snow and rain's coverage of each point's 2x2 pixels starts in `look`
 }
 
 var<immediate> p: Params;
@@ -247,12 +249,16 @@ fn note_ink(x: u32, y: u32) -> bool {
     return false;
 }
 
-// Snow's colour, linear (docs/weather.md).
+// Snow's colour, linear (docs/weather.md); falling flakes' and raindrops'
+// (at least), raindrops at 0.8 of their coverage (near white streaks read as
+// scratches on dark walls).
 const SNOW = vec3(0.8, 0.82, 0.86);
+const FLAKE = vec3(0.62, 0.64, 0.68);
+const DROP = vec3(0.42, 0.44, 0.47);
 
 // The weather, ambient occlusion and haze on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 3591u) == 0u || note_ink(x, y)) {
+    if ((p.look & 15879u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
@@ -275,6 +281,19 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 4u) != 0u) {
         o = mix(o, look[half_w() * half_h()].rgb, l.y);
+    }
+    if ((p.look & 12288u) != 0u) {
+        // Falling snow or rain in front of it all, dimmed in a dark scene (its
+        // brightness after the weather's points, depth.wgsl `scene_light_at`;
+        // a daylit picture averages about 0.1), so a dark map's don't glow.
+        let hw = half_w();
+        let cover = look[p.falling_base + min(y / 2u, half_h() - 1u) * hw + min(x / 2u, hw - 1u)][(x & 1u) + 2u * (y & 1u)];
+        let light = clamp(look[p.weather_base + hw * half_h()].x / 0.08, 0.3, 1.0);
+        // Raindrops at least 0.3 lighter than what is behind them, so they
+        // read on bright sand and an overcast sky as on dark walls.
+        let rain = (p.look & 8192u) != 0u;
+        let colour = select(FLAKE * light, max(DROP * light, min(o + 0.3, vec3(1.0))), rain);
+        o = mix(o, colour, cover * select(1.0, 0.8, rain));
     }
     if ((p.look & 512u) != 0u) {
         o *= mix(vec3(0.35, 0.5, 1.0), vec3(1.0), weather_at(x, y).x);

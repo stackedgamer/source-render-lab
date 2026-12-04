@@ -60,6 +60,16 @@ pub(crate) struct Bounce {
     pub show: bool,
 }
 
+/// Falling snow or rain (falling.wgsl).
+#[derive(Clone)]
+pub(crate) struct Falling {
+    pub rain: bool,
+    /// How many, 1 the usual (snow a flake per 48-unit cell, rain 1.5 drops per 40x40x64), up to 3.
+    pub amount: f32,
+    /// Units a second across the map (x, y).
+    pub wind: [f32; 2],
+}
+
 /// Weather (docs/weather.md), with the map's open-sky grid (open_sky.rs).
 #[derive(Clone)]
 pub(crate) struct Weather {
@@ -74,6 +84,7 @@ pub(crate) struct Weather {
     /// srl_tickrate draws motion blur's long frame plain (`SRL_PLAIN_FRAME=1`),
     /// which lights the snow and the overcast: room for it.
     pub plain: bool,
+    pub falling: Option<Falling>,
 }
 
 impl Weather {
@@ -158,14 +169,20 @@ impl Look {
         self.weather_base(points) + 3 * points + 1
     }
 
-    /// The depth's buffer's size in vec4s.
-    pub(crate) fn buffer_len(&self, points: u64) -> u64 {
+    /// Where falling snow and rain's coverage of each point's 2x2 pixels goes
+    /// (falling.wgsl): after the weather's other parts.
+    pub(crate) fn falling_base(&self, points: u64) -> u64 {
         // The weather's points, then the scene's brightness (depth.wgsl `scene_light_at`);
         // with the plain frame, its parts, its camera and the overcast's followed values.
         if self.plain_room() {
             return self.plain_camera_at(points) + 5;
         }
         self.weather_base(points) + if self.weather.is_some() { points + 1 } else { 0 }
+    }
+
+    /// The depth's buffer's size in vec4s.
+    pub(crate) fn buffer_len(&self, points: u64) -> u64 {
+        self.falling_base(points) + if self.weather.is_some() { points } else { 0 }
     }
 }
 
@@ -195,7 +212,8 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
 /// blur), `SRL_CAPTURE_WEATHER_SNOW=<amount>` (with `_FROM`, the amount at the
-/// start) and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (both with the map's
+/// start), `_OVERCAST`, `_FALLING=snow|rain` (with `_FALLING_AMOUNT`, 1, and
+/// `_WIND`, "x y" units a second) and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (all with the map's
 /// `SRL_CAPTURE_OPEN_SKY`), `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
@@ -236,8 +254,20 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
                 show_open: var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1"),
                 overcast: amount("SRL_CAPTURE_WEATHER_OVERCAST").unwrap_or(0.0),
                 plain: var("SRL_PLAIN_FRAME").is_some_and(|v| v == "1") && CONFIG.blur_mult > CONFIG.blur_frames,
+                falling: var("SRL_CAPTURE_WEATHER_FALLING")
+                    .filter(|k| k == "snow" || k == "rain")
+                    .map(|k| Falling {
+                        rain: k == "rain",
+                        amount: number("SRL_CAPTURE_WEATHER_FALLING_AMOUNT").unwrap_or(1.0).clamp(0.0, 3.0),
+                        wind: var("SRL_CAPTURE_WEATHER_WIND").map_or([0.0; 2], |v| wind(&v)),
+                    })
+                    .filter(|f| f.amount > 0.0),
             };
-            let any = w.snow > 0.0 || w.snow_from.is_some_and(|a| a > 0.0) || w.show_open || w.overcast > 0.0;
+            let any = w.snow > 0.0
+                || w.snow_from.is_some_and(|a| a > 0.0)
+                || w.show_open
+                || w.overcast > 0.0
+                || w.falling.is_some();
             (OPEN_SKY.is_some() && any).then_some(w)
         },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
@@ -272,6 +302,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
             show_open: false,
             overcast: 0.0,
             plain: false,
+            falling: None,
         })),
         tone: set.tone.clone(),
     }
@@ -324,6 +355,15 @@ pub(crate) fn now() -> Arc<Look> {
     live.look.clone()
 }
 
+/// "x y" units a second, each within 400.
+fn wind(v: &str) -> [f32; 2] {
+    let n: Vec<f32> = v.split_whitespace().filter_map(|t| t.parse().ok()).filter(|f: &f32| f.is_finite()).collect();
+    match n[..] {
+        [x, y] => [x.clamp(-400.0, 400.0), y.clamp(-400.0, 400.0)],
+        _ => [0.0; 2],
+    }
+}
+
 /// "x y z", any length but zero, to a unit vector.
 fn sun(v: &str) -> Option<[f32; 3]> {
     let n: Vec<f32> = v.split_whitespace().filter_map(|t| t.parse().ok()).filter(|f: &f32| f.is_finite()).collect();
@@ -373,6 +413,15 @@ pub(crate) fn describe() -> Vec<String> {
         if w.overcast > 0.0 {
             v.push(format!("weather: overcast {}", w.overcast));
         }
+        if let Some(f) = &w.falling {
+            v.push(format!(
+                "weather: falling {} x{}, wind {:?} units a second{}",
+                if f.rain { "rain" } else { "snow" },
+                f.amount,
+                f.wind,
+                if f.rain { ", over a quarter of the shutter" } else { "" }
+            ));
+        }
         if w.plain {
             v.push("weather: lit by the plain frame (motion blur's long frame, drawn fullbright)".into());
         }
@@ -396,7 +445,8 @@ pub(crate) const NEAR: f32 = 7.0;
 /// and the roll (the light shafts' sun is placed with them, the haze's sky
 /// with pitch and roll); the position in game units (zeros if unknown); with
 /// a camera path the distance to the followed player along the view (the
-/// depth of field focuses there).
+/// depth of field focuses there); the game time in seconds the clock says
+/// it shows (falling snow and rain move by it).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct View {
     pub fov: Option<f32>,
@@ -405,6 +455,7 @@ pub(crate) struct View {
     pub roll: f32,
     pub origin: [f32; 3],
     pub focus: Option<f32>,
+    pub time: Option<f64>,
 }
 
 /// The largest depth of field blur radius, in half-resolution pixels.

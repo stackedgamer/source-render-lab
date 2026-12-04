@@ -20,7 +20,8 @@ macro_rules! for_fields {
             fall_damage 33, ghost_alpha 34, ghost_sound 35, ghost_vanish 36, gap 37,
             trails 38, trails_speed 38, trails_behind 38, trails_ahead 38, trails_width 38, trails_glow 38,
             trails_fade 38, trails_jumps 38, tags 39, colour 40, weapon_fire 41,
-            weather 42, snow 42, snow_build 42, snow_from 42, overcast 42)
+            weather 42, snow 42, snow_build 42, snow_from 42, overcast 42, falling 42,
+            falling_amount 42, wind 42, wind_dir 42)
     };
 }
 
@@ -90,6 +91,10 @@ pub(crate) fn default_settings() -> Settings {
         snow_build: false,
         snow_from: 0.1,
         overcast: 1.0,
+        falling: 0,
+        falling_amount: 1.0,
+        wind: 0.0,
+        wind_dir: 0.0,
         // The bot's knife, never swung, as before the choice (srl_render.cfg's bot_knives_only).
         weapon: 0,
         // Held only: some replays hold attack the whole run, which would fire nonstop.

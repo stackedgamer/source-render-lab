@@ -1,9 +1,10 @@
 // The depth shader's push constants (depth.wgsl `Params`): the frame, its camera and every effect's settings now.
 
+use super::falling::FallCamera;
 use super::look::{LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 164;
+pub(super) const PARAMS_SIZE: u32 = 212;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -20,6 +21,8 @@ pub(super) struct Frame {
     pub progress: Option<f32>,
     /// This frame's distances go with the plain frame kept last (overcast.wgsl `plain_keep`).
     pub plain_due: bool,
+    /// Falling snow and rain's moment and camera (falling.rs); None: none falling.
+    pub fall: Option<FallCamera>,
 }
 
 pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
@@ -35,7 +38,13 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
     let weather = if now.weather.is_some() && LOOK.weather.is_some() { LOOK.weather_base(points) as u32 } else { 0 };
     let snow = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.snow_at(f.progress));
     let overcast = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.overcast);
-    let words: [[u8; 4]; 41] = [
+    let falling = now.weather.as_ref().and_then(|w| w.falling.as_ref()).filter(|_| weather != 0);
+    let cam = f.fall.unwrap_or(FallCamera { time: 0.0, origin: [0.0; 3], pitch: 0.0, yaw: 0.0, roll: 0.0 });
+    let (kind, amount, wind) = match (falling, f.fall) {
+        (Some(w), Some(_)) => (1 + w.rain as u32, w.amount, w.wind),
+        _ => (0, 0.0, [0.0; 2]),
+    };
+    let words: [[u8; 4]; 53] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -78,6 +87,18 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         snow.to_ne_bytes(),
         overcast.to_ne_bytes(),
         (if weather != 0 && LOOK.plain_room() { 1 + f.plain_due as u32 } else { 0 }).to_ne_bytes(),
+        kind.to_ne_bytes(),
+        amount.to_ne_bytes(),
+        wind[0].to_ne_bytes(),
+        wind[1].to_ne_bytes(),
+        cam.time.to_ne_bytes(),
+        cam.origin[0].to_ne_bytes(),
+        cam.origin[1].to_ne_bytes(),
+        cam.origin[2].to_ne_bytes(),
+        cam.pitch.to_radians().to_ne_bytes(),
+        cam.yaw.to_radians().to_ne_bytes(),
+        cam.roll.to_radians().to_ne_bytes(),
+        (if kind != 0 { LOOK.falling_base(points) as u32 } else { 0 }).to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {

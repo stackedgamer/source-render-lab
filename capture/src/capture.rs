@@ -444,6 +444,16 @@ impl Capture {
                     0
                 }
                 | if room.plain_room() && fx.weather.as_ref().is_some_and(|w| w.overcast > 0.0) { 2048 } else { 0 }
+                | match fx.weather.as_ref().and_then(|w| w.falling.as_ref()) {
+                    Some(f) if room.weather.is_some() => {
+                        if f.rain {
+                            8192
+                        } else {
+                            4096
+                        }
+                    }
+                    _ => 0,
+                }
         };
         // The colour needs no depth: on whenever set (nv12.wgsl `grade`).
         let tone = fx.tone.as_ref().zip(self.tone).filter(|_| output);
@@ -480,6 +490,7 @@ impl Capture {
             // Each point's weather (depth.wgsl `look_at`): how open the sky is above it, its snow.
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
             params[96..100].copy_from_slice(&(room.weather_base(points) as u32).to_ne_bytes());
+            params[100..104].copy_from_slice(&(room.falling_base(points) as u32).to_ne_bytes());
         }
         // The viewfinder's note stays sharp and readable (nv12.wgsl `in_note`).
         if cfg.viewfinder {
@@ -661,6 +672,12 @@ impl Capture {
     /// in; srl_tickrate may draw it plain, `SRL_PLAIN_FRAME`).
     pub fn next_is_long(&self) -> bool {
         self.skip && self.presented % self.cycle() == CONFIG.blur_frames
+    }
+
+    /// The next game frame's place in its video frame's cycle (0 the first
+    /// blended; at `blur_frames` and on, not blended).
+    pub fn next_phase(&self) -> u64 {
+        if self.blend.is_none() { 0 } else { self.presented % self.cycle() }
     }
 
     /// Whether the next game frame is the last one blended into its video frame.

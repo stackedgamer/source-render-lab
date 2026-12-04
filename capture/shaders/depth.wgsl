@@ -81,6 +81,22 @@ struct Params {
     // parts are in `look` (1; 2: this frame's distances are the plain frame's).
     overcast: f32,
     plain: u32,
+    // Falling snow or rain (falling.wgsl): 0 none, 1 snow, 2 rain; how many
+    // (1 the usual); the wind (units a second); their moment (seconds) and
+    // camera (rain's pulled toward the shutter's middle: position, pitch, yaw,
+    // roll); where each point's coverage goes in `look`.
+    falling: u32,
+    fall_amount: f32,
+    wind_x: f32,
+    wind_y: f32,
+    fall_time: f32,
+    fall_x: f32,
+    fall_y: f32,
+    fall_z: f32,
+    fall_pitch: f32,
+    fall_yaw: f32,
+    fall_roll: f32,
+    falling_base: u32,
 }
 
 var<immediate> p: Params;
@@ -320,12 +336,17 @@ struct Axes {
 }
 
 fn camera_axes() -> Axes {
-    let cp = cos(p.pitch);
-    let sp = sin(p.pitch);
-    let cy = cos(p.yaw);
-    let sy = sin(p.yaw);
-    let cr = cos(p.roll);
-    let sr = sin(p.roll);
+    return axes_of(p.pitch, p.yaw, p.roll);
+}
+
+// The axes of a camera turned by `pitch`, `yaw` and `roll` (radians).
+fn axes_of(pitch: f32, yaw: f32, roll: f32) -> Axes {
+    let cp = cos(pitch);
+    let sp = sin(pitch);
+    let cy = cos(yaw);
+    let sy = sin(yaw);
+    let cr = cos(roll);
+    let sr = sin(roll);
     return Axes(
         vec3(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp),
         vec3(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp),
@@ -441,9 +462,11 @@ fn follow(@builtin(local_invocation_index) li: u32) {
         look[n + 1u] = vec4(mix(kept.x, want, r), 1.0, 0.0, 0.0);
     }
     workgroupBarrier();
-    // The scene's brightness for the snow's light (`snow_light`): the average
-    // over a 32x32 grid of what isn't sky, followed over ~1 s.
-    if (p.snow > 0.0) {
+    // The scene's brightness for the snow's light (`snow_light`) and falling
+    // snow and rain's: the average over a 32x32 grid of what isn't sky,
+    // followed over ~1 s.
+    let scene_light = p.snow > 0.0 || p.falling != 0u;
+    if (scene_light) {
         var acc = vec2(0.0);
         for (var k = 0u; k < 4u; k++) {
             let g = li * 4u + k;
@@ -462,7 +485,7 @@ fn follow(@builtin(local_invocation_index) li: u32) {
         }
         workgroupBarrier();
     }
-    if (li == 0u && p.snow > 0.0 && sums[0].y > 0.0) {
+    if (li == 0u && scene_light && sums[0].y > 0.0) {
         let kept = look[scene_light_at()];
         let now = sums[0].x / sums[0].y;
         look[scene_light_at()] = vec4(select(mix(kept.x, now, p.sky_rate), now, kept.y == 0.0), 1.0, 0.0, 0.0);
@@ -585,5 +608,8 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             look[relight_base() + i] = vec4(overcast_sky(x, y), 1.0);
         }
         look[p.weather_base + i] = v;
+    }
+    if (p.falling != 0u) {
+        look[p.falling_base + i] = falling_cover(x, y);
     }
 }

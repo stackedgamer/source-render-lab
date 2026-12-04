@@ -169,11 +169,11 @@ pub const GHOST_SOUND: f64 = 0.4;
 pub const MOVIE_DELAY_S: f64 = 0.028;
 
 impl Settings {
-    /// As rendered: with weather, a spare game frame per video frame for its
+    /// As rendered: with snow or the overcast, a spare game frame per video frame for its
     /// plain frame (`Weather::blur_with_spare`, docs/weather.md).
     pub fn for_render(&self) -> Settings {
         let mut s = self.clone();
-        if s.look.weather.any() && s.clock {
+        if s.look.weather.lit() && s.clock {
             (s.blur_samples, s.exposure) =
                 crate::weather::settings::Weather::blur_with_spare(s.blur_samples, s.exposure);
         }

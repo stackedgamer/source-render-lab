@@ -60,7 +60,7 @@ mod tests {
     use super::*;
 
     fn view(pitch: f32, yaw: f32, roll: f32, origin: [f32; 3]) -> View {
-        View { fov: Some(106.0), pitch, yaw, roll, origin, focus: None }
+        View { fov: Some(106.0), pitch, yaw, roll, origin, focus: None, time: None }
     }
 
     /// A point ahead of the camera, carried into the frame before's camera.

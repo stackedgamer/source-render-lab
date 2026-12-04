@@ -26,7 +26,7 @@ How a frame gets from the game into the video: the Vulkan layer, motion blur, fr
 | `SRL_CAPTURE_ARGS` | ffmpeg output options; the runner picks them (below) |
 | `SRL_CAPTURE_FFMPEG`, `SRL_CAPTURE_FRAMES`, `SRL_CAPTURE_START_FILE` | `ffmpeg`, unlimited, unset |
 | `SRL_CAPTURE_LOG_IMAGES=1` | logs the images the game draws into |
-| `SRL_CAPTURE_AO=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_DOF=<strength>` (`_FOCUS` units/auto), `SRL_CAPTURE_HAZE=<density>` (`_START`, `_COLOUR` hex/auto), `SRL_CAPTURE_SHAFTS=<strength>` (`_LENGTH` 0.5, `_COLOUR`, `_SUN` x y z: none without it), `SRL_CAPTURE_BOUNCE=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_GAP_FILL=1` (job `env`), `SRL_CAPTURE_WEATHER_SNOW` | the depth's effects (below), off unless the runner's settings of those names set them; SHOW: only it |
+| `SRL_CAPTURE_AO=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_DOF=<strength>` (`_FOCUS` units/auto), `SRL_CAPTURE_HAZE=<density>` (`_START`, `_COLOUR` hex/auto), `SRL_CAPTURE_SHAFTS=<strength>` (`_LENGTH` 0.5, `_COLOUR`, `_SUN` x y z: none without it), `SRL_CAPTURE_BOUNCE=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_GAP_FILL=1` (job `env`), `SRL_CAPTURE_WEATHER_*` | the depth's effects (below), off unless the runner's settings of those names set them; SHOW: only it |
 | `SRL_CAPTURE_TONE` | unset; the colour (below) |
 | `SRL_CAPTURE_DEPTH_DUMP=300,900` / `SRL_CAPTURE_DEPTH_COST=1` | debugging the depth (below): saves depth (`.pgm`, raw `.f32`) and frame at those presents / reads depth at every present and logs the GPU time |
 
