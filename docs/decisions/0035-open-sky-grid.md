@@ -1,0 +1,6 @@
+# 0035 Where weather falls: one grid per map, made by the runner
+**Status:** accepted   **Date:** 2026-12-04
+**Context:** Snow and rain (`weather.md`) must stay off sheltered surfaces: under roofs, overhangs, beams and trees, also ones the camera can't see. The layer has only the game's depth, which shows nothing above the view.
+**Decision:** The runner rasterises the map's sheltering triangles from above once per map into a 2D grid of heights (4-unit cells), cached; the layer reads it per point. Tested first outside the app (rays from above over finished videos): one 2D map answered "under the sky?" well on japan and duster, cheaply. Brushes shelter by their underside only (a one-sided floating displacement on japan had sheltered a ditch's floor with hard edges), props either way.
+**Rejected:** Rays traced in the layer (needs the map's geometry on the card and ray tracing hardware for a yes or no). The depth alone (can't see roofs out of view). A 3D volume (far bigger, and a column of heights already answers it: only the highest shelter matters).
+**Revisit if:** weather should blow in under cover from the side (the tests' drift needs the grid plus a look along the ground), or a column with an opening between two roofs matters.

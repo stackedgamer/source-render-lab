@@ -1,0 +1,78 @@
+// The depth shader's push constants (depth.wgsl `Params`): the frame, its camera and every effect's settings now.
+
+use super::look::{LOOK, NEAR, View, dof_radius, now, rate, tangents};
+use super::open_sky::OPEN_SKY;
+
+pub(super) const PARAMS_SIZE: u32 = 152;
+
+/// The shaders' push constants (depth.wgsl `Params`).
+pub(super) struct Frame {
+    pub w: u32,
+    pub h: u32,
+    /// Read the frame's colour too (dumps), or the distance at half resolution.
+    pub colour: bool,
+    pub half: bool,
+    pub count: u64,
+    /// The swapchain's view returns linear values.
+    pub srgb: bool,
+    pub view: View,
+}
+
+pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
+    let now = now();
+    let (strength, radius) = now.ao.as_ref().map_or((0.0, 1.0), |a| (a.strength, a.radius));
+    let (tan_x, tan_y) = tangents(&f.view, f.w, f.h);
+    let haze = now.haze.as_ref();
+    let fixed = haze.and_then(|h| h.colour);
+    let sun = LOOK.shafts.as_ref().map_or([0.0; 3], |s| s.sun);
+    let sky = OPEN_SKY.as_ref();
+    let points = f.w.div_ceil(2) as u64 * f.h.div_ceil(2) as u64;
+    // Where the weather's part of `look` starts, 0 with it off now (the layout is LOOK's).
+    let weather = if now.weather.is_some() && LOOK.weather.is_some() { LOOK.weather_base(points) as u32 } else { 0 };
+    let words: [[u8; 4]; 38] = [
+        f.w.to_ne_bytes(),
+        f.h.to_ne_bytes(),
+        (f.colour as u32).to_ne_bytes(),
+        (f.half as u32).to_ne_bytes(),
+        tan_x.to_ne_bytes(),
+        tan_y.to_ne_bytes(),
+        NEAR.to_ne_bytes(),
+        f.view.pitch.to_radians().to_ne_bytes(),
+        radius.to_ne_bytes(),
+        strength.to_ne_bytes(),
+        (f.count as u32).to_ne_bytes(),
+        (f.srgb as u32).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.density).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.start).to_ne_bytes(),
+        fixed.map_or(-1.0, |c| c[0]).to_ne_bytes(),
+        fixed.map_or(0.0, |c| c[1]).to_ne_bytes(),
+        fixed.map_or(0.0, |c| c[2]).to_ne_bytes(),
+        rate(1.0).to_ne_bytes(),
+        dof_radius(&now, f.h).to_ne_bytes(),
+        now.dof.as_ref().and_then(|d| d.focus).or(f.view.focus).unwrap_or(0.0).to_ne_bytes(),
+        rate(0.3).to_ne_bytes(),
+        f.view.yaw.to_radians().to_ne_bytes(),
+        sun[0].to_ne_bytes(),
+        sun[1].to_ne_bytes(),
+        sun[2].to_ne_bytes(),
+        (now.shafts.is_some() as u32).to_ne_bytes(),
+        // Where the gap fill's part starts depends on it (depth.wgsl `gap_base`): what there is room for.
+        (LOOK.bounce.is_some() as u32).to_ne_bytes(),
+        f.view.roll.to_radians().to_ne_bytes(),
+        (LOOK.gap as u32).to_ne_bytes(),
+        f.view.origin[0].to_ne_bytes(),
+        f.view.origin[1].to_ne_bytes(),
+        f.view.origin[2].to_ne_bytes(),
+        sky.map_or(0.0, |s| s.x0).to_ne_bytes(),
+        sky.map_or(0.0, |s| s.y0).to_ne_bytes(),
+        sky.map_or(1.0, |s| s.cell).to_ne_bytes(),
+        sky.map_or(0, |s| s.w).to_ne_bytes(),
+        sky.map_or(0, |s| s.h).to_ne_bytes(),
+        weather.to_ne_bytes(),
+    ];
+    let mut p = [0u8; PARAMS_SIZE as usize];
+    for (i, word) in words.iter().enumerate() {
+        p[i * 4..i * 4 + 4].copy_from_slice(word);
+    }
+    p
+}

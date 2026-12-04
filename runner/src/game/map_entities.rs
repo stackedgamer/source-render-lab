@@ -6,7 +6,11 @@ pub type Entity = Vec<(String, String)>;
 
 /// The entities of the map in `bsp`, None if it can't be read.
 pub fn read(bsp: &Path) -> Option<Vec<Entity>> {
-    let b = std::fs::read(bsp).ok()?;
+    from_bsp(&std::fs::read(bsp).ok()?)
+}
+
+/// The entities of a map already read.
+pub fn from_bsp(b: &[u8]) -> Option<Vec<Entity>> {
     let at = |o: usize| b.get(o..o + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
     // The header: "VBSP", the version, then lump 0 (the entities) as offset and length.
     if b.get(0..4)? != b"VBSP" {

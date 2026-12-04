@@ -6,7 +6,7 @@ use ash::vk::{self, Handle};
 use std::ffi::{CStr, c_void};
 
 /// Size of the shaders' `Params`.
-pub(crate) const PARAMS_SIZE: u32 = 96;
+pub(crate) const PARAMS_SIZE: u32 = 100;
 
 /// The compute pipelines and what they share.
 pub(crate) struct Pipelines {

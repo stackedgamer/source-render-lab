@@ -56,6 +56,9 @@ impl Depth {
         // Without ambient occlusion nothing writes binding 4; it gets a valid buffer all the same.
         let ao_info =
             [vk::DescriptorBufferInfo::default().buffer(self.look_buffer().unwrap_or(buf)).range(vk::WHOLE_SIZE)];
+        // Without weather nothing reads binding 5; it too gets a valid buffer.
+        let sky_info =
+            [vk::DescriptorBufferInfo::default().buffer(self.sky_buffer().unwrap_or(buf)).range(vk::WHOLE_SIZE)];
         let write = |b, ty| vk::WriteDescriptorSet::default().dst_set(set).dst_binding(b).descriptor_type(ty);
         d.update_descriptor_sets(
             &[
@@ -63,6 +66,7 @@ impl Depth {
                 write(2, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&buf_info),
                 write(3, vk::DescriptorType::SAMPLED_IMAGE).image_info(&frame_info),
                 write(4, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&ao_info),
+                write(5, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&sky_info),
             ],
             &[],
         );
@@ -210,7 +214,7 @@ impl Depth {
         d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[if ms { 0 } else { 1 }]);
         d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[set], &[]);
         self.look_frames += 1;
-        let params = look::params(&look::Frame {
+        let params = super::params::params(&super::params::Frame {
             w,
             h,
             colour: dump,

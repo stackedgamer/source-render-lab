@@ -43,7 +43,8 @@ struct Params {
     weight: f32, // accumulate: 1 / frames in the exposure
     // The effects in `look` to apply: 1 ambient occlusion, 2 show only it,
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
-    // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`).
+    // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
+    // 512 sheltered surfaces tinted blue (the weather's open-sky check).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -68,6 +69,7 @@ struct Params {
     note_w45: u32,
     note_w67: u32,
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
+    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above)
 }
 
 var<immediate> p: Params;
@@ -108,12 +110,17 @@ fn half_h() -> u32 {
 // Half-resolution values sit at the top left pixel of their 2x2: the pixels
 // between get the average of their neighbours.
 fn up_look(x: u32, y: u32) -> vec4<f32> {
+    return up_from(0u, x, y);
+}
+
+// The same for the per-point values that start at `b` in `look`.
+fn up_from(b: u32, x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let x0 = x / 2u;
     let y0 = y / 2u;
     let x1 = min(x0 + (x & 1u), hw - 1u);
     let y1 = min(y0 + (y & 1u), half_h() - 1u);
-    return 0.25 * (look[y0 * hw + x0] + look[y0 * hw + x1] + look[y1 * hw + x0] + look[y1 * hw + x1]);
+    return 0.25 * (look[b + y0 * hw + x0] + look[b + y0 * hw + x1] + look[b + y1 * hw + x0] + look[b + y1 * hw + x1]);
 }
 
 fn nearest(px: vec4<f32>) -> f32 {
@@ -202,9 +209,9 @@ fn note_ink(x: u32, y: u32) -> bool {
     return false;
 }
 
-// Ambient occlusion and haze on a game frame's pixel, in linear light.
+// Ambient occlusion, haze and the weather on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 7u) == 0u || note_ink(x, y)) {
+    if ((p.look & 519u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
@@ -217,6 +224,9 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 4u) != 0u) {
         o = mix(o, look[half_w() * half_h()].rgb, l.y);
+    }
+    if ((p.look & 512u) != 0u) {
+        o *= mix(vec3(0.35, 0.5, 1.0), vec3(1.0), up_from(p.weather_base, x, y).x);
     }
     return o;
 }

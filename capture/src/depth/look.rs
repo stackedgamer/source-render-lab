@@ -1,5 +1,6 @@
-// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill; their settings and the push constants of depth.wgsl. The picture's colour (tone.rs) is read with them, so the viewfinder's file carries it too.
+// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill, weather; their settings (params.rs packs them for depth.wgsl). The picture's colour (tone.rs) is read with them, so the viewfinder's file carries it too.
 
+use super::open_sky::OPEN_SKY;
 use crate::config::CONFIG;
 use crate::tone::Tone;
 use std::collections::HashMap;
@@ -59,6 +60,13 @@ pub(crate) struct Bounce {
     pub show: bool,
 }
 
+/// Weather (docs/weather.md), with the map's open-sky grid (open_sky.rs).
+#[derive(Clone)]
+pub(crate) struct Weather {
+    /// `SRL_CAPTURE_OPEN_SKY_SHOW=1`: sheltered surfaces tinted blue (for checking the grid).
+    pub show_open: bool,
+}
+
 #[derive(Clone)]
 pub(crate) struct Look {
     pub ao: Option<Ao>,
@@ -69,6 +77,7 @@ pub(crate) struct Look {
     /// Motion blur's gap fill (`gap.rs`): each blended frame smeared toward the
     /// next along how far the camera's motion moves each point in a game step.
     pub gap: bool,
+    pub weather: Option<Weather>,
     /// The picture's colour; needs no depth.
     pub tone: Option<Tone>,
 }
@@ -82,6 +91,7 @@ impl Look {
             || self.shafts.is_some()
             || self.bounce.is_some()
             || self.gap
+            || self.weather.is_some()
     }
 
     /// The effects worked out once per video frame, on the blended frame.
@@ -93,7 +103,7 @@ impl Look {
     /// light shafts work on the finished video frame, so alone they read the
     /// last one's.
     pub(crate) fn every_sample(&self) -> bool {
-        self.ao.is_some() || self.haze.is_some() || self.gap
+        self.ao.is_some() || self.haze.is_some() || self.gap || self.weather.is_some()
     }
 
     /// Where the gap fill's camera and motion start in the depth's buffer
@@ -109,9 +119,15 @@ impl Look {
         self.gap_base(points) + if self.gap { 4 + points } else { 0 }
     }
 
+    /// Where the weather's per-point values start (depth.wgsl `look_at`):
+    /// after the depth of field's.
+    pub(crate) fn weather_base(&self, points: u64) -> u64 {
+        self.dof_base(points) + if self.dof.is_some() { points } else { 0 }
+    }
+
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        self.dof_base(points) + if self.dof.is_some() { points } else { 0 }
+        self.weather_base(points) + if self.weather.is_some() { points } else { 0 }
     }
 }
 
@@ -140,7 +156,8 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
-/// blur), `SRL_CAPTURE_TONE` (tone.rs).
+/// blur), `SRL_CAPTURE_OPEN_SKY_SHOW=1` (with the map's `SRL_CAPTURE_OPEN_SKY`),
+/// `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
     Look {
@@ -172,6 +189,8 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             show: var("SRL_CAPTURE_BOUNCE_SHOW").is_some_and(|v| v == "1"),
         }),
         gap: var("SRL_CAPTURE_GAP_FILL").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
+        weather: (var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") && OPEN_SKY.is_some())
+            .then_some(Weather { show_open: true }),
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
     }
 }
@@ -198,6 +217,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
+        weather: set.weather.clone().or(OPEN_SKY.as_ref().map(|_| Weather { show_open: false })),
         tone: set.tone.clone(),
     }
 });
@@ -286,6 +306,9 @@ pub(crate) fn describe() -> Vec<String> {
     if let Some(b) = &look.bounce {
         v.push(format!("bounced light: strength {}, radius {} units", b.light, b.radius));
     }
+    if look.weather.as_ref().is_some_and(|w| w.show_open) {
+        v.push("weather: sheltered surfaces tinted blue (the open-sky check)".into());
+    }
     if look.gap {
         v.push("motion blur's gap fill: each blended frame smeared toward the next along the camera's motion".into());
     }
@@ -322,7 +345,7 @@ pub(crate) fn dof_radius(look: &Look, height: u32) -> f32 {
 /// How far a followed value moves per depth read to cover most of the way in
 /// `seconds` of video: reads come once per blended game frame, or per video
 /// frame (`every_sample`).
-fn rate(seconds: f32) -> f32 {
+pub(super) fn rate(seconds: f32) -> f32 {
     let fps = CONFIG
         .fps
         .split_once('/')
@@ -342,65 +365,4 @@ pub(crate) fn tangents(view: &View, w: u32, h: u32) -> (f32, f32) {
         }
         None => (TAN_Y * w as f32 / h as f32, TAN_Y),
     }
-}
-
-pub(super) const PARAMS_SIZE: u32 = 116;
-
-/// The shaders' push constants (depth.wgsl `Params`).
-pub(super) struct Frame {
-    pub w: u32,
-    pub h: u32,
-    /// Read the frame's colour too (dumps), or the distance at half resolution.
-    pub colour: bool,
-    pub half: bool,
-    pub count: u64,
-    /// The swapchain's view returns linear values.
-    pub srgb: bool,
-    pub view: View,
-}
-
-pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
-    let now = now();
-    let (strength, radius) = now.ao.as_ref().map_or((0.0, 1.0), |a| (a.strength, a.radius));
-    let (tan_x, tan_y) = tangents(&f.view, f.w, f.h);
-    let haze = now.haze.as_ref();
-    let fixed = haze.and_then(|h| h.colour);
-    let sun = LOOK.shafts.as_ref().map_or([0.0; 3], |s| s.sun);
-    let words: [[u8; 4]; 29] = [
-        f.w.to_ne_bytes(),
-        f.h.to_ne_bytes(),
-        (f.colour as u32).to_ne_bytes(),
-        (f.half as u32).to_ne_bytes(),
-        tan_x.to_ne_bytes(),
-        tan_y.to_ne_bytes(),
-        NEAR.to_ne_bytes(),
-        f.view.pitch.to_radians().to_ne_bytes(),
-        radius.to_ne_bytes(),
-        strength.to_ne_bytes(),
-        (f.count as u32).to_ne_bytes(),
-        (f.srgb as u32).to_ne_bytes(),
-        haze.map_or(0.0, |h| h.density).to_ne_bytes(),
-        haze.map_or(0.0, |h| h.start).to_ne_bytes(),
-        fixed.map_or(-1.0, |c| c[0]).to_ne_bytes(),
-        fixed.map_or(0.0, |c| c[1]).to_ne_bytes(),
-        fixed.map_or(0.0, |c| c[2]).to_ne_bytes(),
-        rate(1.0).to_ne_bytes(),
-        dof_radius(&now, f.h).to_ne_bytes(),
-        now.dof.as_ref().and_then(|d| d.focus).or(f.view.focus).unwrap_or(0.0).to_ne_bytes(),
-        rate(0.3).to_ne_bytes(),
-        f.view.yaw.to_radians().to_ne_bytes(),
-        sun[0].to_ne_bytes(),
-        sun[1].to_ne_bytes(),
-        sun[2].to_ne_bytes(),
-        (now.shafts.is_some() as u32).to_ne_bytes(),
-        // Where the gap fill's part starts depends on it (depth.wgsl `gap_base`): what there is room for.
-        (LOOK.bounce.is_some() as u32).to_ne_bytes(),
-        f.view.roll.to_radians().to_ne_bytes(),
-        (LOOK.gap as u32).to_ne_bytes(),
-    ];
-    let mut p = [0u8; PARAMS_SIZE as usize];
-    for (i, word) in words.iter().enumerate() {
-        p[i * 4..i * 4 + 4].copy_from_slice(word);
-    }
-    p
 }

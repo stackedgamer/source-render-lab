@@ -19,7 +19,8 @@ use std::time::{Duration, Instant, SystemTime};
 const WAV_BYTES_PER_SECOND: f64 = 44100.0 * 2.0 * 2.0;
 
 /// The look effects' variables for the layer (and the clock's field of view),
-/// the light shafts' sun from the map; a line saying which sun, if shafts are on.
+/// the light shafts' sun and the open-sky grid from the map; lines saying
+/// which sun, if shafts are on, and how the grid was found.
 pub fn look_env(
     s: &Session,
     game: &'static Profile,
@@ -31,7 +32,20 @@ pub fn look_env(
     let sun = (settings.look.light_shafts > 0.0)
         .then(|| crate::game::install::map_file(&s.lab, game, map).and_then(|f| crate::game::sun::map_sun(&f)))
         .flatten();
-    settings.look.with_sun(sun.as_ref(), &mut set)
+    let said = settings.look.with_sun(sun.as_ref(), &mut set);
+    // Only the open-sky check uses the grid so far (docs/weather.md).
+    if !settings.env.get("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") {
+        return said;
+    }
+    set("SRL_CLOCK_FOV", "1".into());
+    let sky = match crate::weather::open_sky::for_map(&s.lab, game, map) {
+        Ok((path, line)) => {
+            set("SRL_CAPTURE_OPEN_SKY", path.display().to_string());
+            line
+        }
+        Err(e) => format!("open sky: {e}; no weather"),
+    };
+    Some(said.map_or(sky.clone(), |l| format!("{l}\n{sky}")))
 }
 
 /// The variables the game, the capture layer and the clock read, all set

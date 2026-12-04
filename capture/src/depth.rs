@@ -1,7 +1,9 @@
-// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light; gap.rs: the camera's motion for motion blur's gap fill); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
+// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light, weather; gap.rs: the camera's motion for motion blur's gap fill; open_sky.rs: where weather can fall); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
 
 pub(crate) mod gap;
 pub(crate) mod look;
+pub(crate) mod open_sky;
+mod params;
 mod read;
 mod snapshot;
 pub(crate) mod track;
@@ -54,6 +56,8 @@ pub(crate) struct Depth {
     look: Option<(vk::Buffer, vk::DeviceMemory)>,
     look_zeroed: bool,
     look_frames: u64,
+    /// The map's open-sky grid (open_sky.rs), with weather on.
+    sky: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// The present being read: its camera, and whether its view reads linear;
     /// the camera of the present before it (the gap fill's motion), and of the last seen.
     view: look::View,
@@ -103,6 +107,38 @@ unsafe fn buffer(dd: &DeviceData, size: u64, host: bool) -> Result<(vk::Buffer, 
     Ok((buf, mem))
 }
 
+/// A buffer holding `words`, written once from the CPU: on the card where it can
+/// be written directly (most cards have such memory), else in shared memory.
+unsafe fn filled_buffer(dd: &DeviceData, words: &[u32]) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
+    let d = &dd.d;
+    let size = (4 * words.len()).max(4) as u64;
+    let buf = d
+        .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None)
+        .map_err(err)?;
+    let req = d.get_buffer_memory_requirements(buf);
+    let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+    let props = &dd.mem_props;
+    let fits = |want: vk::MemoryPropertyFlags| {
+        (0..props.memory_type_count).find(|&i| {
+            let t = props.memory_types[i as usize];
+            req.memory_type_bits & (1 << i) != 0
+                && t.property_flags.contains(want)
+                && props.memory_heaps[t.heap_index as usize].size >= 4 * req.size
+        })
+    };
+    let index = fits(host | vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        .or_else(|| fits(host))
+        .ok_or("no memory for the open sky")?;
+    let mem = d
+        .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(index), None)
+        .map_err(err)?;
+    d.bind_buffer_memory(buf, mem, 0).map_err(err)?;
+    let at = d.map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(err)? as *mut u32;
+    std::ptr::copy_nonoverlapping(words.as_ptr(), at, words.len());
+    d.unmap_memory(mem);
+    Ok((buf, mem))
+}
+
 impl Depth {
     unsafe fn create(dd: &DeviceData, family: u32, window: vk::Extent2D) -> Result<Self, String> {
         let d = &dd.d;
@@ -119,12 +155,13 @@ impl Depth {
             binding(2, vk::DescriptorType::STORAGE_BUFFER),
             binding(3, vk::DescriptorType::SAMPLED_IMAGE),
             binding(4, vk::DescriptorType::STORAGE_BUFFER),
+            binding(5, vk::DescriptorType::STORAGE_BUFFER),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
             .map_err(err)?;
         let push =
-            [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::COMPUTE).size(look::PARAMS_SIZE)];
+            [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::COMPUTE).size(params::PARAMS_SIZE)];
         let layout = d
             .create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -157,7 +194,7 @@ impl Depth {
         ];
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 192 },
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 128 },
+            vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 192 },
         ];
         let desc_pool = d
             .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(64).pool_sizes(&sizes), None)
@@ -192,6 +229,10 @@ impl Depth {
         } else {
             None
         };
+        let sky = match open_sky::OPEN_SKY.as_ref().filter(|_| look::LOOK.weather.is_some()) {
+            Some(s) => Some(filled_buffer(dd, &s.words)?),
+            None => None,
+        };
         log!("depth: dumps at presents {dump:?}, timing every read: {cost}");
         Ok(Depth {
             pool,
@@ -208,6 +249,7 @@ impl Depth {
             look,
             look_zeroed: false,
             look_frames: 0,
+            sky,
             view: look::View::default(),
             before: None,
             last: None,
@@ -278,7 +320,7 @@ impl Depth {
         for (_, f, _) in &self.ring {
             d.destroy_fence(*f, None);
         }
-        for (b, m) in self.gpu.into_iter().chain(self.look).chain(self.host.map(|(b, m, _)| (b, m))) {
+        for (b, m) in self.gpu.into_iter().chain(self.look).chain(self.sky).chain(self.host.map(|(b, m, _)| (b, m))) {
             d.destroy_buffer(b, None);
             d.free_memory(m, None);
         }
@@ -376,5 +418,10 @@ impl Depth {
     /// The buffer the effects are written to, if any is on.
     pub(crate) fn look_buffer(&self) -> Option<vk::Buffer> {
         self.look.map(|(b, _)| b)
+    }
+
+    /// The open-sky grid, with weather on.
+    pub(crate) fn sky_buffer(&self) -> Option<vk::Buffer> {
+        self.sky.map(|(b, _)| b)
     }
 }

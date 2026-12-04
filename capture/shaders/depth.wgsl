@@ -60,6 +60,19 @@ struct Params {
     roll: f32,
     // Motion blur's gap fill: on (1) or off.
     gap: u32,
+    // The camera's position in the map (the clock's).
+    eye_x: f32,
+    eye_y: f32,
+    eye_z: f32,
+    // The map's open-sky grid (capture/src/depth/open_sky.rs): the first
+    // cell's corner, the cell's side in units, columns, rows.
+    sky_x0: f32,
+    sky_y0: f32,
+    sky_cell: f32,
+    sky_w: u32,
+    sky_h: u32,
+    // Where the weather's per-point values start in `look`; 0: weather off.
+    weather_base: u32,
 }
 
 var<immediate> p: Params;
@@ -76,8 +89,13 @@ var<immediate> p: Params;
 // With the gap fill then (`gap_base`) the camera's motion since the frame
 // before (gap.rs `header`, 4 vec4s) and per point how far it moved on screen
 // since then (x right, y down, in full-resolution pixels; z its distance).
+// With weather, `look_at` works out how open the sky is over each point, from
+// the map's open-sky grid (binding 5).
 // With depth of field then (`dof_base`) per point its 2x2 pixels' distances.
 @group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
+// The open-sky grid's heights, two to a word (the first in the low half),
+// OPEN where nothing shelters the cell.
+@group(0) @binding(5) var<storage, read> sky: array<u32>;
 
 // The half-resolution grid ambient occlusion works on.
 fn half_size() -> vec2<u32> {
@@ -277,21 +295,72 @@ fn blur_radius(z: f32, focus_inverse: f32) -> f32 {
 
 var<workgroup> sums: array<vec4<f32>, 256>;
 
-// One workgroup: the values kept from frame to frame.
-// Where the sun is on screen, and how much of the light shafts to show: all
-// while it is on screen, fading out as it moves a picture's half-width past
-// the edge, none behind the camera.
-fn sun_on_screen() -> vec4<f32> {
+// The camera's right, up and ahead in the map's coordinates (Source's AngleVectors).
+struct Axes {
+    right: vec3<f32>,
+    up: vec3<f32>,
+    forward: vec3<f32>,
+}
+
+fn camera_axes() -> Axes {
     let cp = cos(p.pitch);
     let sp = sin(p.pitch);
     let cy = cos(p.yaw);
     let sy = sin(p.yaw);
     let cr = cos(p.roll);
     let sr = sin(p.roll);
-    // Source's AngleVectors.
-    let forward = vec3(cp * cy, cp * sy, -sp);
-    let right = vec3(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp);
-    let up = vec3(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp);
+    return Axes(
+        vec3(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp),
+        vec3(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp),
+        vec3(cp * cy, cp * sy, -sp),
+    );
+}
+
+const OPEN: i32 = -32768;
+
+// How high the shelter over the map's (x, y) is; OPEN where the sky is open
+// (and off the grid).
+fn shelter(x: f32, y: f32) -> i32 {
+    let i = floor((x - p.sky_x0) / p.sky_cell);
+    let j = floor((y - p.sky_y0) / p.sky_cell);
+    if (i < 0.0 || j < 0.0 || i >= f32(p.sky_w) || j >= f32(p.sky_h)) {
+        return OPEN;
+    }
+    let k = u32(j) * p.sky_w + u32(i);
+    let word = sky[k / 2u];
+    return bitcast<i32>(select(word << 16u, word, (k & 1u) == 1u)) >> 16u;
+}
+
+// How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
+// sheltered). A point is open at or above its column's shelter, read a cell
+// and a half out along the surface's facing (a wall goes by the column in
+// front of it, not by the roof edge its top meets), at four points within 8
+// units turned per pixel and frame, so roof edges come out soft in the blend.
+fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
+    let base = w.xy + n.xy * 1.5 * p.sky_cell;
+    let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
+    let turn = (noise + f32(p.frame % 64u) * 0.618034) * 6.2831853;
+    var open = 0.0;
+    for (var k = 0u; k < 4u; k++) {
+        let a = turn + f32(k) * 1.5707963;
+        let q = base + vec2(cos(a), sin(a)) * 8.0 * sqrt((f32(k) + 0.5) / 4.0);
+        let h = shelter(q.x, q.y);
+        if (h == OPEN || w.z >= f32(h) - 2.0) {
+            open += 0.25;
+        }
+    }
+    return open;
+}
+
+// One workgroup: the values kept from frame to frame.
+// Where the sun is on screen, and how much of the light shafts to show: all
+// while it is on screen, fading out as it moves a picture's half-width past
+// the edge, none behind the camera.
+fn sun_on_screen() -> vec4<f32> {
+    let ax = camera_axes();
+    let forward = ax.forward;
+    let right = ax.right;
+    let up = ax.up;
     let sun = vec3(p.sun_x, p.sun_y, p.sun_z);
     let z = dot(sun, forward);
     if (z <= 0.02) {
@@ -405,7 +474,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
     let sky = c.z > SKY;
     var occ = 1.0;
     var normal = vec3(0.0, 0.0, -1.0);
-    if ((p.ao_strength > 0.0 || p.bounce != 0u) && !sky) {
+    if ((p.ao_strength > 0.0 || p.bounce != 0u || p.weather_base != 0u) && !sky) {
         normal = normal_at(x, y, c);
     }
     if (p.ao_strength > 0.0 && !sky) {
@@ -428,5 +497,14 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
     look[i] = vec4(occ, haze, blur, select(0.0, 1.0, sky));
     if (p.gap != 0u) {
         look[gap_base() + 4u + i] = vec4(screen_motion(c), c.z, 0.0);
+    }
+    if (p.weather_base != 0u) {
+        var open = 1.0;
+        if (!sky) {
+            let ax = camera_axes();
+            let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
+            open = open_sky(at, ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z, x, y);
+        }
+        look[p.weather_base + i] = vec4(open, 0.0, 0.0, 0.0);
     }
 }

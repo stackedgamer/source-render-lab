@@ -437,6 +437,7 @@ impl Capture {
                     _ => 0,
                 }
                 | if fx.gap { 128 } else { 0 }
+                | if fx.weather.as_ref().is_some_and(|w| w.show_open) { 512 } else { 0 }
         };
         // The colour needs no depth: on whenever set (nv12.wgsl `grade`).
         let tone = fx.tone.as_ref().zip(self.tone).filter(|_| output);
@@ -468,6 +469,11 @@ impl Capture {
             // Each point's 2x2 pixel distances, for `resolve` to keep in-focus pixels sharp.
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
             params[64..68].copy_from_slice(&(room.dof_base(points) as u32).to_ne_bytes());
+        }
+        if room.weather.is_some() {
+            // Each point's weather (depth.wgsl `look_at`): how open the sky is above it.
+            let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+            params[96..100].copy_from_slice(&(room.weather_base(points) as u32).to_ne_bytes());
         }
         // The viewfinder's note stays sharp and readable (nv12.wgsl `in_note`).
         if cfg.viewfinder {
