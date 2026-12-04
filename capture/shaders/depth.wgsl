@@ -13,6 +13,8 @@
 // camera, for the recording's passes on the blended frame. For motion blur's
 // gap fill `look_at` works out how far each point moved on screen since the
 // game frame before, from its distance and the camera's motion (gap.rs).
+// For weather `look_at` works out how open the sky is over each point and how
+// much snow lies there, lit by the game's own picture (docs/weather.md).
 
 struct Params {
     width: u32,
@@ -73,6 +75,8 @@ struct Params {
     sky_h: u32,
     // Where the weather's per-point values start in `look`; 0: weather off.
     weather_base: u32,
+    // How much snow lies, 0-1, at this frame (it can build up over the recording).
+    snow: f32,
 }
 
 var<immediate> p: Params;
@@ -89,8 +93,9 @@ var<immediate> p: Params;
 // With the gap fill then (`gap_base`) the camera's motion since the frame
 // before (gap.rs `header`, 4 vec4s) and per point how far it moved on screen
 // since then (x right, y down, in full-resolution pixels; z its distance).
-// With weather, `look_at` works out how open the sky is over each point, from
-// the map's open-sky grid (binding 5).
+// With weather, `look_at` works out per point how open the sky is over it, from
+// the map's open-sky grid (binding 5), how much snow covers it and the snow's
+// light times that (weather_base).
 // With depth of field then (`dof_base`) per point its 2x2 pixels' distances.
 @group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
 // The open-sky grid's heights, two to a word (the first in the low half),
@@ -316,42 +321,6 @@ fn camera_axes() -> Axes {
     );
 }
 
-const OPEN: i32 = -32768;
-
-// How high the shelter over the map's (x, y) is; OPEN where the sky is open
-// (and off the grid).
-fn shelter(x: f32, y: f32) -> i32 {
-    let i = floor((x - p.sky_x0) / p.sky_cell);
-    let j = floor((y - p.sky_y0) / p.sky_cell);
-    if (i < 0.0 || j < 0.0 || i >= f32(p.sky_w) || j >= f32(p.sky_h)) {
-        return OPEN;
-    }
-    let k = u32(j) * p.sky_w + u32(i);
-    let word = sky[k / 2u];
-    return bitcast<i32>(select(word << 16u, word, (k & 1u) == 1u)) >> 16u;
-}
-
-// How open the sky is over a surface at `w` in the map facing `n` (1 open, 0
-// sheltered). A point is open at or above its column's shelter, read a cell
-// and a half out along the surface's facing (a wall goes by the column in
-// front of it, not by the roof edge its top meets), at four points within 8
-// units turned per pixel and frame, so roof edges come out soft in the blend.
-fn open_sky(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
-    let base = w.xy + n.xy * 1.5 * p.sky_cell;
-    let noise = fract(52.9829189 * fract(0.06711056 * f32(x) + 0.00583715 * f32(y)));
-    let turn = (noise + f32(p.frame % 64u) * 0.618034) * 6.2831853;
-    var open = 0.0;
-    for (var k = 0u; k < 4u; k++) {
-        let a = turn + f32(k) * 1.5707963;
-        let q = base + vec2(cos(a), sin(a)) * 8.0 * sqrt((f32(k) + 0.5) / 4.0);
-        let h = shelter(q.x, q.y);
-        if (h == OPEN || w.z >= f32(h) - 2.0) {
-            open += 0.25;
-        }
-    }
-    return open;
-}
-
 // One workgroup: the values kept from frame to frame.
 // Where the sun is on screen, and how much of the light shafts to show: all
 // while it is on screen, fading out as it moves a picture's half-width past
@@ -459,6 +428,33 @@ fn follow(@builtin(local_invocation_index) li: u32) {
         let r = select(p.focus_rate, 1.0, kept.y == 0.0 || p.dof_focus > 0.0);
         look[n + 1u] = vec4(mix(kept.x, want, r), 1.0, 0.0, 0.0);
     }
+    workgroupBarrier();
+    // The scene's brightness for the snow's light (`snow_light`): the average
+    // over a 32x32 grid of what isn't sky, followed over ~1 s.
+    if (p.snow > 0.0) {
+        var acc = vec2(0.0);
+        for (var k = 0u; k < 4u; k++) {
+            let g = li * 4u + k;
+            let x = i32((g % 32u) * hs.x / 32u + hs.x / 64u);
+            let y = i32((g / 32u) * hs.y / 32u + hs.y / 64u);
+            if (view_pos(x, y).z <= SKY) {
+                acc += vec2(brightness(vec2(2 * x, 2 * y)), 1.0);
+            }
+        }
+        sums[li] = vec4(acc, 0.0, 0.0);
+    }
+    workgroupBarrier();
+    for (var step = 128u; step > 0u; step = step / 2u) {
+        if (li < step) {
+            sums[li] += sums[li + step];
+        }
+        workgroupBarrier();
+    }
+    if (li == 0u && p.snow > 0.0 && sums[0].y > 0.0) {
+        let kept = look[scene_light_at()];
+        let now = sums[0].x / sums[0].y;
+        look[scene_light_at()] = vec4(select(mix(kept.x, now, p.sky_rate), now, kept.y == 0.0), 1.0, 0.0, 0.0);
+    }
 }
 
 @compute @workgroup_size(8, 8)
@@ -499,12 +495,19 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
         look[gap_base() + 4u + i] = vec4(screen_motion(c), c.z, 0.0);
     }
     if (p.weather_base != 0u) {
-        var open = 1.0;
+        // How open the sky is, how much snow lies, and that times its light
+        // (so the recording's upscaling blends both alike).
+        var v = vec4(1.0, 0.0, 0.0, 0.0);
         if (!sky) {
             let ax = camera_axes();
             let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
-            open = open_sky(at, ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z, x, y);
+            let n = ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z;
+            v.x = open_sky(at, n, x, y);
+            v.y = snow_cover(at, n, v.x);
+            if (v.y > 0.0) {
+                v.z = v.y * snow_light(x, y);
+            }
         }
-        look[p.weather_base + i] = vec4(open, 0.0, 0.0, 0.0);
+        look[p.weather_base + i] = v;
     }
 }

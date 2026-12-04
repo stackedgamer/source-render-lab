@@ -3,7 +3,7 @@
 use super::look::{LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 152;
+pub(super) const PARAMS_SIZE: u32 = 156;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -16,6 +16,8 @@ pub(super) struct Frame {
     /// The swapchain's view returns linear values.
     pub srgb: bool,
     pub view: View,
+    /// How far through the recording (0-1), for weather building up; None: the viewfinder's, no end.
+    pub progress: Option<f32>,
 }
 
 pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
@@ -29,7 +31,8 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
     let points = f.w.div_ceil(2) as u64 * f.h.div_ceil(2) as u64;
     // Where the weather's part of `look` starts, 0 with it off now (the layout is LOOK's).
     let weather = if now.weather.is_some() && LOOK.weather.is_some() { LOOK.weather_base(points) as u32 } else { 0 };
-    let words: [[u8; 4]; 38] = [
+    let snow = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.snow_at(f.progress));
+    let words: [[u8; 4]; 39] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -69,6 +72,7 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         sky.map_or(0, |s| s.w).to_ne_bytes(),
         sky.map_or(0, |s| s.h).to_ne_bytes(),
         weather.to_ne_bytes(),
+        snow.to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {

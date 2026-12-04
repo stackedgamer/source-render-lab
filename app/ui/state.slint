@@ -48,6 +48,10 @@ export struct Settings {
     shafts-colour: color,    // any colour; transparent: the map's sun's (auto)
     bounce: bool,            // bounced light: lit surfaces tint nearby ones with their colour (the capture layer)
     bounce-strength: float,  // the runner's bounce_light (0.25-4)
+    weather: bool,           // snow lying where the sky is open (the capture layer; the runner's weather)
+    snow: float,             // how much, 0.05-1 (by the end with snow-build)
+    snow-build: bool,        // building up from snow-from over the video
+    snow-from: float,        // how much at the start, 0-1
     weapon: int,             // CS:S replays: what the player holds, an index into WEAPONS (settings.rs); 0 the bot's knife
     weapon-fire: bool,       // CS:S replays with a weapon: attack and reload as recorded (the runner's weapon_fire; shoot boosters)
     fall-damage: bool,       // replays: hard landings play the fall-damage sound (the runner's fall_damage_sound)
@@ -195,7 +199,7 @@ export global AppState {
     in property <int> mask-hi;                // and bits 32 on, shifted down
     in property <Settings> defaults;          // to show which fields differ
     in-out property <length> settings-scroll; // the settings column's scroll (a test step's)
-    in-out property <int> page;               // settings column: 0 main, 1 speed, 2 keys, 3 timer, 4 Look's Custom, 5-8 a Look effect (look_page.slint), 9 Video size, 10 Player model, 11 Gap, 12 Name tags, 13 Look's Path trails, 14 Look's Colour
+    in-out property <int> page;               // settings column: 0 main, 1 speed, 2 keys, 3 timer, 4 Look's Custom, 5-8 a Look effect (look_page.slint), 9 Video size, 10 Player model, 11 Gap, 12 Name tags, 13 Look's Path trails, 14 Look's Colour, 15 Look's Weather
     in-out property <bool> scope-defaults;    // editing "My defaults" instead of "This video"
     in property <string> speed-estimate;
     in property <string> speed-note;

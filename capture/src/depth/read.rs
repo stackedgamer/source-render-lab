@@ -222,6 +222,7 @@ impl Depth {
             count: self.look_frames,
             srgb: self.srgb,
             view: self.view,
+            progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let (gw, gh) = if half { (w.div_ceil(2), h.div_ceil(2)) } else { (w, h) };

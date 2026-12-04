@@ -56,6 +56,8 @@ pub(crate) struct Depth {
     look: Option<(vk::Buffer, vk::DeviceMemory)>,
     look_zeroed: bool,
     look_frames: u64,
+    /// The effects' reads since the recording started (weather building up over it).
+    recorded_reads: u64,
     /// The map's open-sky grid (open_sky.rs), with weather on.
     sky: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// The present being read: its camera, and whether its view reads linear;
@@ -249,6 +251,7 @@ impl Depth {
             look,
             look_zeroed: false,
             look_frames: 0,
+            recorded_reads: 0,
             sky,
             view: look::View::default(),
             before: None,
@@ -407,6 +410,7 @@ pub(crate) unsafe fn on_present(
     probe.srgb = srgb;
     if effects || probe.cost {
         probe.read(dd, queue, &img, frame, false)?;
+        probe.recorded_reads += started as u64;
     }
     if dump {
         probe.read(dd, queue, &img, frame, true)?;

@@ -13,6 +13,7 @@ import { SizePage } from "size_page.slint";
 import { ModelPage } from "model_page.slint";
 import { Picker } from "editor/colour.slint";
 import { TrailsPage } from "trails_page.slint";
+import { WeatherPage } from "weather_page.slint";
 
 export component SettingsColumn inherits Rectangle {
     width: 340px;
@@ -457,6 +458,14 @@ export component SettingsColumn inherits Rectangle {
             width: parent.width;
             height: parent.height;
             opacity: AppState.page >= 5 && AppState.page <= 8 ? 1 : 0;
+            animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        // ---- Look's Weather
+        WeatherPage {
+            x: AppState.page == 15 ? 0 : parent.width;
+            width: parent.width;
+            height: parent.height;
+            opacity: AppState.page == 15 ? 1 : 0;
             animate x, opacity { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
         }
         // ---- Look's Path trails

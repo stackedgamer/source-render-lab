@@ -1,0 +1,100 @@
+// The weather's settings (docs/weather.md): the job file's "weather" block, and the capture layer's variables for it.
+
+use serde_json::{json, Value};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Weather {
+    /// Snow lying on open surfaces facing up, 0 (none) to 1, at the clip's
+    /// end; `snow_from` at its start, building up in between.
+    pub snow: f64,
+    pub snow_from: Option<f64>,
+}
+
+fn amount(v: &Value) -> Result<f64, String> {
+    v.as_f64().filter(|a| (0.0..=1.0).contains(a)).ok_or_else(|| "an amount is 0 (none) to 1".to_string())
+}
+
+impl Weather {
+    /// `{"snow": 0.8}`, or `{"snow": [0.2, 0.9]}` to build up over the clip;
+    /// `false` or `null`: none.
+    pub fn from_json(v: &Value) -> Result<Weather, String> {
+        if v.is_null() || v == &Value::Bool(false) {
+            return Ok(Weather::default());
+        }
+        let map = v.as_object().ok_or("must be like {\"snow\": 0.8}")?;
+        let mut w = Weather::default();
+        for (k, v) in map {
+            match k.as_str() {
+                "snow" => match v.as_array().map(Vec::as_slice) {
+                    Some([from, to]) => {
+                        w.snow_from = Some(amount(from).map_err(|e| format!("\"snow\": {e}"))?);
+                        w.snow = amount(to).map_err(|e| format!("\"snow\": {e}"))?;
+                    }
+                    Some(_) => return Err("\"snow\" must be an amount or [from, to]".into()),
+                    None => w.snow = amount(v).map_err(|e| format!("\"snow\": {e}"))?,
+                },
+                _ => return Err(format!("\"{k}\" isn't one of its settings (snow)")),
+            }
+        }
+        Ok(w)
+    }
+
+    pub fn to_json(&self) -> Value {
+        match self.snow_from {
+            Some(from) => json!({"snow": [from, self.snow]}),
+            None => json!({"snow": self.snow}),
+        }
+    }
+
+    /// Whether there is any (the layer then needs the map's open-sky grid).
+    pub fn any(&self) -> bool {
+        self.snow > 0.0 || self.snow_from.is_some_and(|a| a > 0.0)
+    }
+
+    /// The capture layer's variables for it.
+    pub fn env(&self, mut set: impl FnMut(&str, String)) {
+        if !self.any() {
+            return;
+        }
+        set("SRL_CAPTURE_WEATHER_SNOW", format!("{}", self.snow));
+        if let Some(from) = self.snow_from {
+            set("SRL_CAPTURE_WEATHER_SNOW_FROM", format!("{from}"));
+        }
+    }
+
+    /// The same variables read back (`srl-render render`).
+    pub fn from_env(var: impl Fn(&str) -> Option<String>) -> Result<Weather, String> {
+        let read = |k: &str| -> Result<Option<f64>, String> {
+            let Some(v) = var(k) else { return Ok(None) };
+            let n = v.trim().parse::<f64>().map_err(|_| format!("{k}: not a number"))?;
+            amount(&json!(n)).map(Some).map_err(|e| format!("{k}: {e}"))
+        };
+        Ok(Weather {
+            snow: read("SRL_CAPTURE_WEATHER_SNOW")?.unwrap_or(0.0),
+            snow_from: read("SRL_CAPTURE_WEATHER_SNOW_FROM")?,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_round_trips_and_checks() {
+        assert_eq!(Weather::from_json(&json!({"snow": 0.8})).unwrap(), Weather { snow: 0.8, snow_from: None });
+        let build = Weather::from_json(&json!({"snow": [0.2, 0.9]})).unwrap();
+        assert_eq!(build, Weather { snow: 0.9, snow_from: Some(0.2) });
+        assert_eq!(Weather::from_json(&build.to_json()).unwrap(), build);
+        assert!(!Weather::from_json(&json!(false)).unwrap().any());
+        assert!(Weather::from_json(&json!({"snow": 2})).is_err());
+        assert!(Weather::from_json(&json!({"snow": [0.1]})).is_err());
+        assert!(Weather::from_json(&json!({"rain": 1})).is_err());
+        let mut env = std::collections::BTreeMap::new();
+        build.env(|k, v| _ = env.insert(k.to_string(), v));
+        assert_eq!(Weather::from_env(|k| env.get(k).cloned()).unwrap(), build);
+        let mut none = Vec::new();
+        Weather::default().env(|k, _| none.push(k.to_string()));
+        assert!(none.is_empty());
+    }
+}

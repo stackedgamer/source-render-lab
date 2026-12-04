@@ -63,8 +63,23 @@ pub(crate) struct Bounce {
 /// Weather (docs/weather.md), with the map's open-sky grid (open_sky.rs).
 #[derive(Clone)]
 pub(crate) struct Weather {
+    /// How much snow lies on open surfaces facing up, 0 (none) to 1, at the
+    /// recording's end; `snow_from` at its start, building up in between.
+    pub snow: f32,
+    pub snow_from: Option<f32>,
     /// `SRL_CAPTURE_OPEN_SKY_SHOW=1`: sheltered surfaces tinted blue (for checking the grid).
     pub show_open: bool,
+}
+
+impl Weather {
+    /// The snow's amount `progress` (0-1) through the recording; None (the
+    /// viewfinder, no length): the end's.
+    pub(crate) fn snow_at(&self, progress: Option<f32>) -> f32 {
+        match (self.snow_from, progress) {
+            (Some(from), Some(t)) => from + (self.snow - from) * t.clamp(0.0, 1.0),
+            _ => self.snow,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -127,7 +142,8 @@ impl Look {
 
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        self.weather_base(points) + if self.weather.is_some() { points } else { 0 }
+        // The weather's points, then the scene's brightness (depth.wgsl `scene_light_at`).
+        self.weather_base(points) + if self.weather.is_some() { points + 1 } else { 0 }
     }
 }
 
@@ -156,8 +172,9 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
-/// blur), `SRL_CAPTURE_OPEN_SKY_SHOW=1` (with the map's `SRL_CAPTURE_OPEN_SKY`),
-/// `SRL_CAPTURE_TONE` (tone.rs).
+/// blur), `SRL_CAPTURE_WEATHER_SNOW=<amount>` (with `_FROM`, the amount at the
+/// start) and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (both with the map's
+/// `SRL_CAPTURE_OPEN_SKY`), `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
     Look {
@@ -189,8 +206,15 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             show: var("SRL_CAPTURE_BOUNCE_SHOW").is_some_and(|v| v == "1"),
         }),
         gap: var("SRL_CAPTURE_GAP_FILL").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
-        weather: (var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") && OPEN_SKY.is_some())
-            .then_some(Weather { show_open: true }),
+        weather: {
+            let amount = |k: &str| number(k).map(|a| a.clamp(0.0, 1.0));
+            let w = Weather {
+                snow: amount("SRL_CAPTURE_WEATHER_SNOW").unwrap_or(0.0),
+                snow_from: amount("SRL_CAPTURE_WEATHER_SNOW_FROM"),
+                show_open: var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1"),
+            };
+            (OPEN_SKY.is_some() && (w.snow > 0.0 || w.snow_from.is_some_and(|a| a > 0.0) || w.show_open)).then_some(w)
+        },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
     }
 }
@@ -217,7 +241,11 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
-        weather: set.weather.clone().or(OPEN_SKY.as_ref().map(|_| Weather { show_open: false })),
+        weather: set.weather.clone().or(OPEN_SKY.as_ref().map(|_| Weather {
+            snow: 0.0,
+            snow_from: None,
+            show_open: false,
+        })),
         tone: set.tone.clone(),
     }
 });
@@ -306,8 +334,17 @@ pub(crate) fn describe() -> Vec<String> {
     if let Some(b) = &look.bounce {
         v.push(format!("bounced light: strength {}, radius {} units", b.light, b.radius));
     }
-    if look.weather.as_ref().is_some_and(|w| w.show_open) {
-        v.push("weather: sheltered surfaces tinted blue (the open-sky check)".into());
+    if let Some(w) = &look.weather {
+        match w.snow_from {
+            Some(from) => v.push(format!("weather: snow building from {from} to {}", w.snow)),
+            None if w.snow > 0.0 => v.push(format!("weather: snow {}", w.snow)),
+            None => {}
+        }
+        if w.show_open {
+            v.push("weather: sheltered surfaces tinted blue (the open-sky check)".into());
+        }
+    } else if var("SRL_CAPTURE_WEATHER_SNOW").is_some() && OPEN_SKY.is_none() {
+        v.push("weather: no open-sky grid for this map, so none".into());
     }
     if look.gap {
         v.push("motion blur's gap fill: each blended frame smeared toward the next along the camera's motion".into());

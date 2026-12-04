@@ -33,19 +33,24 @@ pub fn look_env(
         .then(|| crate::game::install::map_file(&s.lab, game, map).and_then(|f| crate::game::sun::map_sun(&f)))
         .flatten();
     let said = settings.look.with_sun(sun.as_ref(), &mut set);
-    // Only the open-sky check uses the grid so far (docs/weather.md).
-    if !settings.env.get("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") {
+    // The open-sky grid, for weather (docs/weather.md) or its check tint (a job's env).
+    if !settings.look.weather.any() && !settings.env.get("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") {
         return said;
     }
     set("SRL_CLOCK_FOV", "1".into());
-    let sky = match crate::weather::open_sky::for_map(&s.lab, game, map) {
+    let sky = open_sky_env(s, game, map, set);
+    Some(said.map_or(sky.clone(), |l| format!("{l}\n{sky}")))
+}
+
+/// The map's open-sky grid for the layer (made or found in its cache); a line saying how.
+pub fn open_sky_env(s: &Session, game: &'static Profile, map: &str, mut set: impl FnMut(&str, String)) -> String {
+    match crate::weather::open_sky::for_map(&s.lab, game, map) {
         Ok((path, line)) => {
             set("SRL_CAPTURE_OPEN_SKY", path.display().to_string());
             line
         }
         Err(e) => format!("open sky: {e}; no weather"),
-    };
-    Some(said.map_or(sky.clone(), |l| format!("{l}\n{sky}")))
+    }
 }
 
 /// The variables the game, the capture layer and the clock read, all set

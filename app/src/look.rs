@@ -1,4 +1,4 @@
-// Depth of field, distance haze, light shafts and bounced light, the app's switches for the capture layer's effects beyond ambient occlusion, and the picture's colour: as job file settings, and the haze's and shafts' colours.
+// Depth of field, distance haze, light shafts, bounced light and weather, the app's switches for the capture layer's effects beyond ambient occlusion, and the picture's colour: as job file settings, and the haze's and shafts' colours.
 
 use crate::Settings;
 use serde_json::Value;
@@ -8,7 +8,7 @@ use slint::Color;
 pub(crate) const AUTO: Color = Color::from_argb_u8(0, 0, 0, 0);
 
 /// The runner's names for them, as the saved file keeps them.
-pub(crate) const KEYS: [&str; 10] = [
+pub(crate) const KEYS: [&str; 11] = [
     "depth_of_field",
     "depth_of_field_focus",
     "haze",
@@ -18,6 +18,7 @@ pub(crate) const KEYS: [&str; 10] = [
     "light_shafts_length",
     "light_shafts_colour",
     "bounce_light",
+    "weather",
     "colour",
 ];
 
@@ -62,6 +63,16 @@ fn read_colour(v: &Value, auto: bool) -> Result<Color, String> {
     }
 }
 
+/// The runner's `weather`: none while off.
+fn weather(s: &Settings) -> Value {
+    let snow = if s.weather { round(s.snow) } else { 0.0 };
+    if s.weather && s.snow_build {
+        serde_json::json!({"snow": [round(s.snow_from), snow]})
+    } else {
+        serde_json::json!({ "snow": snow })
+    }
+}
+
 /// What a render's job gets: only the effects that are on.
 pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
     let mut v = vec![];
@@ -81,6 +92,9 @@ pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
     }
     if s.bounce {
         v.push(("bounce_light", round(s.bounce_strength).into()));
+    }
+    if s.weather {
+        v.push(("weather", weather(s)));
     }
     if !crate::colour_page::of(s).is_neutral() {
         v.push(("colour", crate::colour_page::of(s).to_json()));
@@ -118,6 +132,9 @@ pub(crate) fn saved(s: &Settings, mask: u64) -> Vec<(&'static str, Value)> {
     }
     if has(30) {
         v.push(("bounce_light", (if s.bounce { round(s.bounce_strength) } else { 0.0 }).into()));
+    }
+    if has(42) {
+        v.push(("weather", weather(s)));
     }
     if has(40) {
         v.push(("colour", crate::colour_page::of(s).to_json()));
@@ -182,6 +199,16 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
             crate::colour_page::set(s, srl_runner::colour::Colour::from_json(v)?);
             40
         }
+        "weather" => {
+            let w = srl_runner::weather::settings::Weather::from_json(v)?;
+            s.weather = w.any();
+            if s.weather {
+                s.snow = (w.snow as f32).clamp(0.05, 1.0);
+                s.snow_build = w.snow_from.is_some();
+                s.snow_from = w.snow_from.unwrap_or(0.1) as f32;
+            }
+            42
+        }
         _ => {
             s.haze_colour = read_colour(v, auto)?;
             23
@@ -207,6 +234,10 @@ mod tests {
         s.shafts_colour = Color::from_rgb_u8(0xff, 0xd8, 0x90);
         s.bounce = true;
         s.bounce_strength = 2.5;
+        s.weather = true;
+        s.snow = 0.8;
+        s.snow_build = true;
+        s.snow_from = 0.2;
         crate::colour_page::set(&mut s, srl_runner::colour::Colour::presets()[1].1);
         let mut back = crate::settings::default_settings();
         for (k, v) in saved(&s, u64::MAX) {
@@ -221,6 +252,7 @@ mod tests {
                 && back.shafts_colour == s.shafts_colour
         );
         assert!(back.bounce && back.bounce_strength == 2.5);
+        assert!(back.weather && back.snow == 0.8 && back.snow_build && back.snow_from == 0.2);
         assert_eq!(crate::colour_page::of(&back), srl_runner::colour::Colour::presets()[1].1);
         assert!(job(&crate::settings::default_settings()).is_empty(), "off by default: nothing in the job");
         assert!(read(&mut back, "haze_colour", &Value::from("12345")).is_err());

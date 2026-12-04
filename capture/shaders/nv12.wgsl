@@ -44,7 +44,7 @@ struct Params {
     // The effects in `look` to apply: 1 ambient occlusion, 2 show only it,
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
     // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
-    // 512 sheltered surfaces tinted blue (the weather's open-sky check).
+    // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow.
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -69,7 +69,7 @@ struct Params {
     note_w45: u32,
     note_w67: u32,
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
-    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above)
+    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y snow, z its light x y)
 }
 
 var<immediate> p: Params;
@@ -209,15 +209,23 @@ fn note_ink(x: u32, y: u32) -> bool {
     return false;
 }
 
-// Ambient occlusion, haze and the weather on a game frame's pixel, in linear light.
+// Snow's colour, linear (docs/weather.md).
+const SNOW = vec3(0.8, 0.82, 0.86);
+
+// The weather, ambient occlusion and haze on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 519u) == 0u || note_ink(x, y)) {
+    if ((p.look & 1543u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
     var o = c;
     if ((p.look & 2u) != 0u) {
         return vec3(0.5) * l.x;
+    }
+    if ((p.look & 1024u) != 0u) {
+        // Settled snow over the surface, lit as the game lights it there.
+        let w = up_from(p.weather_base, x, y);
+        o = o * (1.0 - w.y) + SNOW * w.z;
     }
     if ((p.look & 1u) != 0u) {
         o *= l.x;
@@ -296,7 +304,7 @@ fn pixel_effects(x: u32, y: u32, blended: bool) -> vec3<f32> {
     if (p.srgb != 0u) {
         c = to_srgb(c);
     }
-    if ((p.look & 7u) != 0u || p.trails != 0u) {
+    if ((p.look & 1543u) != 0u || p.trails != 0u) {
         c = to_srgb(add_trails(apply_look(to_linear(c), x, y), x, y));
     }
     return c;
