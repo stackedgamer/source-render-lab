@@ -22,6 +22,20 @@ export struct Overlay {
     place3: color,
 }
 
+// One step of dragging an overlay on the preview (shares of the picture): moved by, its half size,
+// straight (Shift), snap (no Ctrl), how near a line catches, done on release.
+export struct OvDrag {
+    dx: float,
+    dy: float,
+    half-w: float,
+    half-h: float,
+    straight: bool,
+    snap: bool,
+    reach-x: float,
+    reach-y: float,
+    done: bool,
+}
+
 export struct Settings {
     blur-on: bool,
     samples: int,
@@ -276,6 +290,13 @@ export global AppState {
     // commit = false while dragging.
     callback ov-set(int, string, float, bool);
     callback ov-color(int, color, bool);     // commit = false while dragging
+    callback ov-drag(int, OvDrag);            // overlay_drag.rs
+    in-out property <bool> ov-dragging;       // an overlay is being dragged (Esc puts it back: ov-cancel)
+    callback ov-cancel();
+    in property <float> ov-guide-x: -1;       // the line across / down a dragged overlay caught on (shares), -1 none
+    in property <float> ov-guide-y: -1;
+    callback ov-resize(int, bool);            // Ctrl+wheel over an overlay: a step bigger (true) or smaller
+    callback ov-nudge(int, int, int);         // Alt+arrows: the open overlay page's overlay moved by pixels of the video
     callback ov-place(int, color, bool);     // name tags: place n's colour (1-3)
     callback ov-font(int, string);
     in property <[string]> font-list;        // installed fonts matching the search

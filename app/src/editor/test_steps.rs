@@ -16,7 +16,7 @@
 // split, delete, ripple, undo, redo, volume <%> / fade-in <s> / fade-out <s> /
 // crossfade <s> (the selected clip), add-crossfade (as Ctrl+T), add-title, title-text <text> (\n: a new
 // line), title <key> <value> (size, x, y, backdrop, outline), title-color <#hex>,
-// title-font <name>, key <text> (a key press: s, t, Delete, Left, Escape, Return, ...; Ctrl+s with Ctrl held),
+// title-font <name>, key / hold / let-go (keys, held keys: test_input.rs),
 // export <path> [youtube|original|size:N] (without one: the column's settings; then: until export), export-fps <0-3> (30, 60, 120, as edited), project (prints
 // the timeline), open-project <path>, open-recent <n> (the menu's nth), new-project, save, save-as <path>, fit,
 // camera <open|close|shot k|slow|moment|seek s|select what i|drag what i edge by|value which v|kind k|delete|undo|render|keys> (camera/test.rs).
@@ -166,33 +166,7 @@ pub(crate) fn step(ui: &AppWindow, cmd: &str, arg: &str) -> bool {
         "open-recent" => s.invoke_open_recent(arg.parse().unwrap_or(0)),
         "save" => s.invoke_save(),
         "save-as" => super::projects::save_as(ui, PathBuf::from(arg)),
-        "key" => {
-            use slint::platform::{Key, WindowEvent};
-            // "Ctrl+s": the key with Ctrl held.
-            let (ctrl, arg) = match arg.strip_prefix("Ctrl+") {
-                Some(k) => (Some(slint::SharedString::from(Key::Control)), k),
-                None => (None, arg),
-            };
-            if let Some(c) = &ctrl {
-                ui.window().dispatch_event(WindowEvent::KeyPressed { text: c.clone() });
-            }
-            let text: slint::SharedString = match arg {
-                "Escape" => Key::Escape.into(),
-                "Return" => Key::Return.into(),
-                "Delete" => Key::Delete.into(),
-                "Left" => Key::LeftArrow.into(),
-                "Right" => Key::RightArrow.into(),
-                "Home" => Key::Home.into(),
-                "End" => Key::End.into(),
-                "Space" => " ".into(),
-                t => t.into(),
-            };
-            ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            ui.window().dispatch_event(WindowEvent::KeyReleased { text });
-            if let Some(c) = ctrl {
-                ui.window().dispatch_event(WindowEvent::KeyReleased { text: c });
-            }
-        }
+        "key" | "hold" | "let-go" => super::test_input::step(ui, cmd, arg),
         "export" => {
             let mut it = arg.split_whitespace();
             let path = PathBuf::from(it.next().unwrap_or("out/app-test/export.mkv"));
