@@ -131,7 +131,7 @@ static void fov_frame(uint64_t f)
 		const char *on = getenv("SRL_CLOCK_FOV");
 		g_fov_state = on && strcmp(on, "1") == 0 ? 1 : -1;
 	}
-	float fov = -1.0f, pitch = 0.0f, yaw = 0.0f, roll = 0.0f, far = -1.0f, origin[3] = {0.0f, 0.0f, 0.0f};
+	float fov = -1.0f, pitch = 0.0f, yaw = 0.0f, roll = 0.0f, far_plane = -1.0f, origin[3] = {0.0f, 0.0f, 0.0f};
 	int players = 0;
 	if (g_fov_state == 1 && !g_client && f >= g_fov_next_try)
 	{
@@ -174,7 +174,7 @@ static void fov_frame(uint64_t f)
 		float zfar = view_float(view, VIEW_ZFAR);
 		players = cam_players(g_players[f % FOV_RING], PLAYERS_MOST);
 		// The far plane the depth was drawn with (the map's extents or its fog's).
-		far = zfar > znear * 2.0f && zfar < 1e6f ? zfar : -1.0f;
+		far_plane = zfar > znear * 2.0f && zfar < 1e6f ? zfar : -1.0f;
 		int w = view_int(view, VIEW_WIDTH), h = view_int(view, VIEW_HEIGHT);
 		static int logged;
 		if (!(fov > 1.0f && fov < 179.0f) || !(znear > 0.5f && znear < 100.0f))
@@ -184,7 +184,7 @@ static void fov_frame(uint64_t f)
 				fov, znear, w, h);
 			g_fov_state = -1;
 			fov = -1.0f;
-			far = -1.0f;
+			far_plane = -1.0f;
 		}
 		else
 		{
@@ -206,8 +206,8 @@ static void fov_frame(uint64_t f)
 	g_yaw_latest = yaw;
 	g_roll[f % FOV_RING] = roll;
 	g_roll_latest = roll;
-	g_far[f % FOV_RING] = far;
-	g_far_latest = far;
+	g_far[f % FOV_RING] = far_plane;
+	g_far_latest = far_plane;
 	memcpy(g_origin[f % FOV_RING], origin, sizeof origin);
 	g_players_n[f % FOV_RING] = players;
 	// Game time as the frame was drawn (as the camera's: host_framerate moves the

@@ -30,12 +30,18 @@ clang-cl --target=x86_64-pc-windows-msvc -fuse-ld=lld-link -nologo -LD -O2 -MT -
 # bitbuf.h puts it on a definition but not its declaration, which MSVC lets by and clang doesn't.
 mms=downloads/sdk/metamod-source
 hl2=downloads/sdk/hl2sdk-css
+# The material system's headers (the plain frame) bring in ssemath.h, whose
+# four SubFloat/SubInt read MSVC's __m128 fields, which clang lacks: a copy
+# taking their other (POSIX) way, ahead of the SDK's on the include path.
+shim="$w/sdk-clang"
+mkdir -p "$shim/mathlib"
+sed 's/^#ifndef POSIX$/#if !defined(POSIX) \&\& !defined(__clang__)/' "$hl2/public/mathlib/ssemath.h" >"$shim/mathlib/ssemath.h"
 clang-cl --target=x86_64-pc-windows-msvc -fuse-ld=lld-link -nologo -LD -O2 -MT -EHs-c- -GR- -w -std:c++14 \
     -Zc:threadSafeInit- -fms-compatibility -D__restrict= -DSOURCE_ENGINE=6 -DSE_CSS=6 -DSE_DOTA=99 \
     -DWIN32 -D_WIN32 -D_WINDOWS -DCOMPILER_MSVC -DCOMPILER_MSVC64 -DPLATFORM_64BITS -DX64BITS -DNDEBUG \
     -D_CRT_SECURE_NO_WARNINGS -D_CRT_NONSTDC_NO_DEPRECATE -DNOMINMAX \
     -DSRL_WIN_GETRENDERCONTEXT_SLOT=98 -DSRL_WIN_READPIXELS_SLOT=101 \
-    "${inc[@]}" -I"$mms/core" -I"$mms/core/sourcehook" \
+    "${inc[@]}" -I"$mms/core" -I"$mms/core/sourcehook" -I"$shim" \
     -I"$hl2/public" -I"$hl2/public/engine" -I"$hl2/public/game/server" -I"$hl2/public/tier0" -I"$hl2/public/tier1" \
     tickrate/srl_tickrate.cpp -Fe"$out/srl_tickrate.dll" -Fo"$out/srl_tickrate.obj" \
     -link "${lib[@]}" -NODEFAULTLIB:libcmtd psapi.lib
