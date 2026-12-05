@@ -71,7 +71,7 @@ export struct Settings {
     falling-amount: float,   // how many, 1 the usual, 0.25-3
     wind: float,             // how fast the wind blows them, units a second
     wind-dir: float,         // which way it blows, degrees round the map (0 along x)
-    lights: float,           // Christmas lights under roofs' edges and in trees, 0 (none) to 1 (every string)
+    lights: float,           // Christmas lights under roofs' and walls' edges, 0 (none) to 1 (every string)
     weapon: int,             // CS:S replays: what the player holds, an index into WEAPONS (settings.rs); 0 the bot's knife
     weapon-fire: bool,       // CS:S replays with a weapon: attack and reload as recorded (the runner's weapon_fire; shoot boosters)
     fall-damage: bool,       // replays: hard landings play the fall-damage sound (the runner's fall_damage_sound)

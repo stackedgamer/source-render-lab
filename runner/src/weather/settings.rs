@@ -17,8 +17,8 @@ pub struct Weather {
     pub falling_amount: f64,
     /// The wind blowing them, units a second across the map (x, y).
     pub wind: [f64; 2],
-    /// Christmas lights strung under roofs' and ledges' edges and through
-    /// trees' crowns, 0 (none) to 1 (every one).
+    /// Christmas lights strung under roofs', ledges' and walls' edges, 0
+    /// (none) to 1 (every one).
     pub lights: f64,
 }
 

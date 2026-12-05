@@ -85,7 +85,7 @@ pub(crate) struct Weather {
     /// which lights the snow and the overcast: room for it.
     pub plain: bool,
     pub falling: Option<Falling>,
-    /// Christmas lights under roofs' edges and in crowns, 0-1: how many of
+    /// Christmas lights under roofs' and walls' edges, 0-1: how many of
     /// the strings hang (decor.wgsl).
     pub lights: f32,
 }
@@ -454,7 +454,7 @@ pub(crate) fn describe() -> Vec<String> {
             v.push(format!("weather: Christmas lights {}", w.lights));
         }
         if w.plain {
-            v.push("weather: lit by the plain frame (motion blur's long frame, drawn fullbright)".into());
+            v.push("weather: lit by the plain frame (motion blur's long frame, drawn plain)".into());
         }
     } else if var("SRL_CAPTURE_WEATHER_SNOW").is_some() && OPEN_SKY.is_none() {
         v.push("weather: no open-sky grid for this map, so none".into());

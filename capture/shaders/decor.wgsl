@@ -10,10 +10,8 @@ const SAG: f32 = 4.0;
 const BULB_GAP: f32 = 12.0;
 const BULB: f32 = 1.4;
 const BULB_HANG: f32 = 1.8;
-// How far a bulb's light reaches on the wall or the leaves round it.
+// How far a bulb's light reaches on the wall round it.
 const BULB_GLOW: f32 = 10.0;
-// In a crown a bulb per cell of this side.
-const CROWN_CELL: f32 = 16.0;
 
 // A bulb's colour (linear): red, green, blue, amber or warm white.
 fn bulb_colour(h: f32) -> vec3<f32> {
@@ -57,12 +55,17 @@ fn top_at(x: f32, y: f32, at: vec2<f32>) -> vec4<f32> {
 // either side, so the cells' centres fall clear of the edge). The string
 // runs along the face: its hooks, sag and bulbs from the place along it, so
 // each face's string is whole and steady. Which spans hang is by the amount.
+// The heading is snapped to the nearest eighth of a turn: the place along is
+// measured from the map's origin, thousands of units off, so the depth's
+// facing wobbling by a degree moved bulbs by tens of units, frame to frame
+// (on a face at an odd angle the bulbs sit a little closer, steadily).
 // rgb: light, w: the wire's shade.
 fn wall_lights(at: vec3<f32>, n: vec3<f32>, unit: f32) -> vec4<f32> {
     if (abs(n.z) > 0.35) {
         return vec4(0.0);
     }
-    let d = normalize(n.xy);
+    let heading = round(atan2(n.y, n.x) / 0.7853982);
+    let d = vec2(cos(heading * 0.7853982), sin(heading * 0.7853982));
     let reach = 0.75 * p.sky_cell + 0.5;
     let back = at.xy - d * reach;
     let inner = top_at(back.x, back.y, at.xy);
@@ -81,7 +84,7 @@ fn wall_lights(at: vec3<f32>, n: vec3<f32>, unit: f32) -> vec4<f32> {
     }
     // Along the face, and which face (its edge's height and heading) for the hashes.
     let s = dot(at.xy, vec2(-d.y, d.x));
-    let face = vec2(i32(round(lip)), i32(round(atan2(d.y, d.x) * 2.546)));
+    let face = vec2(i32(round(lip)), i32(heading));
     let wire_at = s / HOOK;
     let span = i32(floor(wire_at));
     var out = vec4(0.0);
@@ -106,31 +109,14 @@ fn wall_lights(at: vec3<f32>, n: vec3<f32>, unit: f32) -> vec4<f32> {
     return out;
 }
 
-// The lights through a tree's crown at `at` (a leaf): a bulb in some of the
-// crown's cells, lighting the leaves round it; the eight cells nearest.
-fn crown_lights(at: vec3<f32>, unit: f32) -> vec3<f32> {
-    let g = at / CROWN_CELL;
-    let base = vec3<i32>(floor(g - 0.5));
-    var light = vec3(0.0);
-    for (var k = 0; k < 8; k++) {
-        let c = base + vec3(k & 1, (k >> 1) & 1, k >> 2);
-        let h = hash3(c + vec3(0, 0, 101));
-        if (h >= 0.8 * p.lights) {
-            continue;
-        }
-        let spot = (vec3<f32>(c) + 0.2 + 0.6 * vec3(hash3(c + vec3(1, 0, 0)), hash3(c + vec3(0, 1, 0)), hash3(c + vec3(0, 0, 1)))) * CROWN_CELL;
-        light += bulb_light(length(at - spot), unit, bulb_colour(fract(h * 31.0)), twinkle(fract(h * 17.0)));
-    }
-    return light;
-}
-
 // Light (rgb, linear) and the wire's shade (w) packed for nv12.wgsl: square-rooted and a quarter, so dim glow keeps its steps fine.
 fn pack_decor(d: vec4<f32>) -> f32 {
     return bitcast<f32>(pack4x8unorm(vec4(sqrt(clamp(d.rgb / 4.0, vec3(0.0), vec3(1.0))), clamp(d.w, 0.0, 1.0))));
 }
 
 // The Christmas lights on full-resolution pixel `q`: on walls under roofs'
-// edges and in crowns. Only where the sky is open, and never on a player.
+// edges, not on leaves (a bush's cards can be a top). Only where the sky is
+// open, and never on a player.
 fn pixel_decor(q: vec2<i32>, ax: Axes) -> f32 {
     let z = pixel_distance(q);
     if (z > SKY) {
@@ -146,13 +132,9 @@ fn pixel_decor(q: vec2<i32>, ax: Axes) -> f32 {
     var out = vec4(0.0);
     let top = map_top(at.x, at.y);
     // Under an edge: the facing costs depth reads, so only near a top.
-    if (top != OPEN && at.z <= f32(top) + 0.5 && at.z >= f32(top) - 16.0) {
+    if (top != OPEN && at.z <= f32(top) + 0.5 && at.z >= f32(top) - 16.0 && !foliage(q, z, unit)) {
         let n = world_facing(pixel_facing(q, c, clamp(i32(round(3.0 / unit)), 1, 8)), ax);
         out = wall_lights(at, n, unit);
-    }
-    let band = crown(at.x, at.y);
-    if (band.y >= band.x && at.z >= band.x - 4.0 && at.z <= band.y + 4.0 && foliage(q, z, unit)) {
-        out = vec4(out.rgb + crown_lights(at, unit), out.w);
     }
     let open = smoothstep(0.05, 0.4, near.x);
     return pack_decor(vec4(out.rgb * open, out.w * open));
