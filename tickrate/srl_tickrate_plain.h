@@ -10,9 +10,8 @@
 // set. Both act on the main thread as the frame is built, so with threaded
 // drawing they land on exactly that frame. The frame is drawn at one fixed
 // exposure (mat_fullbright's moved with the map: an HDR map's plain colours,
-// and with them the snow's light, differed). CS:S on Linux only (the slot
-// comes from the compiler's member pointers, checked against that game);
-// Windows and the TF2 build keep mat_fullbright.
+// and with them the snow's light, differed). CS:S only (checked against that
+// game); the TF2 build keeps mat_fullbright.
 
 #include <materialsystem/imaterialsystem.h>
 #include <materialsystem/imaterial.h>
@@ -49,9 +48,9 @@ static void PlainBindLightmapPage(IMatRenderContext *self, int page)
 	real(self, page);
 }
 
+// BindLightmapPage's place in the render context's table, -1 if not found.
 #ifndef _WIN32
-// BindLightmapPage's place in the render context's table (Itanium: a virtual
-// member pointer holds its byte offset plus one).
+// Itanium: a virtual member pointer holds its byte offset plus one.
 static int PlainBindSlot()
 {
 	void (IMatRenderContext::*pm)(int) = &IMatRenderContext::BindLightmapPage;
@@ -59,12 +58,43 @@ static int PlainBindSlot()
 	memcpy(&raw, &pm, sizeof raw);
 	return (int)((raw - 1) / (ptrdiff_t)sizeof(void *));
 }
+#else
+// MSVC: the member pointer is the address of a small call thunk, read here:
+// "mov rax,[rcx]" then "jmp [rax+disp8]" (FF 60) or "jmp [rax+disp32]" (FF A0),
+// clang-cl's "mov rax,[rax+disp]; jmp rax" too, after any linker jump (E9).
+static int PlainBindSlot()
+{
+	void (IMatRenderContext::*pm)(int) = &IMatRenderContext::BindLightmapPage;
+	const unsigned char *p;
+	memcpy(&p, &pm, sizeof p);
+	for (int hops = 0; hops < 4 && p[0] == 0xE9; hops++)
+	{
+		int rel;
+		memcpy(&rel, p + 1, 4);
+		p += 5 + rel;
+	}
+	if (p[0] != 0x48 || p[1] != 0x8B || p[2] != 0x01)
+		return -1;
+	p += 3;
+	int disp = -1;
+	if (p[0] == 0xFF && p[1] == 0x60)
+		disp = p[2];
+	else if (p[0] == 0xFF && p[1] == 0xA0)
+		memcpy(&disp, p + 2, 4);
+	else if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x40)
+		disp = p[3];
+	else if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0x80)
+		memcpy(&disp, p + 3, 4);
+	return disp >= 0 && disp % (int)sizeof(void *) == 0 ? disp / (int)sizeof(void *) : -1;
+}
 #endif
 
 // Puts the hook into the current render context's class, once per class.
 static void PlainHookContext(IMatRenderContext *context)
 {
-#ifndef _WIN32
+	static const int slot = PlainBindSlot();
+	if (slot < 0)
+		return;
 	void **table = *(void ***)context;
 	for (int i = 0; i < 4; i++)
 	{
@@ -72,23 +102,24 @@ static void PlainHookContext(IMatRenderContext *context)
 			return;
 		if (!g_PlainTables[i])
 		{
-			void **slot = table + PlainBindSlot();
-			g_PlainReal[i] = (BindLightmapPageFn)*slot;
-			if (WriteSlot(slot, (void *)&PlainBindLightmapPage))
+			g_PlainReal[i] = (BindLightmapPageFn)table[slot];
+			if (WriteSlot(table + slot, (void *)&PlainBindLightmapPage))
 				g_PlainTables[i] = table;
 			return;
 		}
 	}
-#endif
 }
 
-// Finds both through the engine's factory; false if either is missing (or on Windows, or not CS:S).
+// Finds both through the engine's factory and the slot; false if any is
+// missing (or not CS:S: checked against that game only).
 static bool PlainDirectFind(CreateInterfaceFn factory)
 {
-#if defined(_WIN32) || SOURCE_ENGINE != SE_CSS
+#if SOURCE_ENGINE != SE_CSS
 	(void)factory;
 	return false;
 #else
+	if (PlainBindSlot() < 0)
+		return false;
 	g_PlainMaterials = (IMaterialSystem *)factory(MATERIAL_SYSTEM_INTERFACE_VERSION_OLD, nullptr);
 	if (!g_PlainMaterials)
 		g_PlainMaterials = (IMaterialSystem *)factory(MATERIAL_SYSTEM_INTERFACE_VERSION, nullptr);
