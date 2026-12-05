@@ -43,7 +43,7 @@ pub(crate) struct Depth {
     pool: vk::CommandPool,
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
-    /// Multisampled depth, single-sampled depth, the followed values, the effects per point.
+    /// Multisampled depth, single-sampled depth, the followed values, the effects per point, the plain frame kept, settled snow.
     pipes: [vk::Pipeline; 6],
     desc_pool: vk::DescriptorPool,
     sets: HashMap<(u64, u64, u64, i32), vk::DescriptorSet>,
@@ -62,6 +62,10 @@ pub(crate) struct Depth {
     recorded_reads: u64,
     /// A plain frame was kept; its camera goes with the next read (read.rs).
     plain_camera_due: bool,
+    /// This video frame's settled snow is kept for its other blended frames (settled.wgsl `kept_snow`).
+    snow_kept: bool,
+    /// The present being read is part of the recording or the viewfinder's (`on_present`).
+    recorded: bool,
     /// The map's open-sky grid (open_sky.rs), with weather on.
     sky: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// The present being read: its camera, and whether its view reads linear;
@@ -263,6 +267,8 @@ impl Depth {
             look_frames: 0,
             recorded_reads: 0,
             plain_camera_due: false,
+            snow_kept: false,
+            recorded: true,
             phase: None,
             fall: Default::default(),
             sky,
@@ -356,7 +362,10 @@ impl Depth {
 /// worked out for this frame, for the recording to apply; only for frames the
 /// video `uses`. A `plain` frame (srl_tickrate's, never blended in) is kept
 /// for the overcast and the snow's light (overcast.wgsl). `phase`: its place
-/// in the shutter (falling rain's camera).
+/// in the shutter (falling rain's camera). `recorded`: the frame is part of
+/// the recording (or the viewfinder's); before it, in the run up to the
+/// clip, nothing is worked out that only the video's frames need (settled
+/// snow, falling snow and rain), only what follows over time.
 #[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn on_present(
     dd: &DeviceData,
@@ -367,6 +376,7 @@ pub(crate) unsafe fn on_present(
     plain: bool,
     view: look::View,
     phase: Option<u64>,
+    recorded: bool,
 ) -> Result<bool, String> {
     if pi.swapchain_count == 0 {
         return Ok(false);
@@ -427,6 +437,7 @@ pub(crate) unsafe fn on_present(
     let probe = st.depth.as_mut().unwrap();
     probe.view = view;
     probe.phase = phase;
+    probe.recorded = recorded;
     probe.srgb = srgb;
     if effects || probe.cost {
         probe.read(dd, queue, &img, frame, read::Read::Effects)?;

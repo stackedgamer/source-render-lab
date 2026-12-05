@@ -102,6 +102,10 @@ struct Params {
     far: f32,
     // Where the players' places start in `look` (settled.wgsl `in_player`), 0 without weather.
     players_base: u32,
+    // Where the kept settled snow starts in `look` (settled.wgsl `kept_snow`), 0 without weather.
+    snow_keep: u32,
+    // 0: snow worked out whole, 1: and kept, 2: carried from the kept (params.rs `SnowPass`).
+    snow_pass: u32,
 }
 
 var<immediate> p: Params;

@@ -113,7 +113,8 @@ fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
     }
     let unit = 2.0 * p.tan_x * z / f32(p.width);
     let soft = max(1.5, unit);
-    let n = world_facing(pixel_facing(q, c, clamp(i32(round(3.0 / unit)), 1, 8)), ax);
+    // The facing costs depth reads: worked out only where snow can lie.
+    let facing_reach = clamp(i32(round(3.0 / unit)), 1, 8);
     var cover = 0.0;
     let top = map_top(at.x, at.y);
     let on_map = top != OPEN && at.z <= f32(top) + soft;
@@ -126,42 +127,66 @@ fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
         // a rock's triangles don't cut its patches into their shapes.
         var g = vec2(0.0);
         var gw = 0.0;
+        // Only a surface this far under to this far over the point can give
+        // it snow (buried, a lip, a drift); with none near, the noise and the
+        // facing below aren't worked out.
+        let below = -SNOW_DEPTH - max(soft, 0.5);
+        let above = max(0.5 + soft, DRIFT);
+        var any = false;
         for (var k = 0; k < 9; k++) {
             planes[k] = plane_at(i + k % 3 - 1, j + k / 3 - 1, at.x, at.y);
-            let w = planes[k].w * (1.0 - smoothstep(SNOW_DEPTH, SNOW_DEPTH + 4.0, abs(at.z - planes[k].x)));
+            let dz = at.z - planes[k].x;
+            let w = planes[k].w * (1.0 - smoothstep(SNOW_DEPTH, SNOW_DEPTH + 4.0, abs(dz)));
             g += planes[k].yz * w;
             gw += w;
+            any = any || (planes[k].w != 0.0 && dz > below && dz < above);
         }
-        let together = normalize(vec3(-g / max(gw, 1e-6), 1.0));
-        let noise = snow_noise(at, 0.0);
-        // Uneven edges on upright faces: fine noise, and how high drifts reach here.
-        let rough = fbm(at / 5.0);
-        let reach = DRIFT * smoothstep(0.3, 0.7, fbm(at / 48.0 + 5.0));
-        var lie = 0.0;
-        var hang = 0.0;
-        for (var k = 0; k < 9; k++) {
-            if (planes[k].w == 0.0) {
-                continue;
+        if (any) {
+            let n = world_facing(pixel_facing(q, c, facing_reach), ax);
+            // How much an upright face's lip and drift count against lying snow.
+            let upright = 1.0 - smoothstep(0.25, 0.55, n.z);
+            let together = normalize(vec3(-g / max(gw, 1e-6), 1.0));
+            let noise = snow_noise(at, 0.0);
+            // Uneven edges on upright faces: fine noise, and how high drifts
+            // reach here (not needed on a face up).
+            var rough = 0.0;
+            var reach = 0.0;
+            if (upright > 0.0) {
+                rough = fbm(at / 5.0);
+                reach = DRIFT * smoothstep(0.3, 0.7, fbm(at / 48.0 + 5.0));
             }
-            let dz = at.z - planes[k].x;
-            var up = normalize(vec3(-planes[k].yz, 1.0));
-            up = normalize(mix(up, together, smoothstep(0.9, 0.98, dot(up, together))));
-            let amount = snow_amount(noise, up, up, near.x, 0.0);
-            if (amount <= 0.0) {
-                continue;
+            var fleck = -1.0;
+            var lie = 0.0;
+            var hang = 0.0;
+            for (var k = 0; k < 9; k++) {
+                let dz = at.z - planes[k].x;
+                if (planes[k].w == 0.0 || dz <= below || dz >= above) {
+                    continue;
+                }
+                var up = normalize(vec3(-planes[k].yz, 1.0));
+                up = normalize(mix(up, together, smoothstep(0.9, 0.98, dot(up, together))));
+                let amount = snow_amount(noise, up, up, near.x, 0.0);
+                if (amount <= 0.0) {
+                    continue;
+                }
+                let over = 1.0 - smoothstep(0.5, 0.5 + soft, dz);
+                lie = max(lie, amount * over * smoothstep(-SNOW_DEPTH - soft, -SNOW_DEPTH, dz));
+                if (upright > 0.0) {
+                    // Hanging over an upright face from the top above it: 0.5 to 4 units, uneven.
+                    let lip = SNOW_DEPTH * (0.1 + 0.9 * smoothstep(0.25, 0.75, rough));
+                    hang = max(hang, amount * over * smoothstep(-lip - 0.5, -lip + 0.5, dz));
+                    // Drifted up from the ground at its foot: thinning out into flecks with height.
+                    let f = dz / max(reach, 1.0);
+                    if (dz > 0.0 && f < 1.0) {
+                        if (fleck < 0.0) {
+                            fleck = fbm(at / 3.0 + 11.0);
+                        }
+                        hang = max(hang, amount * smoothstep(f * 0.9 - 0.08, f * 0.9 + 0.08, fleck) * (1.0 - f));
+                    }
+                }
             }
-            let over = 1.0 - smoothstep(0.5, 0.5 + soft, dz);
-            lie = max(lie, amount * over * smoothstep(-SNOW_DEPTH - soft, -SNOW_DEPTH, dz));
-            // Hanging over an upright face from the top above it: 0.5 to 4 units, uneven.
-            let lip = SNOW_DEPTH * (0.1 + 0.9 * smoothstep(0.25, 0.75, rough));
-            hang = max(hang, amount * over * smoothstep(-lip - 0.5, -lip + 0.5, dz));
-            // Drifted up from the ground at its foot: thinning out into flecks with height.
-            let f = dz / max(reach, 1.0);
-            if (dz > 0.0 && f < 1.0) {
-                hang = max(hang, amount * smoothstep(f * 0.9 - 0.08, f * 0.9 + 0.08, fbm(at / 3.0 + 11.0)) * (1.0 - f));
-            }
+            cover = mix(lie, hang, upright);
         }
-        cover = mix(lie, hang, 1.0 - smoothstep(0.25, 0.55, n.z));
     }
     // A crown: snow on its leaves not facing down, in fewer clumps further in
     // (as if half as open at its bottom: a bush under a tree shares the
@@ -174,6 +199,7 @@ fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
         let deep = mix(1.0, 0.5, smoothstep(0.0, 1.0, (band.y - at.z) / max(band.y - band.x, 16.0)));
         let up = vec3(0.0, 0.0, 1.0);
         let leaves = snow_amount(snow_noise(at, 1.0), up, up, near.x * deep, 1.0);
+        let n = world_facing(pixel_facing(q, c, facing_reach), ax);
         cover = max(cover, smoothstep(-0.35, -0.2, n.z) * leaves);
     }
     return cover;
@@ -273,20 +299,139 @@ fn pixel_facing(q: vec2<i32>, c: vec3<f32>, k: i32) -> vec3<f32> {
 // Per point the settled snow on its 2x2 pixels (top left, top right, bottom
 // left, bottom right), after `look_at`: at full resolution, so its edges are
 // as fine as the picture's (nv12.wgsl `snow_over` blends them over the game's
-// own antialiased edges).
+// own antialiased edges). On a video frame's first blended frame worked out
+// whole and kept (`p.snow_pass` 1), on its others carried from that (2).
 @compute @workgroup_size(8, 8)
 fn snow_pixels(@builtin(global_invocation_id) id: vec3<u32>) {
     let hs = half_size();
     if (p.weather_base == 0u || id.x >= hs.x || id.y >= hs.y) {
         return;
     }
+    let i = id.y * hs.x + id.x;
     var cover = vec4(0.0);
     if (p.snow > 0.0) {
         let ax = camera_axes();
+        var carried = vec4(-1.0);
+        if (p.snow_pass == 2u) {
+            carried = kept_snow(id.xy, ax);
+        }
         for (var k = 0; k < 4; k++) {
-            cover[k] = pixel_snow(vec2(2 * i32(id.x) + k % 2, 2 * i32(id.y) + k / 2), ax);
+            cover[k] = carried[k];
+            if (cover[k] < 0.0) {
+                cover[k] = pixel_snow(vec2(2 * i32(id.x) + k % 2, 2 * i32(id.y) + k / 2), ax);
+            }
         }
     }
-    look[snow_pixels_base() + id.y * hs.x + id.x] = cover;
+    look[snow_pixels_base() + i] = cover;
+    if (p.snow_pass == 1u) {
+        let n = hs.x * hs.y;
+        look[p.snow_keep + 4u + i] = cover;
+        look[p.snow_keep + 4u + n + i] = look[pixels_base() + i];
+    }
 }
 
+// The kept frame's snow (`snow_pixels`) on point `b`'s 2x2 pixels: each where
+// its place in the map was seen there, read between the four kept pixels
+// around it, which lie on one surface with it (their distances blended give
+// its own, none far off) and show no sharp edge in the snow; below 0 where
+// not (an edge in the snow or the picture, something come out from behind
+// another, the picture's edge, a camera the clock didn't tell), to be worked
+// out whole. Players move: never on one. The kept pixels the four need lie
+// in the 4x4 around where the first lands (the camera moves little in a
+// shutter), read once, two points by two.
+fn kept_snow(b: vec2<u32>, ax: Axes) -> vec4<f32> {
+    var out = vec4(-1.0);
+    let cam = p.snow_keep;
+    let t = look[cam + 3u];
+    if (t.z == 0.0) {
+        return out;
+    }
+    let r0 = look[cam];
+    let r1 = look[cam + 1u];
+    let r2 = look[cam + 2u];
+    let hs = vec2<i32>(half_size());
+    let n = u32(hs.x * hs.y);
+    let dist = look[pixels_base() + u32(b.y) * u32(hs.x) + u32(b.x)];
+    var spot: array<vec3<f32>, 4>;
+    for (var k = 0; k < 4; k++) {
+        let q = vec2(2 * i32(b.x) + k % 2, 2 * i32(b.y) + k / 2);
+        let z = dist[k];
+        if (z > SKY) {
+            out[k] = 0.0;
+            continue;
+        }
+        let c = pixel_ray(vec2<f32>(q)) * z;
+        let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
+        if (in_player(at)) {
+            out[k] = 0.0;
+            continue;
+        }
+        let rel = at - vec3(r0.w, r1.w, r2.w);
+        let zk = dot(rel, r2.xyz);
+        if (zk < 8.0) {
+            continue;
+        }
+        let sx = dot(rel, r0.xyz) / (zk * t.x);
+        let sy = dot(rel, r1.xyz) / (zk * t.y);
+        spot[k] = vec3((sx + 1.0) * 0.5 * f32(p.width) - 0.5, (1.0 - sy) * 0.5 * f32(p.height) - 0.5, zk);
+    }
+    // The 2x2 kept points from where the first pixel lands (else the first one that does).
+    var first = -1;
+    for (var k = 3; k >= 0; k--) {
+        if (out[k] < 0.0 && spot[k].z >= 8.0) {
+            first = k;
+        }
+    }
+    if (first < 0) {
+        return out;
+    }
+    let corner = vec2<i32>(floor(spot[first].xy * 0.5));
+    var kz: array<vec4<f32>, 4>;
+    var kc: array<vec4<f32>, 4>;
+    for (var m = 0; m < 4; m++) {
+        let o = corner + vec2(m % 2, m / 2);
+        if (any(o < vec2(0)) || any(o >= hs)) {
+            kz[m] = vec4(-1.0e9);
+            continue;
+        }
+        let at = u32(o.y * hs.x + o.x);
+        kc[m] = look[cam + 4u + at];
+        kz[m] = look[cam + 4u + n + at];
+    }
+    let lo_px = corner * 2;
+    for (var k = 0; k < 4; k++) {
+        if (out[k] >= 0.0 || spot[k].z < 8.0) {
+            continue;
+        }
+        let e0 = vec2<i32>(floor(spot[k].xy)) - lo_px;
+        if (any(e0 < vec2(0)) || any(e0 > vec2(2))) {
+            continue;
+        }
+        let f = spot[k].xy - floor(spot[k].xy);
+        let zk = spot[k].z;
+        var zi = 0.0;
+        var sum = 0.0;
+        var zlo = 1.0e9;
+        var zhi = -1.0e9;
+        var lo = 1.0;
+        var hi = 0.0;
+        for (var j = 0; j < 4; j++) {
+            let e = e0 + vec2(j % 2, j / 2);
+            let m = (e.y / 2) * 2 + e.x / 2;
+            let part = (e.x & 1) + 2 * (e.y & 1);
+            let z = kz[m][part];
+            let v = kc[m][part];
+            let w = select(1.0 - f.x, f.x, j % 2 == 1) * select(1.0 - f.y, f.y, j / 2 == 1);
+            zi += z * w;
+            sum += v * w;
+            zlo = min(zlo, z);
+            zhi = max(zhi, z);
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+        if (abs(zi - zk) < 0.003 * zk + 0.5 && zhi - zlo < 0.05 * zk && hi - lo <= 0.3) {
+            out[k] = sum;
+        }
+    }
+    return out;
+}

@@ -4,7 +4,7 @@ use super::falling::FallCamera;
 use super::look::{FAR, LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 220;
+pub(super) const PARAMS_SIZE: u32 = 228;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -23,6 +23,20 @@ pub(super) struct Frame {
     pub plain_due: bool,
     /// Falling snow and rain's moment and camera (falling.rs); None: none falling.
     pub fall: Option<FallCamera>,
+    /// The settled snow: worked out whole, also kept, or carried from the kept.
+    pub snow: SnowPass,
+}
+
+/// How settled.wgsl `snow_pixels` works this frame's snow out (`p.snow_pass`).
+#[derive(Clone, Copy)]
+pub(super) enum SnowPass {
+    /// Whole, per pixel.
+    Whole = 0,
+    /// Whole, and kept for the video frame's other blended frames.
+    Keep = 1,
+    /// Carried from the kept frame by each pixel's place in the map, worked
+    /// out whole where it doesn't match (an edge, something come into view).
+    Carry = 2,
 }
 
 pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
@@ -44,7 +58,7 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         (Some(w), Some(_)) => (1 + w.rain as u32, w.amount, w.wind),
         _ => (0, 0.0, [0.0; 2]),
     };
-    let words: [[u8; 4]; 55] = [
+    let words: [[u8; 4]; 57] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -101,6 +115,8 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         (if kind != 0 { LOOK.falling_base(points) as u32 } else { 0 }).to_ne_bytes(),
         f.view.far.unwrap_or(FAR).to_ne_bytes(),
         (LOOK.players_at(points) as u32).to_ne_bytes(),
+        (LOOK.snow_keep_at(points) as u32).to_ne_bytes(),
+        (f.snow as u32).to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {

@@ -151,7 +151,18 @@ pub(crate) unsafe extern "system" fn queue_present(queue: vk::Queue, pi: *const 
     let plain = st.capture.as_ref().is_some_and(|c| c.next_is_long());
     let phase = st.capture.as_ref().map(|c| c.next_phase());
     let look = *crate::depth::track::TRACKING
-        && crate::depth::on_present(&dd, &mut st, queue, &*pi, used, plain, view, phase).unwrap_or_else(|e| {
+        && crate::depth::on_present(
+            &dd,
+            &mut st,
+            queue,
+            &*pi,
+            used,
+            plain,
+            view,
+            phase,
+            CONFIG.viewfinder || role != 0,
+        )
+        .unwrap_or_else(|e| {
             log!("depth: {e}");
             false
         });

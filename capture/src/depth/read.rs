@@ -219,6 +219,27 @@ impl Depth {
             let bytes: Vec<u8> = self.view.players.words().iter().flat_map(|v| v.to_ne_bytes()).collect();
             d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.players_at(points) * 16, &bytes);
         }
+        // The settled snow: worked out whole on a video frame's first blended
+        // frame and kept with its camera, carried from it on the others (its
+        // place in the map doesn't move; only what the camera sees does).
+        let mut snow = super::params::SnowPass::Whole;
+        let snow_due = self.recorded && look::LOOK.weather.is_some();
+        if !snow_due {
+            self.snow_kept = false;
+        } else if half && !plain && CONFIG.blur_frames > 1 {
+            match self.phase {
+                Some(0) => {
+                    let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+                    let words = super::plain::camera(&self.view, w, h);
+                    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
+                    d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.snow_keep_at(points) * 16, &bytes);
+                    self.snow_kept = true;
+                    snow = super::params::SnowPass::Keep;
+                }
+                Some(k) if k < CONFIG.blur_frames && self.snow_kept => snow = super::params::SnowPass::Carry,
+                _ => self.snow_kept = false,
+            }
+        }
         // The plain frame's camera and distances, for the frames after to find
         // its colours: the next frame's, one game step later (overcast.wgsl
         // `plain_keep`).
@@ -247,7 +268,8 @@ impl Depth {
         d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[set], &[]);
         self.look_frames += 1;
         // Falling snow and rain's camera, rain's pulled toward the shutter's middle.
-        let falling = look::now().weather.as_ref().and_then(|w| w.falling.clone()).filter(|_| half && !plain);
+        let falling =
+            look::now().weather.as_ref().and_then(|w| w.falling.clone()).filter(|_| half && !plain && self.recorded);
         let phase = self.phase.filter(|p| *p < CONFIG.blur_frames);
         let fall = falling.map(|f| {
             let shutter = if f.rain { super::falling::RAIN_SHUTTER } else { 1.0 };
@@ -264,6 +286,7 @@ impl Depth {
             progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
             plain_due,
             fall,
+            snow,
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let (gw, gh) = if half { (w.div_ceil(2), h.div_ceil(2)) } else { (w, h) };
@@ -285,7 +308,7 @@ impl Depth {
             d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[3]);
             d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
-            if look::LOOK.weather.is_some() {
+            if snow_due {
                 // The settled snow per pixel, from `look_at`'s points.
                 d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
                 d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[5]);

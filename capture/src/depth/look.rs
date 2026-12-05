@@ -189,13 +189,16 @@ impl Look {
         if self.weather.is_some() { self.falling_base(points) + points } else { 0 }
     }
 
+    /// Where the settled snow kept for a video frame's other blended frames
+    /// goes (settled.wgsl `kept_snow`): its camera (4 vec4s), then per point
+    /// its 2x2 pixels' snow and their distances; after the players.
+    pub(crate) fn snow_keep_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.players_at(points) + 1 + PLAYERS_MOST as u64 } else { 0 }
+    }
+
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        if self.weather.is_some() {
-            self.players_at(points) + 1 + PLAYERS_MOST as u64
-        } else {
-            self.falling_base(points)
-        }
+        if self.weather.is_some() { self.snow_keep_at(points) + 4 + 2 * points } else { self.falling_base(points) }
     }
 }
 
