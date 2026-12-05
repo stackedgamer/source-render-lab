@@ -74,6 +74,9 @@ fn weather(s: &Settings) -> Value {
     if s.weather && s.overcast > 0.0 {
         v["overcast"] = round(s.overcast).into();
     }
+    if s.weather && s.lights > 0.0 {
+        v["lights"] = round(s.lights).into();
+    }
     if s.weather && (1..=2).contains(&s.falling) {
         v["falling"] = (if s.falling == 2 { "rain" } else { "snow" }).into();
         v["falling_amount"] = round(s.falling_amount).into();
@@ -219,6 +222,7 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
                 s.snow_build = w.snow_from.is_some();
                 s.snow_from = w.snow_from.unwrap_or(0.1) as f32;
                 s.overcast = w.overcast as f32;
+                s.lights = w.lights as f32;
                 s.falling = match w.falling {
                     Some(srl_runner::weather::settings::Falling::Snow) => 1,
                     Some(srl_runner::weather::settings::Falling::Rain) => 2,
@@ -262,6 +266,7 @@ mod tests {
         s.overcast = 0.7;
         s.falling = 2;
         s.falling_amount = 1.5;
+        s.lights = 0.5;
         s.wind = 50.0;
         s.wind_dir = 90.0;
         crate::colour_page::set(&mut s, srl_runner::colour::Colour::presets()[1].1);
@@ -280,6 +285,7 @@ mod tests {
         assert!(back.bounce && back.bounce_strength == 2.5);
         assert!(back.weather && back.snow == 0.8 && back.snow_build && back.snow_from == 0.2 && back.overcast == 0.7);
         assert!(back.falling == 2 && back.falling_amount == 1.5 && back.wind == 50.0 && back.wind_dir == 90.0);
+        assert!(back.lights == 0.5);
         assert_eq!(crate::colour_page::of(&back), srl_runner::colour::Colour::presets()[1].1);
         assert!(job(&crate::settings::default_settings()).is_empty(), "off by default: nothing in the job");
         assert!(read(&mut back, "haze_colour", &Value::from("12345")).is_err());

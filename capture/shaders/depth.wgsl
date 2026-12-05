@@ -106,6 +106,11 @@ struct Params {
     snow_keep: u32,
     // 0: snow worked out whole, 1: and kept, 2: carried from the kept (params.rs `SnowPass`).
     snow_pass: u32,
+    // Christmas lights (decor.wgsl): how many strings hang, 0-1 (0 none);
+    // their moment (seconds), for twinkling; where each point's go in `look`.
+    lights: f32,
+    decor_time: f32,
+    decor_base: u32,
 }
 
 var<immediate> p: Params;

@@ -85,6 +85,9 @@ pub(crate) struct Weather {
     /// which lights the snow and the overcast: room for it.
     pub plain: bool,
     pub falling: Option<Falling>,
+    /// Christmas lights under roofs' edges and in crowns, 0-1: how many of
+    /// the strings hang (decor.wgsl).
+    pub lights: f32,
 }
 
 impl Weather {
@@ -196,9 +199,15 @@ impl Look {
         if self.weather.is_some() { self.players_at(points) + 1 + PLAYERS_MOST as u64 } else { 0 }
     }
 
+    /// Where each point's 2x2 pixels' Christmas lights go (decor.wgsl), after
+    /// the kept snow.
+    pub(crate) fn decor_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.snow_keep_at(points) + 4 + 2 * points } else { 0 }
+    }
+
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        if self.weather.is_some() { self.snow_keep_at(points) + 4 + 2 * points } else { self.falling_base(points) }
+        if self.weather.is_some() { self.decor_at(points) + points } else { self.falling_base(points) }
     }
 }
 
@@ -229,7 +238,7 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
 /// blur), `SRL_CAPTURE_WEATHER_SNOW=<amount>` (with `_FROM`, the amount at the
 /// start), `_OVERCAST`, `_FALLING=snow|rain` (with `_FALLING_AMOUNT`, 1, and
-/// `_WIND`, "x y" units a second) and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (all with the map's
+/// `_WIND`, "x y" units a second), `_LIGHTS` and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (all with the map's
 /// `SRL_CAPTURE_OPEN_SKY`), `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
@@ -278,12 +287,14 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
                         wind: var("SRL_CAPTURE_WEATHER_WIND").map_or([0.0; 2], |v| wind(&v)),
                     })
                     .filter(|f| f.amount > 0.0),
+                lights: amount("SRL_CAPTURE_WEATHER_LIGHTS").unwrap_or(0.0),
             };
             let any = w.snow > 0.0
                 || w.snow_from.is_some_and(|a| a > 0.0)
                 || w.show_open
                 || w.overcast > 0.0
-                || w.falling.is_some();
+                || w.falling.is_some()
+                || w.lights > 0.0;
             (OPEN_SKY.is_some() && any).then_some(w)
         },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
@@ -319,6 +330,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
             overcast: 0.0,
             plain: false,
             falling: None,
+            lights: 0.0,
         })),
         tone: set.tone.clone(),
     }
@@ -437,6 +449,9 @@ pub(crate) fn describe() -> Vec<String> {
                 f.wind,
                 if f.rain { ", over a quarter of the shutter" } else { "" }
             ));
+        }
+        if w.lights > 0.0 {
+            v.push(format!("weather: Christmas lights {}", w.lights));
         }
         if w.plain {
             v.push("weather: lit by the plain frame (motion blur's long frame, drawn fullbright)".into());

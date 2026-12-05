@@ -4,7 +4,7 @@ use super::falling::FallCamera;
 use super::look::{FAR, LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 228;
+pub(super) const PARAMS_SIZE: u32 = 240;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -23,6 +23,8 @@ pub(super) struct Frame {
     pub plain_due: bool,
     /// Falling snow and rain's moment and camera (falling.rs); None: none falling.
     pub fall: Option<FallCamera>,
+    /// The same moment for the Christmas lights' twinkling (seconds; 0 without them).
+    pub time: f32,
     /// The settled snow: worked out whole, also kept, or carried from the kept.
     pub snow: SnowPass,
 }
@@ -53,12 +55,13 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
     let snow = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.snow_at(f.progress));
     let overcast = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.overcast);
     let falling = now.weather.as_ref().and_then(|w| w.falling.as_ref()).filter(|_| weather != 0);
+    let lights = now.weather.as_ref().filter(|_| weather != 0).map_or(0.0, |w| w.lights);
     let cam = f.fall.unwrap_or(FallCamera { time: 0.0, origin: [0.0; 3], pitch: 0.0, yaw: 0.0, roll: 0.0 });
     let (kind, amount, wind) = match (falling, f.fall) {
         (Some(w), Some(_)) => (1 + w.rain as u32, w.amount, w.wind),
         _ => (0, 0.0, [0.0; 2]),
     };
-    let words: [[u8; 4]; 57] = [
+    let words: [[u8; 4]; 60] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -117,6 +120,9 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         (LOOK.players_at(points) as u32).to_ne_bytes(),
         (LOOK.snow_keep_at(points) as u32).to_ne_bytes(),
         (f.snow as u32).to_ne_bytes(),
+        lights.to_ne_bytes(),
+        f.time.to_ne_bytes(),
+        (LOOK.decor_at(points) as u32).to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {

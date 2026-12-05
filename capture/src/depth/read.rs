@@ -271,10 +271,13 @@ impl Depth {
         let falling =
             look::now().weather.as_ref().and_then(|w| w.falling.clone()).filter(|_| half && !plain && self.recorded);
         let phase = self.phase.filter(|p| *p < CONFIG.blur_frames);
-        let fall = falling.map(|f| {
-            let shutter = if f.rain { super::falling::RAIN_SHUTTER } else { 1.0 };
+        // The Christmas lights twinkle by the same moment.
+        let lights = look::now().weather.as_ref().is_some_and(|w| w.lights > 0.0) && half && !plain && self.recorded;
+        let timed = (falling.is_some() || lights).then(|| {
+            let shutter = if falling.as_ref().is_some_and(|f| f.rain) { super::falling::RAIN_SHUTTER } else { 1.0 };
             self.fall.camera(&self.view, self.before.as_ref(), phase, CONFIG.blur_frames, shutter)
         });
+        let fall = timed.filter(|_| falling.is_some());
         let params = super::params::params(&super::params::Frame {
             w,
             h,
@@ -286,6 +289,7 @@ impl Depth {
             progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
             plain_due,
             fall,
+            time: timed.map_or(0.0, |t| t.time),
             snow,
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);

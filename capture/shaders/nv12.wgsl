@@ -46,7 +46,7 @@ struct Params {
     // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
     // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow,
     // 2048 the overcast (each point's change to its light after the weather's, depth.wgsl),
-    // 4096 falling snow, 8192 falling rain (falling.wgsl).
+    // 4096 falling snow, 8192 falling rain (falling.wgsl), 16384 Christmas lights (decor.wgsl).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -73,6 +73,7 @@ struct Params {
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
     weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y in a tree's crown, z the snow's light); before them its per-pixel parts (`snow_over`)
     falling_base: u32, // where falling snow and rain's coverage of each point's 2x2 pixels starts in `look`
+    decor_base: u32, // where the Christmas lights on each point's 2x2 pixels start in `look`
 }
 
 var<immediate> p: Params;
@@ -313,7 +314,7 @@ const DROP = vec3(0.42, 0.44, 0.47);
 
 // The weather, ambient occlusion and haze on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 15879u) == 0u || note_ink(x, y)) {
+    if ((p.look & 32263u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
@@ -342,6 +343,13 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 1u) != 0u) {
         o *= l.x;
+    }
+    if ((p.look & 16384u) != 0u) {
+        // Christmas lights: the wire's shade, then the bulbs' light
+        // (decor.wgsl `pack_decor`: square-rooted, a quarter).
+        let b = pixel_block(x, y);
+        let d = unpack4x8unorm(bitcast<u32>(look[p.decor_base + b.x][b.y]));
+        o = o * (1.0 - d.w) + d.rgb * d.rgb * 4.0;
     }
     if ((p.look & 4u) != 0u) {
         o = mix(o, look[half_w() * half_h()].rgb, l.y);

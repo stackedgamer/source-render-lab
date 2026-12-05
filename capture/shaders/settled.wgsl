@@ -323,6 +323,14 @@ fn snow_pixels(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     look[snow_pixels_base() + i] = cover;
+    if (p.lights > 0.0) {
+        let ax = camera_axes();
+        var decor = vec4(0.0);
+        for (var k = 0; k < 4; k++) {
+            decor[k] = pixel_decor(vec2(2 * i32(id.x) + k % 2, 2 * i32(id.y) + k / 2), ax);
+        }
+        look[p.decor_base + i] = decor;
+    }
     if (p.snow_pass == 1u) {
         let n = hs.x * hs.y;
         look[p.snow_keep + 4u + i] = cover;

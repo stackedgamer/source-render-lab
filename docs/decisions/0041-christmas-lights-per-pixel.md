@@ -1,0 +1,6 @@
+# 0041 Christmas lights drawn per pixel from the map's top surfaces
+**Status:** accepted   **Date:** 2026-12-05
+**Context:** Christmas lights (`weather-lights.md`) should hang where lights hang, under roofs' and ledges' edges and in trees, on any map, stay put in the world, be hidden by what is in front and blur with motion like the rest of the weather.
+**Decision:** The capture layer works them out per pixel in the settled snow's pass, from the open-sky file's top surfaces it already holds: a wall pixel just under an edge with a drop in front gets a string along that face, its hooks, sag and bulbs from the pixel's place along the face, so nothing is listed or stored per map; a leaf in a crown takes the light of bulbs placed by a hash of the map's 16-unit cells. The bulbs are drawn on the surfaces, glow included, so the game's own depth hides them for free.
+**Rejected:** A list of bulbs made by the runner and drawn as sprites like path trails (`0033`): a new file, a new draw and chaining the edges into lines, for bulbs that would float a little off the wall anyway. Props placed in the game through the plugin: needs models we may ship and a way to choose good spots on any map.
+**Revisit if:** bulbs seen edge-on along a wall look too flat, or a map's roofs aren't brush tops the grid sees (props' roofs over 8-unit cells).

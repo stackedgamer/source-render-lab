@@ -444,6 +444,7 @@ impl Capture {
                     0
                 }
                 | if room.plain_room() && fx.weather.as_ref().is_some_and(|w| w.overcast > 0.0) { 2048 } else { 0 }
+                | if room.weather.is_some() && fx.weather.as_ref().is_some_and(|w| w.lights > 0.0) { 16384 } else { 0 }
                 | match fx.weather.as_ref().and_then(|w| w.falling.as_ref()) {
                     Some(f) if room.weather.is_some() => {
                         if f.rain {
@@ -491,6 +492,7 @@ impl Capture {
             let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
             params[96..100].copy_from_slice(&(room.weather_base(points) as u32).to_ne_bytes());
             params[100..104].copy_from_slice(&(room.falling_base(points) as u32).to_ne_bytes());
+            params[104..108].copy_from_slice(&(room.decor_at(points) as u32).to_ne_bytes());
         }
         // The viewfinder's note stays sharp and readable (nv12.wgsl `in_note`).
         if cfg.viewfinder {
