@@ -152,9 +152,12 @@ impl Look {
     }
 
     /// Where the weather's per-point values start (depth.wgsl `look_at`):
-    /// after the per-pixel distances.
+    /// after the per-pixel distances and, with weather, each pixel's other
+    /// surface and settled snow (depth.wgsl `other_base`, `snow_pixels_base`).
     pub(crate) fn weather_base(&self, points: u64) -> u64 {
-        self.pixels_base(points) + if self.dof.is_some() || self.weather.is_some() { points } else { 0 }
+        self.pixels_base(points)
+            + if self.dof.is_some() || self.weather.is_some() { points } else { 0 }
+            + if self.weather.is_some() { 2 * points } else { 0 }
     }
 
     /// Whether the plain frame's parts are in the depth's buffer (overcast.wgsl).
@@ -180,9 +183,19 @@ impl Look {
         self.weather_base(points) + if self.weather.is_some() { points + 1 } else { 0 }
     }
 
+    /// Where the players' places go (settled.wgsl `in_player`): after falling
+    /// snow and rain's coverage; 0 without weather.
+    pub(crate) fn players_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.falling_base(points) + points } else { 0 }
+    }
+
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        self.falling_base(points) + if self.weather.is_some() { points } else { 0 }
+        if self.weather.is_some() {
+            self.players_at(points) + 1 + PLAYERS_MOST as u64
+        } else {
+            self.falling_base(points)
+        }
     }
 }
 
@@ -439,6 +452,9 @@ pub(crate) fn describe() -> Vec<String> {
 const TAN_Y: f32 = 0.75;
 /// Source's near plane, in game units.
 pub(crate) const NEAR: f32 = 7.0;
+/// Source's far plane when the clock can't say: the map's largest extent
+/// (`r_mapextents`, 16384) times the square root of 3.
+pub(crate) const FAR: f32 = 28377.92;
 
 /// The camera of one frame: the horizontal field of view in degrees (as the
 /// game has widened it for the window), the pitch, down positive, the yaw
@@ -446,7 +462,9 @@ pub(crate) const NEAR: f32 = 7.0;
 /// with pitch and roll); the position in game units (zeros if unknown); with
 /// a camera path the distance to the followed player along the view (the
 /// depth of field focuses there); the game time in seconds the clock says
-/// it shows (falling snow and rain move by it).
+/// it shows (falling snow and rain move by it); the far plane the depth runs
+/// out to (a map's fog can set it nearer); the players drawn (settled snow
+/// stays off them).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct View {
     pub fov: Option<f32>,
@@ -456,6 +474,36 @@ pub(crate) struct View {
     pub origin: [f32; 3],
     pub focus: Option<f32>,
     pub time: Option<f64>,
+    pub far: Option<f32>,
+    pub players: Players,
+}
+
+/// The most players a frame tells the layer of (the clock's `PLAYERS_MOST`: a race's runners).
+pub(crate) const PLAYERS_MOST: usize = 64;
+
+/// Where the players a frame shows stand (feet, game units): the followed
+/// player away from the eye, a race's runners (clock/srl_clock_runners.h).
+#[derive(Clone, Copy)]
+pub(crate) struct Players {
+    pub n: usize,
+    pub at: [[f32; 3]; PLAYERS_MOST],
+}
+
+impl Default for Players {
+    fn default() -> Self {
+        Players { n: 0, at: [[0.0; 3]; PLAYERS_MOST] }
+    }
+}
+
+impl Players {
+    /// As the shader reads them (settled.wgsl `in_player`): how many, then each one's feet, a vec4 apiece.
+    pub(crate) fn words(&self) -> Vec<f32> {
+        let mut w = vec![self.n as f32, 0.0, 0.0, 0.0];
+        for a in &self.at[..self.n] {
+            w.extend_from_slice(&[a[0], a[1], a[2], 0.0]);
+        }
+        w
+    }
 }
 
 /// The largest depth of field blur radius, in half-resolution pixels.

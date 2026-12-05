@@ -34,6 +34,8 @@ mod tests {
             origin: [10.0, 20.0, 30.0],
             focus: None,
             time: None,
+            far: None,
+            players: Default::default(),
         };
         let c = camera(&v, 1920, 1080);
         // 100 units along +y (yaw 90) from the eye.

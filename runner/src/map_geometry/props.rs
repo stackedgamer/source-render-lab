@@ -33,10 +33,16 @@ pub(super) fn add(bsp: &Bsp, files: &GameFiles, skybox: Option<i32>, each: &mut 
         let Some(tris) = model else { continue };
         let mut place = angle_matrix(angles);
         place[3] = origin;
+        let tree = tris.iter().any(|(_, leaves)| *leaves);
         for (t, leaves) in tris.iter() {
             let corners = t.map(|p| apply(&place, p));
             if let Some(normal) = winding_normal(&corners) {
-                each(Triangle { corners, normal, part: if *leaves { Part::Leaves } else { Part::Prop } });
+                let part = match (*leaves, tree) {
+                    (true, _) => Part::Leaves,
+                    (false, true) => Part::Tree,
+                    (false, false) => Part::Prop,
+                };
+                each(Triangle { corners, normal, part });
             }
         }
     }

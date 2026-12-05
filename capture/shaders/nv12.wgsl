@@ -71,7 +71,7 @@ struct Params {
     note_w45: u32,
     note_w67: u32,
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
-    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y snow, z its light x y)
+    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y in a tree's crown, z the snow's light); before them its per-pixel parts (`snow_over`)
     falling_base: u32, // where falling snow and rain's coverage of each point's 2x2 pixels starts in `look`
 }
 
@@ -195,6 +195,59 @@ fn up_by_depth(base: u32, x: u32, y: u32, trust: u32) -> vec4<f32> {
     return sum / max(weight, 1e-12);
 }
 
+// A full-resolution pixel's (its first sample's) distance and its part of `look` at `base`.
+fn pixel_block(x: u32, y: u32) -> vec2<u32> {
+    let hw = half_w();
+    return vec2(min(y / 2u, half_h() - 1u) * hw + min(x / 2u, hw - 1u), (x & 1u) + 2u * (y & 1u));
+}
+
+// The settled snow over a full-resolution pixel `o` (`change` the overcast's
+// change to it, per channel), `snow` its colour lit (settled.wgsl
+// `snow_pixels`). Where its samples show two surfaces (an antialiased edge)
+// each takes its own: the first sample's surface's colour from the pixels
+// beside it wholly on it, the other's the rest of the pixel's, its snow from
+// the pixels beside it at its distance; so a snowy block's top over bare rock
+// keeps no line of its own colour, and a dark pole in front of snow a smooth
+// edge.
+fn snow_over(o: vec3<f32>, change: vec3<f32>, x: u32, y: u32, snow: vec3<f32>) -> vec3<f32> {
+    let n = half_w() * half_h();
+    let at = pixel_block(x, y);
+    let own = look[p.pixels_base + 2u * n + at.x][at.y];
+    let bits = bitcast<u32>(look[p.pixels_base + n + at.x][at.y]);
+    if ((bits & 7u) == 0u) {
+        return o * (1.0 - own) + snow * own;
+    }
+    let far = bitcast<f32>(bits & ~7u);
+    let z0 = look[p.pixels_base + at.x][at.y];
+    var sum = own * 0.02;
+    var weight = 0.02;
+    var mine = vec3(0.0);
+    var count = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+        let qx = u32(clamp(i32(x) + i32(k % 3u) - 1, 0, i32(p.width) - 1));
+        let qy = u32(clamp(i32(y) + i32(k / 3u) - 1, 0, i32(p.height) - 1));
+        let q = pixel_block(qx, qy);
+        let z = look[p.pixels_base + q.x][q.y];
+        let rel = abs(z - far) / max(far, 1.0) / 0.03;
+        let w = 1.0 / (1.0 + rel * rel * rel * rel);
+        sum += look[p.pixels_base + 2u * n + q.x][q.y] * w;
+        weight += w;
+        if (k != 4u && (bitcast<u32>(look[p.pixels_base + n + q.x][q.y]) & 7u) == 0u && abs(z - z0) < 0.03 * z0) {
+            mine += frame_raw(qx, qy);
+            count += 1.0;
+        }
+    }
+    let other = sum / weight;
+    let f = f32(bits & 7u) / 8.0;
+    if (count == 0.0) {
+        let cover = mix(own, other, f);
+        return o * (1.0 - cover) + snow * cover;
+    }
+    let first = mine / count * change;
+    let rest = max(o - (1.0 - f) * first, vec3(0.0));
+    return (1.0 - f) * (first * (1.0 - own) + snow * own) + rest * (1.0 - other) + f * snow * other;
+}
+
 fn up_part(part: u32, x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let base = part * hw * half_h();
@@ -275,8 +328,7 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 1024u) != 0u) {
         // Settled snow over the surface, lit as the video lights it there.
-        let w = weather_at(x, y);
-        o = o * (1.0 - w.y) + SNOW * w.z;
+        o = snow_over(o, o / max(c, vec3(1e-6)), x, y, SNOW * weather_at(x, y).z);
     }
     if ((p.look & 1u) != 0u) {
         o *= l.x;
@@ -398,11 +450,16 @@ fn chroma(c: vec3<f32>) -> vec2<f32> {
 
 // A game frame's pixel in linear light, its effects applied.
 fn frame_linear(x: u32, y: u32) -> vec3<f32> {
+    return apply_look(frame_raw(x, y), x, y);
+}
+
+// The game frame's pixel as the game drew it, linear.
+fn frame_raw(x: u32, y: u32) -> vec3<f32> {
     var c = textureLoad(src, vec2<i32>(i32(x), i32(y)), 0).rgb;
     if (p.srgb == 0u) {
         c = to_linear(c);
     }
-    return apply_look(c, x, y);
+    return c;
 }
 
 // How far the point at a pixel moved on screen since the game frame before

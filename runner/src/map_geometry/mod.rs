@@ -20,6 +20,8 @@ pub enum Part {
     /// A static prop's with a see-through material (alpha-tested or
     /// translucent): leaf cards mostly, which snow settles among.
     Leaves,
+    /// The rest of a static prop with leaves: a tree's trunk and branches.
+    Tree,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -1,10 +1,10 @@
 // The depth shader's push constants (depth.wgsl `Params`): the frame, its camera and every effect's settings now.
 
 use super::falling::FallCamera;
-use super::look::{LOOK, NEAR, View, dof_radius, now, rate, tangents};
+use super::look::{FAR, LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 212;
+pub(super) const PARAMS_SIZE: u32 = 220;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -44,7 +44,7 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         (Some(w), Some(_)) => (1 + w.rain as u32, w.amount, w.wind),
         _ => (0, 0.0, [0.0; 2]),
     };
-    let words: [[u8; 4]; 53] = [
+    let words: [[u8; 4]; 55] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -99,6 +99,8 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         cam.yaw.to_radians().to_ne_bytes(),
         cam.roll.to_radians().to_ne_bytes(),
         (if kind != 0 { LOOK.falling_base(points) as u32 } else { 0 }).to_ne_bytes(),
+        f.view.far.unwrap_or(FAR).to_ne_bytes(),
+        (LOOK.players_at(points) as u32).to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {

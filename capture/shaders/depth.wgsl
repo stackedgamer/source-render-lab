@@ -13,8 +13,9 @@
 // camera, for the recording's passes on the blended frame. For motion blur's
 // gap fill `look_at` works out how far each point moved on screen since the
 // game frame before, from its distance and the camera's motion (gap.rs).
-// For weather `look_at` works out how open the sky is over each point and how
-// much snow lies there, lit by the game's own picture (docs/weather.md).
+// For weather `look_at` works out how open the sky is over each point and the
+// light the game's own picture shows there, `snow_pixels` how much snow lies on
+// each pixel (docs/weather.md).
 
 struct Params {
     width: u32,
@@ -97,6 +98,10 @@ struct Params {
     fall_yaw: f32,
     fall_roll: f32,
     falling_base: u32,
+    // The far plane in game units (the clock's, else Source's usual).
+    far: f32,
+    // Where the players' places start in `look` (settled.wgsl `in_player`), 0 without weather.
+    players_base: u32,
 }
 
 var<immediate> p: Params;
@@ -113,10 +118,11 @@ var<immediate> p: Params;
 // With the gap fill then (`gap_base`) the camera's motion since the frame
 // before (gap.rs `header`, 4 vec4s) and per point how far it moved on screen
 // since then (x right, y down, in full-resolution pixels; z its distance).
-// With weather, `look_at` works out per point how open the sky is over it, from
-// the map's open-sky grid (binding 5), how much snow covers it and the snow's
-// light times that (weather_base).
-// With depth of field or weather then (`pixels_base`) per point its 2x2 pixels' distances.
+// With depth of field or weather then (`pixels_base`) per point its 2x2 pixels'
+// distances; with weather their other surfaces (`other_base`) and settled snow
+// (`snow_pixels_base`), then (weather_base) per point how open the sky is over
+// it from the map's open-sky grid (binding 5), whether it is in a tree's crown,
+// and the snow's light.
 // With the plain frame then the overcast's parts (overcast.wgsl `relight_base`).
 @group(0) @binding(4) var<storage, read_write> look: array<vec4<f32>>;
 // The open-sky grid's heights, two to a word (the first in the low half),
@@ -128,10 +134,15 @@ fn half_size() -> vec2<u32> {
     return vec2((p.width + 1u) / 2u, (p.height + 1u) / 2u);
 }
 
-// D3D9 depth: d = f/(f-n) (1 - n/z), so z = n / (1 - d) with the far plane
-// far away; the sky (d = 1) lands millions of units away.
+// D3D9 depth: d = f/(f-n) (1 - n/z), so z = n / (1 - d (f-n)/f); taking the
+// far plane as endless put points a few percent too far (35 units at 1000),
+// which the settled snow's heights can't take. The sky and anything cleared
+// (d = 1) land millions of units away.
 fn distance(d: f32) -> f32 {
-    return p.near / max(1.0 - d, 1e-6);
+    if (d >= 1.0) {
+        return p.near * 1e6;
+    }
+    return p.near / max(1.0 - d * (1.0 - p.near / p.far), 1e-6);
 }
 
 // The depth pixel a half-resolution point reads: the top left of its 2x2.
@@ -153,6 +164,37 @@ fn store(id: vec2<u32>, d: f32) {
     }
 }
 
+// A full-resolution pixel's other surface among its samples, for the snow's
+// edges (nv12.wgsl `snow_over`): the distance of the sample farthest from sample
+// 0's, with the share of samples at it in eighths (1-7) in its lowest three
+// bits; 0 where all are one surface.
+fn other_surface(q: vec2<i32>) -> f32 {
+    let n = i32(textureNumSamples(ms));
+    let z0 = distance(textureLoad(ms, q, 0));
+    var far = z0;
+    var gap = 0.0;
+    for (var s = 1; s < n; s++) {
+        let z = distance(textureLoad(ms, q, s));
+        let g = abs(z - z0) / min(z, z0);
+        if (g > gap) {
+            gap = g;
+            far = z;
+        }
+    }
+    if (gap < 0.03) {
+        return 0.0;
+    }
+    var count = 0.0;
+    for (var s = 1; s < n; s++) {
+        let z = distance(textureLoad(ms, q, s));
+        if (abs(z - far) / min(z, far) < 0.03) {
+            count += 1.0;
+        }
+    }
+    let share = u32(clamp(round(count / f32(n) * 8.0), 1.0, 7.0));
+    return bitcast<f32>((bitcast<u32>(far) & ~7u) | share);
+}
+
 @compute @workgroup_size(8, 8)
 fn depth_ms(@builtin(global_invocation_id) id: vec3<u32>) {
     let hs = half_size();
@@ -165,6 +207,11 @@ fn depth_ms(@builtin(global_invocation_id) id: vec3<u32>) {
                 look[pixels_base() + id.y * hs.x + id.x] = vec4(
                     distance(textureLoad(ms, q, 0)), distance(textureLoad(ms, vec2(e.x, q.y), 0)),
                     distance(textureLoad(ms, vec2(q.x, e.y), 0)), distance(textureLoad(ms, e, 0)));
+            }
+            if (p.weather_base != 0u) {
+                let e = block_corner(q);
+                look[other_base() + id.y * hs.x + id.x] = vec4(
+                    other_surface(q), other_surface(vec2(e.x, q.y)), other_surface(vec2(q.x, e.y)), other_surface(e));
             }
         }
         return;
@@ -187,6 +234,9 @@ fn depth_one(@builtin(global_invocation_id) id: vec3<u32>) {
                 look[pixels_base() + id.y * hs.x + id.x] = vec4(
                     distance(textureLoad(one, q, 0)), distance(textureLoad(one, vec2(e.x, q.y), 0)),
                     distance(textureLoad(one, vec2(q.x, e.y), 0)), distance(textureLoad(one, e, 0)));
+            }
+            if (p.weather_base != 0u) {
+                look[other_base() + id.y * hs.x + id.x] = vec4(0.0);
             }
         }
         return;
@@ -224,6 +274,23 @@ fn pixels_base() -> u32 {
     return gap_base() + select(0u, 4u + n, p.gap != 0u);
 }
 
+// With weather, after the per-pixel distances: per point its 2x2 pixels'
+// other surface (`other_surface`), then their settled snow (settled.wgsl
+// `snow_pixels`).
+fn other_base() -> u32 {
+    return pixels_base() + half_size().x * half_size().y;
+}
+
+fn snow_pixels_base() -> u32 {
+    return other_base() + half_size().x * half_size().y;
+}
+
+// A full-resolution pixel's distance (its first sample), kept on the picture.
+fn pixel_distance(q: vec2<i32>) -> f32 {
+    let c = clamp(q, vec2(0), vec2(i32(p.width) - 1, i32(p.height) - 1));
+    return look[pixels_base() + u32(c.y / 2) * half_size().x + u32(c.x / 2)][(c.x & 1) + 2 * (c.y & 1)];
+}
+
 // How far the point `c` (seen at half-resolution point x, y) moved on screen
 // since the frame before, in full-resolution pixels; nothing for a point the
 // camera before couldn't see or a camera the clock didn't tell.
@@ -257,12 +324,15 @@ fn normal_at(x: i32, y: i32, c: vec3<f32>) -> vec3<f32> {
 // The same from the neighbours `k` points away: over a wider patch small
 // bumps (lego studs) don't count.
 fn normal_over(x: i32, y: i32, c: vec3<f32>, k: i32) -> vec3<f32> {
+    let hs = vec2<i32>(half_size());
     let l = view_pos(x - k, y);
     let r = view_pos(x + k, y);
     let u = view_pos(x, y - k);
     let b = view_pos(x, y + k);
-    let dx = select(c - l, r - c, abs(r.z - c.z) < abs(c.z - l.z));
-    let dy = select(c - u, b - c, abs(b.z - c.z) < abs(c.z - u.z));
+    // A neighbour off the picture is the point itself (a zero difference, no
+    // facing: the picture's edges took no snow and its corners no colour).
+    let dx = select(c - l, r - c, x - k < 0 || (x + k < hs.x && abs(r.z - c.z) < abs(c.z - l.z)));
+    let dy = select(c - u, b - c, y - k < 0 || (y + k < hs.y && abs(b.z - c.z) < abs(c.z - u.z)));
     var n = normalize(cross(dx, dy));
     if (dot(n, c) > 0.0) {
         n = -n;
@@ -574,8 +644,8 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
         look[gap_base() + 4u + i] = vec4(screen_motion(c), c.z, 0.0);
     }
     if (p.weather_base != 0u) {
-        // How open the sky is, how much snow lies, and that times its light
-        // (so the recording's upscaling blends both alike).
+        // How open the sky is, whether in a tree's crown, and the snow's
+        // light: the snow itself is worked out per pixel (`snow_pixels`).
         // (w: the game's light there, with the plain frame; 0 not known.)
         var v = vec4(1.0, 0.0, 0.0, 0.0);
         if (!sky) {
@@ -584,11 +654,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             let n = ax.right * normal.x + ax.up * normal.y + ax.forward * normal.z;
             let open = open_sky(at, n, x, y);
             v.x = open.x;
-            // Snow settles over small bumps: it goes by the facing over 8
-            // pixels too, whichever faces up more.
-            let wide = normal_over(x, y, c, 4);
-            let nw = ax.right * wide.x + ax.up * wide.y + ax.forward * wide.z;
-            v.y = snow_cover(at, select(n, nw, nw.z > n.z), v.x, open.y);
+            v.y = open.y;
             var light = vec4(0.0);
             if (p.plain != 0u) {
                 light = overcast(i, x, y, at, n, v.x);
@@ -596,7 +662,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
             if (light.w > 0.5) {
                 v.w = max(dot(light.rgb, LUMA), 1e-4);
             }
-            if (v.y > 0.0) {
+            if (p.snow > 0.0) {
                 // The snow takes the light as the video shows it: the
                 // overcast's, the game's, or where that isn't known (an
                 // edge, out of the plain frame) the open surfaces' average,
@@ -611,7 +677,7 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
                 } else if (p.plain != 0u && kept > 0.0) {
                     lit = mix(kept, dot(grey_sky(kept, n), LUMA), p.overcast * v.x);
                 }
-                v.z = v.y * min(lit, 1.0 / 0.86);
+                v.z = min(lit, 1.0 / 0.86);
             }
         } else if (p.plain != 0u) {
             look[relight_base() + i] = vec4(overcast_sky(x, y), 1.0);

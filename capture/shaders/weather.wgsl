@@ -1,6 +1,6 @@
 // Weather (docs/weather.md), joined after depth.wgsl (its Params, bindings
 // and helpers): how open the sky is over a point from the map's open-sky grid,
-// how much snow lies there and the light the game's picture shows on it.
+// and the light the game's picture shows on settled snow (how much lies: settled.wgsl).
 
 const OPEN: i32 = -32768;
 
@@ -32,6 +32,20 @@ fn crown(x: f32, y: f32) -> vec2<f32> {
         return vec2(1.0, 0.0);
     }
     return vec2(f32(lo), f32(bitcast<i32>(word) >> 16u));
+}
+
+// The highest point of the map's own surfaces (but trees) anywhere in the
+// cell of (x, y); OPEN where there is none.
+fn map_top(x: f32, y: f32) -> i32 {
+    let i = floor((x - p.sky_x0) / p.sky_cell);
+    let j = floor((y - p.sky_y0) / p.sky_cell);
+    if (i < 0.0 || j < 0.0 || i >= f32(p.sky_w) || j >= f32(p.sky_h)) {
+        return OPEN;
+    }
+    let bands = ((p.sky_w + 1u) / 2u) * ((p.sky_h + 1u) / 2u);
+    let c = u32(j) * p.sky_w + u32(i);
+    let word = sky[(p.sky_w * p.sky_h + 1u) / 2u + bands + c / 2u];
+    return bitcast<i32>(select(word << 16u, word, (c & 1u) == 1u)) >> 16u;
 }
 
 // Whether the cover `h` over the map's (x, y) is a tree's leaves (within its crown).
@@ -168,25 +182,6 @@ fn value_noise(q: vec3<f32>) -> f32 {
 
 fn fbm(q: vec3<f32>) -> f32 {
     return value_noise(q) * 0.55 + value_noise(q * 2.03 + 17.0) * 0.3 + value_noise(q * 4.1 + 31.0) * 0.15;
-}
-
-// How much snow covers a surface at `w` facing `n` under `open` sky: on ones
-// facing up (from 0.5 to 0.8 of their up part), in patches by noise at two
-// scales (72 and 10 units) whose threshold falls as the amount rises, flatter
-// surfaces filling first. In a tree's crown (`leaf` 1) on anything not facing
-// down (the facing read off leaf cards is rough), in clumps of the small
-// noise rather than the large. Towards cover the threshold rises, so the snow
-// breaks into thinner patches before it ends, as drifts do, rather than
-// fading evenly into a grey band.
-fn snow_cover(w: vec3<f32>, n: vec3<f32>, open: f32, leaf: f32) -> f32 {
-    let up = max(smoothstep(0.5, 0.8, n.z), leaf * smoothstep(-0.2, 0.6, n.z));
-    if (p.snow <= 0.0 || up * open <= 0.0) {
-        return 0.0;
-    }
-    let small = mix(0.3, 0.8, leaf);
-    let v = (fbm(w / 72.0) * (1.0 - small) + fbm(w / 10.0) * small) * 0.8 + up * 0.2;
-    let edge = 1.05 - p.snow * 0.95 + (1.0 - open) * 0.35;
-    return up * smoothstep(0.0, 0.4, open) * smoothstep(edge - 0.06, edge + 0.06, v);
 }
 
 // The presented frame's brightness at a pixel (linear).

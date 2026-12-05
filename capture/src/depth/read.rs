@@ -213,6 +213,12 @@ impl Depth {
             let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
             d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.gap_base(points) * 16, &bytes);
         }
+        // Where the players stand, for the settled snow to leave them out.
+        if half && look::LOOK.weather.is_some() {
+            let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+            let bytes: Vec<u8> = self.view.players.words().iter().flat_map(|v| v.to_ne_bytes()).collect();
+            d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.players_at(points) * 16, &bytes);
+        }
         // The plain frame's camera and distances, for the frames after to find
         // its colours: the next frame's, one game step later (overcast.wgsl
         // `plain_keep`).
@@ -279,6 +285,12 @@ impl Depth {
             d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[3]);
             d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+            if look::LOOK.weather.is_some() {
+                // The settled snow per pixel, from `look_at`'s points.
+                d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
+                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[5]);
+                d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+            }
         }
         // For a dump the CPU reads the result, for the effects the recording's own pass.
         let host = [vk::MemoryBarrier::default()

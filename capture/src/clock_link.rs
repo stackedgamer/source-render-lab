@@ -19,6 +19,8 @@ pub(crate) struct FrameRoles {
     focus: Option<unsafe extern "C" fn() -> f32>,
     origin: Option<unsafe extern "C" fn(*mut f32)>,
     time: Option<unsafe extern "C" fn() -> f64>,
+    far: Option<unsafe extern "C" fn() -> f32>,
+    players: Option<unsafe extern "C" fn(*mut f32, i32) -> i32>,
 }
 
 pub(crate) static ROLES: LazyLock<Option<FrameRoles>> = LazyLock::new(|| unsafe {
@@ -36,6 +38,8 @@ pub(crate) static ROLES: LazyLock<Option<FrameRoles>> = LazyLock::new(|| unsafe 
     let focus = find_symbol(c"srl_present_focus");
     let origin = find_symbol(c"srl_present_origin");
     let time = find_symbol(c"srl_present_time");
+    let far = find_symbol(c"srl_present_far");
+    let players = find_symbol(c"srl_present_players");
     Some(FrameRoles {
         role: transmute::<*mut c_void, Role>(role),
         skipping: transmute::<*mut c_void, Role>(skipping),
@@ -45,13 +49,16 @@ pub(crate) static ROLES: LazyLock<Option<FrameRoles>> = LazyLock::new(|| unsafe 
         focus: (!focus.is_null()).then(|| transmute::<*mut c_void, Yaw>(focus)),
         origin: (!origin.is_null()).then(|| transmute::<*mut c_void, unsafe extern "C" fn(*mut f32)>(origin)),
         time: (!time.is_null()).then(|| transmute::<*mut c_void, unsafe extern "C" fn() -> f64>(time)),
+        far: (!far.is_null()).then(|| transmute::<*mut c_void, Yaw>(far)),
+        players: (!players.is_null())
+            .then(|| transmute::<*mut c_void, unsafe extern "C" fn(*mut f32, i32) -> i32>(players)),
     })
 });
 
 /// The camera of the frame being presented, right after its role was asked:
 /// the field of view if the clock knows it (`SRL_CLOCK_FOV=1`), the pitch, yaw
 /// and roll, the position, with a camera path the distance to the followed
-/// player, and the game time it shows.
+/// player, the game time it shows, the far plane and where the players stand.
 pub(crate) fn present_view() -> crate::depth::look::View {
     let Some(r) = ROLES.as_ref() else { return Default::default() };
     let Some(f) = r.view else { return Default::default() };
@@ -65,7 +72,24 @@ pub(crate) fn present_view() -> crate::depth::look::View {
         unsafe { o(at.as_mut_ptr()) };
     }
     let time = r.time.map(|t| unsafe { t() }).filter(|t| *t >= 0.0);
-    crate::depth::look::View { fov: (fov > 0.0).then_some(fov), pitch, yaw, roll, origin: at, focus, time }
+    let far = r.far.map(|y| unsafe { y() }).filter(|d| *d > 0.0);
+    let mut players = crate::depth::look::Players::default();
+    if let Some(f) = r.players {
+        let most = crate::depth::look::PLAYERS_MOST;
+        let n = unsafe { f(players.at.as_mut_ptr().cast(), most as i32) };
+        players.n = (n.max(0) as usize).min(most);
+    }
+    crate::depth::look::View {
+        fov: (fov > 0.0).then_some(fov),
+        pitch,
+        yaw,
+        roll,
+        origin: at,
+        focus,
+        time,
+        far,
+        players,
+    }
 }
 
 /// Finds an exported function in any library loaded into the process.

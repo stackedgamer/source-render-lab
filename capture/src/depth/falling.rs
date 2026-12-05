@@ -102,6 +102,8 @@ mod tests {
             origin: [300.0 * t as f32, 0.0, 64.0],
             focus: None,
             time: Some(t),
+            far: None,
+            players: Default::default(),
         }
     }
 

@@ -44,7 +44,7 @@ pub(crate) struct Depth {
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     /// Multisampled depth, single-sampled depth, the followed values, the effects per point.
-    pipes: [vk::Pipeline; 5],
+    pipes: [vk::Pipeline; 6],
     desc_pool: vk::DescriptorPool,
     sets: HashMap<(u64, u64, u64, i32), vk::DescriptorSet>,
     views: HashMap<u64, vk::ImageView>,
@@ -202,6 +202,7 @@ impl Depth {
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/follow.spv")), c"follow")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/look_at.spv")), c"look_at")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/plain_keep.spv")), c"plain_keep")?,
+            pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/snow_pixels.spv")), c"snow_pixels")?,
         ];
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 192 },
