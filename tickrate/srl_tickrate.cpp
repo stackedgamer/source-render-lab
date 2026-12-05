@@ -20,8 +20,9 @@
 // time the shutter is closed with one long frame (see srl_clock.c).
 //
 // With SRL_PLAIN_FRAME=1 that long frame, which the video never blends in, is
-// drawn with mat_fullbright 1: each surface's own colour, unlit, for the
-// capture layer to light snow and relight the scene by (docs/weather.md).
+// drawn plain: each surface's own colour, unlit, for the capture layer to
+// light snow and relight the scene by (docs/weather.md; srl_tickrate_plain.h,
+// else mat_fullbright 1).
 
 #include <ISmmPlugin.h>
 #include <icvar.h>
@@ -250,7 +251,10 @@ static ConVar *g_HostFramerate = nullptr;
 static ConVar *g_Fullbright = nullptr;
 static ConVar *g_DynamicTonemap = nullptr;
 static bool g_Plain = false;
+static bool g_PlainDirect = false;  // drawn by srl_tickrate_plain.h, not mat_fullbright
 static int g_TonemapWas = 1;
+
+#include "srl_tickrate_plain.h"
 
 static void SetPlain(bool plain)
 {
@@ -258,7 +262,10 @@ static void SetPlain(bool plain)
 		return;
 	if (plain)
 		g_TonemapWas = g_DynamicTonemap->GetInt();
-	g_Fullbright->SetValue(plain ? 1 : 0);
+	if (g_PlainDirect)
+		PlainDirectSet(plain);
+	else
+		g_Fullbright->SetValue(plain ? 1 : 0);
 	g_DynamicTonemap->SetValue(plain ? 0 : g_TonemapWas);
 	g_Plain = plain;
 }
@@ -293,10 +300,13 @@ static void HookClockSteps(ISmmAPI *ismm)
 	const char *plain = getenv("SRL_PLAIN_FRAME");
 	if (plain && strcmp(plain, "1") == 0)
 	{
+		g_PlainDirect = PlainDirectFind(ismm->GetEngineFactory());
 		g_Fullbright = g_Cvars->FindVar("mat_fullbright");
 		g_DynamicTonemap = g_Cvars->FindVar("mat_dynamic_tonemapping");
 		META_CONPRINTF("[srl_tickrate] plain frame: %s\n",
-			g_Fullbright && g_DynamicTonemap ? "motion blur's long frame is drawn fullbright" : "mat_fullbright not found, none");
+			!g_Fullbright || !g_DynamicTonemap ? "mat_fullbright not found, none"
+			: g_PlainDirect ? "motion blur's long frame is drawn plain (white lightmaps, models unlit)"
+			: "motion blur's long frame is drawn with mat_fullbright");
 	}
 	set_hook(&SetHostFramerate);
 #ifdef _WIN32
