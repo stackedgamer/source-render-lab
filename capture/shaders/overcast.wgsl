@@ -131,6 +131,71 @@ fn plain_colour(w: vec3<f32>) -> vec4<f32> {
     return vec4(sum / weight, weight / all);
 }
 
+// The light on the surface at `w` facing `n` where the plain frame missed it,
+// borrowed from a point beside it the plain frame saw on the same surface (on
+// its plane, near), lit as this frame shows that point; w 1 if one was found.
+// The plain frame is drawn as the shutter opens: as the camera turns, the
+// later blended frames see past its edge, where the open surfaces' average
+// left sunlit walls gold (a strip along the picture's edge).
+fn borrowed_light(w: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let cam = plain_camera();
+    let t = look[cam + 3u];
+    if (t.z == 0.0) {
+        return vec4(0.0);
+    }
+    let r0 = look[cam];
+    let r1 = look[cam + 1u];
+    let r2 = look[cam + 2u];
+    let eye = vec3(r0.w, r1.w, r2.w);
+    let rel = w - eye;
+    let pz = dot(rel, r2.xyz);
+    if (pz < 8.0) {
+        return vec4(0.0);
+    }
+    let hs = vec2<i32>(half_size());
+    let at = round(vec2(((dot(rel, r0.xyz) / (pz * t.x) + 1.0) * 0.5 * f32(p.width) - 0.5) * 0.5, ((1.0 - dot(rel, r1.xyz) / (pz * t.y)) * 0.5 * f32(p.height) - 0.5) * 0.5));
+    let edge = clamp(at, vec2(0.0), vec2<f32>(hs - 1));
+    // Only past the edge (inside, thin leaves and far points matched their
+    // neighbours by chance: trees and a far temple darkened): the edge's
+    // point there and a few further in.
+    let inward = vec2<i32>(sign(edge - at));
+    if (all(inward == vec2(0))) {
+        return vec4(0.0);
+    }
+    let ax = camera_axes();
+    let me = vec3(p.eye_x, p.eye_y, p.eye_z);
+    let z = dot(w - me, ax.forward);
+    var best = vec4(0.0);
+    var nearest = 0.2 * z + 16.0;
+    for (var k = 0; k < 4; k++) {
+        let q = clamp(vec2<i32>(edge) + inward * (k * k), vec2(0), hs - 1);
+        let s = look[plain_base() + u32(q.y * hs.x + q.x)];
+        if (s.w <= 0.0 || s.w > SKY || dot(s.rgb, LUMA) < 0.015) {
+            continue;
+        }
+        let u = (f32(2 * q.x) + 0.5) / f32(p.width) * 2.0 - 1.0;
+        let v = 1.0 - (f32(2 * q.y) + 0.5) / f32(p.height) * 2.0;
+        let at_map = eye + s.w * (r0.xyz * u * t.x + r1.xyz * v * t.y + r2.xyz);
+        let d = at_map - w;
+        if (abs(dot(d, n)) > 0.02 * z + 2.0 || length(d) >= nearest) {
+            continue;
+        }
+        // Where this frame shows that point: it must be in sight here.
+        let c = at_map - me;
+        let cz = dot(c, ax.forward);
+        if (cz < 8.0) {
+            continue;
+        }
+        let h = vec2<i32>(round(vec2(((dot(c, ax.right) / (cz * p.tan_x) + 1.0) * 0.5 * f32(p.width) - 0.5) * 0.5, ((1.0 - dot(c, ax.up) / (cz * p.tan_y)) * 0.5 * f32(p.height) - 0.5) * 0.5)));
+        if (any(h < vec2(0)) || any(h >= hs) || abs(view_pos(h.x, h.y).z - cz) > 0.03 * cz + 1.0) {
+            continue;
+        }
+        nearest = length(d);
+        best = vec4(min(block_colour(h.x, h.y) / max(s.rgb, vec3(0.02)), vec3(8.0)), 1.0);
+    }
+    return best;
+}
+
 // How much sky is near a sheltered point at `w` facing `n`: six points turned
 // per pixel and frame, 32 to 160 units around it, open or not; under a tree's
 // leaves counts as open (the grey sky comes through a crown, the sun under it
@@ -159,8 +224,9 @@ fn sky_near(w: vec3<f32>, n: vec3<f32>, x: i32, y: i32) -> f32 {
 // brightness), more on surfaces facing up than on walls. Returns the light
 // (rgb) and how far it can be trusted (w, 0-1: not in the plain frame, at an
 // edge or on a near-black material, where the ratio runs wild), and writes
-// the change and how far it is trusted: where the light can't be trusted
-// the open surfaces' average change, at 0.8 of its tint (all of it gave a
+// the change and how far it is trusted: past the plain frame's edge the light
+// of the point it saw beside it (`borrowed_light`); where the light still
+// can't be trusted the open surfaces' average change, at 0.8 of its tint (all of it gave a
 // shaded wall a teal cast, half left doorways' sides gold); the recording
 // prefers trusted neighbours there.
 fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> vec4<f32> {
@@ -176,14 +242,29 @@ fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> ve
     }
     let average = max(dot(kept.rgb, LUMA), 1e-3);
     let fallback = mix(vec3(1.0), average * mix(vec3(1.0), kept.rgb / average, 0.8), reach * p.overcast);
-    if (plain.w == 0.0) {
+    // Per channel and unclamped: a low sun is so orange that any limit on the
+    // light's tint left the walls olive.
+    var light = vec3(0.0);
+    var trust = 0.0;
+    if (plain.w > 0.0) {
+        light = min(block_colour(x, y) / max(plain.rgb, vec3(0.02)), vec3(8.0));
+        trust = smoothstep(0.6, 1.0, plain.w) * smoothstep(0.015, 0.06, dot(plain.rgb, LUMA));
+    }
+    // How far the change below replaces the fallback: all of it with a
+    // neighbour's light, which the recording still trusts less than a point's own.
+    var known = trust;
+    if (trust < 1.0) {
+        let lent = borrowed_light(w, n);
+        if (lent.w > 0.0) {
+            light = mix(lent.rgb, light, trust);
+            known = 1.0;
+            trust = max(trust, 0.7);
+        }
+    }
+    if (known == 0.0) {
         look[relight_base() + i] = vec4(fallback, 0.0);
         return vec4(0.0);
     }
-    // Per channel and unclamped: a low sun is so orange that any limit on the
-    // light's tint left the walls olive.
-    let light = min(block_colour(x, y) / max(plain.rgb, vec3(0.02)), vec3(8.0));
-    let trust = smoothstep(0.6, 1.0, plain.w) * smoothstep(0.015, 0.06, dot(plain.rgb, LUMA));
     var change = vec3(1.0);
     if (p.overcast > 0.0 && kept.w > 0.0) {
         let sky = grey_sky(kept.w, n);
@@ -196,7 +277,7 @@ fn overcast(i: u32, x: i32, y: i32, w: vec3<f32>, n: vec3<f32>, open: f32) -> ve
         change = lit / max(light, vec3(0.02));
         change *= min(1.0, 4.0 / max(max(change.r, change.g), max(change.b, 1e-4)));
     }
-    look[relight_base() + i] = vec4(mix(fallback, change, trust), trust);
+    look[relight_base() + i] = vec4(mix(fallback, change, known), trust);
     return vec4(light, trust);
 }
 
