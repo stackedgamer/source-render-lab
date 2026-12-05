@@ -4,7 +4,7 @@
 # CS:S game folder (our config, Metamod, SourceMod, srl_tickrate, srl_replay),
 # ffmpeg, DXVK for Momentum, the readme, guide and licences. Zips it.
 # --test adds what a test round on a Windows PC needs: the private test steps
-# and brief, the source as committed (the PC has no git), the test's replay,
+# and brief, the source as committed here (the PC has no git), the test's replay,
 # demo and map, and anything named after --with.
 # Usage: SRL_WIN_BUILD=<folder> release/windows-package.sh <out.zip> [--test [--with <path in the project>...]]
 set -eu
@@ -59,7 +59,7 @@ if $test_round; then
     cp release/windows-test.md "$stage/WINDOWS-TEST.md"
     cp release/windows-handover.md "$stage/HANDOVER.md"
     mkdir -p "$stage/source"
-    git archive main | tar -x -C "$stage/source"
+    git archive HEAD | tar -x -C "$stage/source"
     for f in jobs/windows-check.json jobs/windows-camera.json data/run3075.replay data/demos/hyperion.dem css/cstrike/maps/bhop_edibles_v1.bsp; do
         mkdir -p "$stage/$(dirname "$f")"
         cp "$f" "$stage/$f"

@@ -105,6 +105,11 @@ static void PlainHookContext(IMatRenderContext *context)
 			g_PlainReal[i] = (BindLightmapPageFn)table[slot];
 			if (WriteSlot(table + slot, (void *)&PlainBindLightmapPage))
 				g_PlainTables[i] = table;
+			else
+			{
+				META_CONPRINTF("[srl_tickrate] plain frame: can't hook BindLightmapPage (slot %d): the snow's light will be off\n", slot);
+				fprintf(stderr, "[srl_tickrate] plain frame: can't hook BindLightmapPage (slot %d): the snow's light will be off\n", slot);
+			}
 			return;
 		}
 	}

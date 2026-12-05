@@ -303,10 +303,12 @@ static void HookClockSteps(ISmmAPI *ismm)
 		g_PlainDirect = PlainDirectFind(ismm->GetEngineFactory());
 		g_Fullbright = g_Cvars->FindVar("mat_fullbright");
 		g_DynamicTonemap = g_Cvars->FindVar("mat_dynamic_tonemapping");
-		META_CONPRINTF("[srl_tickrate] plain frame: %s\n",
-			!g_Fullbright || !g_DynamicTonemap ? "mat_fullbright not found, none"
+		const char *way = !g_Fullbright || !g_DynamicTonemap ? "mat_fullbright not found, none"
 			: g_PlainDirect ? "motion blur's long frame is drawn plain (white lightmaps, models unlit)"
-			: "motion blur's long frame is drawn with mat_fullbright");
+			: "motion blur's long frame is drawn with mat_fullbright";
+		// Also on stderr, which the render's log keeps (the console's isn't saved).
+		META_CONPRINTF("[srl_tickrate] plain frame: %s\n", way);
+		fprintf(stderr, "[srl_tickrate] plain frame: %s\n", way);
 	}
 	set_hook(&SetHostFramerate);
 #ifdef _WIN32
