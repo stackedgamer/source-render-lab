@@ -206,14 +206,6 @@ fn grey_sky(average: f32, n: vec3<f32>) -> vec3<f32> {
     return vec3(0.96, 1.0, 1.05) * average * (0.6 + 0.4 * n.z) / 0.8;
 }
 
-// The sky (and the 3D skybox's scenery) under the overcast: its colour
-// turned grey at its own brightness, a little cool; the change to it.
-fn overcast_sky(x: i32, y: i32) -> vec3<f32> {
-    let c = max(frame_linear(vec2(2 * x, 2 * y)), vec3(1e-4));
-    let grey = vec3(0.96, 1.0, 1.05) * dot(c, LUMA);
-    return mix(vec3(1.0), grey / c, p.overcast);
-}
-
 // In `follow`, over a 32x32 grid: the open surfaces' average light and
 // change (from the frame before's points), followed over ~1 s.
 fn overcast_sums(li: u32) -> vec4<f32> {

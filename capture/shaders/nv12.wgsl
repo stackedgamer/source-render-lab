@@ -323,8 +323,18 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     }
     if ((p.look & 2048u) != 0u) {
         // The overcast: the light changed to a grey sky's on open surfaces
-        // (after the weather's points and the scene's brightness).
-        o *= up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, 1u).rgb;
+        // (after the weather's points and the scene's brightness). The sky and
+        // the 3D skybox's scenery, all at one distance, go grey by each pixel's
+        // own colour (their points carry the amount, depth.wgsl): a point's
+        // change spread over its 2x2 pixels drew orange lines where a cloud or
+        // a skybox building met a teal sky.
+        let change = up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, 1u);
+        let b = pixel_block(x, y);
+        if (look[p.pixels_base + b.x][b.y] > SKY_Z) {
+            o = mix(o, vec3(0.96, 1.0, 1.05) * dot(o, vec3(0.2126, 0.7152, 0.0722)), change.x);
+        } else {
+            o *= change.rgb;
+        }
     }
     if ((p.look & 1024u) != 0u) {
         // Settled snow over the surface, lit as the video lights it there.

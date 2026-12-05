@@ -684,7 +684,8 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
                 v.z = min(lit, 1.0 / 0.86);
             }
         } else if (p.plain != 0u) {
-            look[relight_base() + i] = vec4(overcast_sky(x, y), 1.0);
+            // The sky: the overcast's amount; each pixel goes grey by its own colour (nv12.wgsl `apply_look`).
+            look[relight_base() + i] = vec4(vec3(p.overcast), 1.0);
         }
         look[p.weather_base + i] = v;
     }
