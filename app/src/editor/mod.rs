@@ -13,6 +13,7 @@ mod playback;
 mod projects;
 mod sound_card;
 mod sound_out;
+mod test_input;
 mod test_steps;
 mod timeline;
 mod viewer_pick;

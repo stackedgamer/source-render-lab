@@ -1,5 +1,7 @@
 // The editor's picture: the timeline at the playhead, at the project's shape.
-// Drag a clip (text or a picture) to move it; the selected one is outlined.
+// Drag a clip (text or a picture) to move it: Shift keeps it straight, it
+// catches on the picture's edges and middle (not with Ctrl). Ctrl+wheel resizes
+// the selected one, which is outlined.
 import { Theme, KeyFocus } from "../widgets.slint";
 import { EditorState } from "state.slint";
 
@@ -26,33 +28,54 @@ export component Viewer inherits Rectangle {
             border-width: 1px;
             border-color: Theme.accent.with-alpha(0.9);
         }
+        // The lines a dragged clip caught on.
+        if EditorState.guide-x >= 0: Rectangle {
+            x: Math.clamp(EditorState.guide-x * parent.width - 0.5px, 0, parent.width - 1px);
+            width: 1px;
+            background: Theme.accent;
+        }
+        if EditorState.guide-y >= 0: Rectangle {
+            y: Math.clamp(EditorState.guide-y * parent.height - 0.5px, 0, parent.height - 1px);
+            height: 1px;
+            background: Theme.accent;
+        }
         pick := TouchArea {
             property <length> press-x;
             property <length> press-y;
-            property <bool> moving;
+            property <bool> moving: EditorState.viewer-moving;
+            property <length> reach: 8px;
+            function drag(shift: bool, control: bool, done: bool) {
+                EditorState.viewer-drag((self.mouse-x - self.press-x) / self.width, (self.mouse-y - self.press-y) / self.height,
+                    shift, !control, self.reach / self.width, self.reach / self.height, done);
+            }
             property <bool> over-sel: EditorState.sel-box.length == 4
                 && self.mouse-x >= EditorState.sel-box[0] * self.width && self.mouse-x <= EditorState.sel-box[2] * self.width
                 && self.mouse-y >= EditorState.sel-box[1] * self.height && self.mouse-y <= EditorState.sel-box[3] * self.height;
             mouse-cursor: self.moving ? MouseCursor.grabbing : self.over-sel ? MouseCursor.move : MouseCursor.default;
             pointer-event(e) => {
+                // Moves come here rather than to `moved` for the keys held (and carry no button).
+                if e.kind == PointerEventKind.move && self.pressed
+                    && (self.moving || Math.abs(self.mouse-x - self.press-x) > 3px || Math.abs(self.mouse-y - self.press-y) > 3px) {
+                    EditorState.viewer-moving = true;
+                    self.drag(e.modifiers.shift, e.modifiers.control, false);
+                }
                 if e.button != PointerEventButton.left { return; }
                 if e.kind == PointerEventKind.down {
                     KeyFocus.back += 1;
                     self.press-x = self.mouse-x;
                     self.press-y = self.mouse-y;
-                    self.moving = false;
+                    EditorState.viewer-moving = false;
                     EditorState.viewer-press(self.mouse-x / self.width, self.mouse-y / self.height);
                 }
                 if e.kind == PointerEventKind.up && self.moving {
-                    self.moving = false;
-                    EditorState.viewer-drag((self.mouse-x - self.press-x) / self.width, (self.mouse-y - self.press-y) / self.height, true);
+                    EditorState.viewer-moving = false;
+                    self.drag(e.modifiers.shift, e.modifiers.control, true);
                 }
             }
-            moved => {
-                if self.pressed && (self.moving || Math.abs(self.mouse-x - self.press-x) > 3px || Math.abs(self.mouse-y - self.press-y) > 3px) {
-                    self.moving = true;
-                    EditorState.viewer-drag((self.mouse-x - self.press-x) / self.width, (self.mouse-y - self.press-y) / self.height, false);
-                }
+            scroll-event(e) => {
+                if !e.modifiers.control || EditorState.sel-box.length != 4 { return reject; }
+                EditorState.viewer-resize(e.delta-y > 0);
+                accept
             }
         }
         // Effects switched off: say so on the picture, so it's never mistaken for the export.

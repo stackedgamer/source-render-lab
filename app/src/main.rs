@@ -8,6 +8,7 @@
 
 mod ask;
 mod colour_page;
+mod drag_snap;
 mod editor;
 mod file_drop;
 mod launch;
@@ -16,6 +17,7 @@ mod look_custom;
 mod maps;
 mod momentum;
 mod out_folder;
+mod overlay_drag;
 mod overlays;
 mod overview;
 mod player_models;
@@ -76,6 +78,7 @@ fn main() -> Result<(), slint::PlatformError> {
     overview::wire(&ui);
     settings::wire(&ui);
     overlays::wire(&ui);
+    overlay_drag::wire(&ui);
     look_custom::wire(&ui);
     colour_page::wire(&ui);
     player_models::wire(&ui);
