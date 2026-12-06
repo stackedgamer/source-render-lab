@@ -130,7 +130,7 @@ fn pixel_decor(q: vec2<i32>, ax: Axes) -> f32 {
     }
     let unit = 2.0 * p.tan_x * z / f32(p.width);
     var out = vec4(0.0);
-    let top = map_top(at.x, at.y);
+    let top = map_top_near(at.x, at.y);
     // Under an edge: the facing costs depth reads, so only near a top.
     // Leaves only in a crown's band: everywhere else the test's broken depth
     // is just an edge, and bulbs hang right under one (they blinked out as the view turned).

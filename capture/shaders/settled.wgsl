@@ -118,7 +118,7 @@ fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
     // The facing costs depth reads: worked out only where snow can lie.
     let facing_reach = clamp(i32(round(3.0 / unit)), 1, 8);
     var cover = 0.0;
-    let top = map_top(at.x, at.y);
+    let top = map_top_near(at.x, at.y);
     let on_map = top != OPEN && at.z <= f32(top) + soft;
     if (on_map) {
         let cell = p.sky_cell;
