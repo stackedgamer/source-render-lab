@@ -5,7 +5,8 @@
 // differ, measured on the replays (docs/momentum-mtv.md): tick
 // properties and some game times (the knife's smack, a grenade's timers, a
 // dissolve's start) carry one more bit, model indexes are 32-bit hashes, the
-// timer's run time is 72 bits, the view model's sequence 16.
+// timer's run time is 72 bits, the view model's sequence 16, a coordinate's
+// whole part 16.
 
 /// A property's encoding.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,6 +15,10 @@ pub enum Width {
     Bits(u8),
     /// A 9-bit byte count, then the bytes.
     Text,
+    /// Three of Source's bit coordinates, each two flags (whole part,
+    /// fraction), then if either a sign, the whole part (16 bits, not
+    /// Source's 14) and the fraction (5).
+    Coords,
     /// Written by element: each recorded element names its number. A
     /// UtlVector's element 0 is its length (`length` bits), the rest items;
     /// a fixed array (`length` 0) has only items.
@@ -35,10 +40,13 @@ const fn elements(length: u8, item: u8) -> Width {
 pub fn width(class: &str, prop: &str) -> Option<Width> {
     use Width::Bits as B;
     let player = class == "CMomentumPlayer";
+    // A spinning brush (func_rotating) sends its own origin and angles.
+    let rotating = class == "CFuncRotating";
     Some(match prop {
         // The player's position is two plain floats and one; other entities'
         // are cell coordinates (5 + 5 bits a component).
         "m_vecOrigin" if player => B(64),
+        "m_vecOrigin" if rotating => Width::Coords,
         "m_vecOrigin" => B(30),
         "m_vecOrigin[2]" => B(32),
         "m_angRotation" if explosive(class) => B(18),
@@ -74,6 +82,7 @@ pub fn width(class: &str, prop: &str) -> Option<Width> {
         | "m_nSegmentsCount"
         | "m_nSegmentCheckpointsCount" => B(8),
         "m_vecViewOffset[2]" | "m_nSkin" => B(10),
+        "m_angRotation[0]" | "m_angRotation[1]" | "m_angRotation[2]" if rotating => B(13),
         "m_fFlags" | "m_angEyeAngles[0]" | "m_angEyeAngles[1]" => B(11),
         "m_cellX" | "m_cellY" | "m_cellZ" => B(12),
         "m_fEffects" => B(15),

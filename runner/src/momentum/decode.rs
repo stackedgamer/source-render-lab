@@ -86,6 +86,12 @@ fn entity(class: &Class, e: u64, b: &mut Bits, f: &mut Frame) -> Result<(), Stri
         let bits = match (w, element) {
             (Width::Bits(n), _) => n as usize,
             (Width::Text, _) => 8 * b.bits(9) as usize,
+            (Width::Coords, _) => {
+                for _ in 0..3 {
+                    coord(b);
+                }
+                continue;
+            }
             (Width::Elements { length, .. }, Some(0)) if length > 0 => length as usize,
             (Width::Elements { item, .. }, _) => item as usize,
         };
@@ -105,6 +111,14 @@ fn entity(class: &Class, e: u64, b: &mut Bits, f: &mut Frame) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// Skips one bit coordinate (`Width::Coords`).
+fn coord(b: &mut Bits) {
+    let (whole, fraction) = (b.bit(), b.bit());
+    if whole || fraction {
+        b.pos += 1 + if whole { 16 } else { 0 } + if fraction { 5 } else { 0 };
+    }
 }
 
 #[cfg(test)]
