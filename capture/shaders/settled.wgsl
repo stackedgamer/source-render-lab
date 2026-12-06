@@ -241,10 +241,18 @@ fn in_player(at: vec3<f32>) -> bool {
         let feet = look[p.players_base + 1u + k].xyz;
         let d = at - feet;
         if (dot(d.xy, d.xy) < PLAYER_RADIUS * PLAYER_RADIUS && d.z > 1.0 && d.z < PLAYER_HEIGHT) {
-            let i = i32(floor((at.x - p.sky_x0) / p.sky_cell));
-            let j = i32(floor((at.y - p.sky_y0) / p.sky_cell));
-            let ground = plane_at(i, j, at.x, at.y);
-            return ground.w == 0.0 || at.z > ground.x + 1.5;
+            // The top surface there, or a unit and a half either side: a
+            // block's side on the cells' boundary read the ground outside
+            // and counted as the player beside it (`map_top_near`).
+            var ground = -1.0e9;
+            for (var m = 0; m < 5; m++) {
+                let d = select(select(vec2(0.0, 1.5), vec2(1.5, 0.0), m < 3) * select(-1.0, 1.0, m % 2 == 0), vec2(0.0), m == 0);
+                let g = plane_at(i32(floor((at.x + d.x - p.sky_x0) / p.sky_cell)), i32(floor((at.y + d.y - p.sky_y0) / p.sky_cell)), at.x, at.y);
+                if (g.w != 0.0) {
+                    ground = max(ground, g.x);
+                }
+            }
+            return at.z > ground + 1.5;
         }
     }
     return false;
