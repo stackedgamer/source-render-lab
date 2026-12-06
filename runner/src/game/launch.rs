@@ -160,10 +160,12 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
         ));
     }
     if !crate::game::install::steam_running() {
-        return Err(RenderError::new(
-            Kind::Game,
-            "Steam isn't running; start it first (steam -silent starts it without a window)",
-        ));
+        let how = if cfg!(windows) {
+            "Steam isn't running: start Steam and sign in, then render again"
+        } else {
+            "Steam isn't running; start it first (steam -silent starts it without a window)"
+        };
+        return Err(RenderError::new(Kind::Game, how));
     }
     if crate::game::elevation::elevated() {
         return Err(RenderError::new(Kind::Game, crate::game::elevation::REFUSAL));

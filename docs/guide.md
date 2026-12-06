@@ -88,7 +88,7 @@ For many videos, or scripts: a job file lists videos and their settings ([jobs/e
 Each render writes `<video>.render.log` beside the video: the first place to look when something goes wrong.
 
 ## When something goes wrong
-- **"Steam isn't running":** start Steam first.
+- **"Steam isn't running":** start Steam and sign in, then render again.
 - **"A game is already running":** close the game. A render needs its own copy.
 - **"Can't find <game>":** set `CSS_DIR` (or the game's variable) to the game's folder.
 - **A missing map:** click the download on the queue row, or put the `.bsp` in the game folder's `maps` folder.

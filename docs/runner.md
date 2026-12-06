@@ -40,7 +40,7 @@ How renders are started: the job file, the settings, what comes out, and the eve
 
 ## Gotchas
 - `out/` may be a link to another drive; if the drive isn't there a render stops at once.
-- Steam must be running (checked first; Linux: `~/.steam/steam.pid`). The encoder test (1.4 s) runs once per program and bit depth.
-- Windows: type-checked from Linux (`./check.sh`) but never built or run there (`windows.md`).
+- Steam must be running (checked first: `~/.steam/steam.pid`; Windows: `steam.exe`). The encoder test (1.4 s) runs once per program and bit depth.
+- Windows: type-checked from Linux (`./check.sh`); builds and tests: `windows.md`.
 
 **Decisions:** `0009-job-file-json`, `0013-one-launch-per-job`, `0014-runner-to-rust`, `0016-overlays`.

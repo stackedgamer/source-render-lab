@@ -133,11 +133,15 @@ fn pids_of(exe: &str) -> Vec<u32> {
 
 /// Whether the Steam client runs: the game needs it (without it the bot
 /// never joins and the render fails half a minute later with no clue why).
-/// Linux: the pid Steam writes to ~/.steam/steam.pid is alive. Windows isn't
-/// checked.
+/// Linux: the pid Steam writes to ~/.steam/steam.pid is alive. Windows: a
+/// steam.exe runs (the game itself only shows "Steam must be running"); if
+/// tasklist can't run at all, the render goes ahead rather than refusing.
 pub fn steam_running() -> bool {
     if cfg!(windows) {
-        return true;
+        let listed =
+            crate::child::command("tasklist").args(["/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"]).output();
+        return listed
+            .map_or(true, |o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("\"steam.exe\""));
     }
     let Some(home) = std::env::var_os("HOME") else { return true };
     let pid = std::fs::read_to_string(Path::new(&home).join(".steam").join("steam.pid")).unwrap_or_default();
