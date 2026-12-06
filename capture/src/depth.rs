@@ -1,8 +1,12 @@
-// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light; gap.rs: the camera's motion for motion blur's gap fill); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
+// The game's depth (docs/capture.md): finds the scene's depth buffer (track.rs), copies it before anything clears it (snapshot.rs), reads it at each present (read.rs) and works out the effects from it (look.rs: ambient occlusion, depth of field, haze, light shafts, bounced light, weather; gap.rs: the camera's motion for motion blur's gap fill; falling.rs: falling snow and rain's camera; open_sky.rs: where weather can fall); SRL_CAPTURE_DEPTH_DUMP saves it and the frame as pictures, SRL_CAPTURE_DEPTH_COST times the read on every present.
 
+mod falling;
 pub(crate) mod gap;
 pub(crate) mod look;
-mod read;
+pub(crate) mod open_sky;
+mod params;
+mod plain;
+pub(crate) mod read;
 mod snapshot;
 pub(crate) mod track;
 
@@ -39,8 +43,8 @@ pub(crate) struct Depth {
     pool: vk::CommandPool,
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
-    /// Multisampled depth, single-sampled depth, the followed values, the effects per point.
-    pipes: [vk::Pipeline; 4],
+    /// Multisampled depth, single-sampled depth, the followed values, the effects per point, the plain frame kept, settled snow.
+    pipes: [vk::Pipeline; 6],
     desc_pool: vk::DescriptorPool,
     sets: HashMap<(u64, u64, u64, i32), vk::DescriptorSet>,
     views: HashMap<u64, vk::ImageView>,
@@ -54,11 +58,25 @@ pub(crate) struct Depth {
     look: Option<(vk::Buffer, vk::DeviceMemory)>,
     look_zeroed: bool,
     look_frames: u64,
+    /// The effects' reads since the recording started (weather building up over it).
+    recorded_reads: u64,
+    /// A plain frame was kept; its camera goes with the next read (read.rs).
+    plain_camera_due: bool,
+    /// This video frame's settled snow is kept for its other blended frames (settled.wgsl `kept_snow`).
+    snow_kept: bool,
+    /// The present being read is part of the recording or the viewfinder's (`on_present`).
+    recorded: bool,
+    /// The map's open-sky grid (open_sky.rs), with weather on.
+    sky: Option<(vk::Buffer, vk::DeviceMemory)>,
     /// The present being read: its camera, and whether its view reads linear;
     /// the camera of the present before it (the gap fill's motion), and of the last seen.
     view: look::View,
     before: Option<look::View>,
     last: Option<look::View>,
+    /// The present's place in the shutter's blended frames (None: unknown),
+    /// and falling snow and rain's clock (falling.rs).
+    phase: Option<u64>,
+    fall: falling::FallClock,
     srgb: bool,
     dump: Vec<u64>,
     cost: bool,
@@ -103,6 +121,38 @@ unsafe fn buffer(dd: &DeviceData, size: u64, host: bool) -> Result<(vk::Buffer, 
     Ok((buf, mem))
 }
 
+/// A buffer holding `words`, written once from the CPU: on the card where it can
+/// be written directly (most cards have such memory), else in shared memory.
+unsafe fn filled_buffer(dd: &DeviceData, words: &[u32]) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
+    let d = &dd.d;
+    let size = (4 * words.len()).max(4) as u64;
+    let buf = d
+        .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(vk::BufferUsageFlags::STORAGE_BUFFER), None)
+        .map_err(err)?;
+    let req = d.get_buffer_memory_requirements(buf);
+    let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+    let props = &dd.mem_props;
+    let fits = |want: vk::MemoryPropertyFlags| {
+        (0..props.memory_type_count).find(|&i| {
+            let t = props.memory_types[i as usize];
+            req.memory_type_bits & (1 << i) != 0
+                && t.property_flags.contains(want)
+                && props.memory_heaps[t.heap_index as usize].size >= 4 * req.size
+        })
+    };
+    let index = fits(host | vk::MemoryPropertyFlags::DEVICE_LOCAL)
+        .or_else(|| fits(host))
+        .ok_or("no memory for the open sky")?;
+    let mem = d
+        .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(req.size).memory_type_index(index), None)
+        .map_err(err)?;
+    d.bind_buffer_memory(buf, mem, 0).map_err(err)?;
+    let at = d.map_memory(mem, 0, vk::WHOLE_SIZE, vk::MemoryMapFlags::empty()).map_err(err)? as *mut u32;
+    std::ptr::copy_nonoverlapping(words.as_ptr(), at, words.len());
+    d.unmap_memory(mem);
+    Ok((buf, mem))
+}
+
 impl Depth {
     unsafe fn create(dd: &DeviceData, family: u32, window: vk::Extent2D) -> Result<Self, String> {
         let d = &dd.d;
@@ -119,12 +169,13 @@ impl Depth {
             binding(2, vk::DescriptorType::STORAGE_BUFFER),
             binding(3, vk::DescriptorType::SAMPLED_IMAGE),
             binding(4, vk::DescriptorType::STORAGE_BUFFER),
+            binding(5, vk::DescriptorType::STORAGE_BUFFER),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
             .map_err(err)?;
         let push =
-            [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::COMPUTE).size(look::PARAMS_SIZE)];
+            [vk::PushConstantRange::default().stage_flags(vk::ShaderStageFlags::COMPUTE).size(params::PARAMS_SIZE)];
         let layout = d
             .create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -154,10 +205,12 @@ impl Depth {
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/depth_one.spv")), c"depth_one")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/follow.spv")), c"follow")?,
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/look_at.spv")), c"look_at")?,
+            pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/plain_keep.spv")), c"plain_keep")?,
+            pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/snow_pixels.spv")), c"snow_pixels")?,
         ];
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 192 },
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 128 },
+            vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 192 },
         ];
         let desc_pool = d
             .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(64).pool_sizes(&sizes), None)
@@ -192,6 +245,10 @@ impl Depth {
         } else {
             None
         };
+        let sky = match open_sky::OPEN_SKY.as_ref().filter(|_| look::LOOK.weather.is_some()) {
+            Some(s) => Some(filled_buffer(dd, &s.words)?),
+            None => None,
+        };
         log!("depth: dumps at presents {dump:?}, timing every read: {cost}");
         Ok(Depth {
             pool,
@@ -208,6 +265,13 @@ impl Depth {
             look,
             look_zeroed: false,
             look_frames: 0,
+            recorded_reads: 0,
+            plain_camera_due: false,
+            snow_kept: false,
+            recorded: true,
+            phase: None,
+            fall: Default::default(),
+            sky,
             view: look::View::default(),
             before: None,
             last: None,
@@ -278,7 +342,7 @@ impl Depth {
         for (_, f, _) in &self.ring {
             d.destroy_fence(*f, None);
         }
-        for (b, m) in self.gpu.into_iter().chain(self.look).chain(self.host.map(|(b, m, _)| (b, m))) {
+        for (b, m) in self.gpu.into_iter().chain(self.look).chain(self.sky).chain(self.host.map(|(b, m, _)| (b, m))) {
             d.destroy_buffer(b, None);
             d.free_memory(m, None);
         }
@@ -296,14 +360,23 @@ impl Depth {
 /// Called at every present before the recording's own work: picks the scene's
 /// depth image and reads it if asked. Returns whether ambient occlusion was
 /// worked out for this frame, for the recording to apply; only for frames the
-/// video `uses`.
+/// video `uses`. A `plain` frame (srl_tickrate's, never blended in) is kept
+/// for the overcast and the snow's light (overcast.wgsl). `phase`: its place
+/// in the shutter (falling rain's camera). `recorded`: the frame is part of
+/// the recording (or the viewfinder's); before it, in the run up to the
+/// clip, nothing is worked out that only the video's frames need (settled
+/// snow, falling snow and rain), only what follows over time.
+#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn on_present(
     dd: &DeviceData,
     st: &mut DeviceState,
     queue: vk::Queue,
     pi: &vk::PresentInfoKHR,
     uses: bool,
+    plain: bool,
     view: look::View,
+    phase: Option<u64>,
+    recorded: bool,
 ) -> Result<bool, String> {
     if pi.swapchain_count == 0 {
         return Ok(false);
@@ -350,7 +423,8 @@ pub(crate) unsafe fn on_present(
         log!("depth passes before present {}: {seq}", probe.presents);
     }
     let effects = probe.look.is_some() && uses;
-    if !dump && !effects && !(probe.cost && started) {
+    let plain = plain && probe.look.is_some() && look::LOOK.plain_room();
+    if !dump && !effects && !plain && !(probe.cost && started) {
         return Ok(false);
     }
     let index = *pi.p_image_indices as usize;
@@ -362,12 +436,18 @@ pub(crate) unsafe fn on_present(
     let img = snapshot_depth().unwrap_or(img);
     let probe = st.depth.as_mut().unwrap();
     probe.view = view;
+    probe.phase = phase;
+    probe.recorded = recorded;
     probe.srgb = srgb;
     if effects || probe.cost {
-        probe.read(dd, queue, &img, frame, false)?;
+        probe.read(dd, queue, &img, frame, read::Read::Effects)?;
+        probe.recorded_reads += started as u64;
+    }
+    if plain {
+        probe.read(dd, queue, &img, frame, read::Read::Plain)?;
     }
     if dump {
-        probe.read(dd, queue, &img, frame, true)?;
+        probe.read(dd, queue, &img, frame, read::Read::Dump)?;
     }
     Ok(effects)
 }
@@ -376,5 +456,10 @@ impl Depth {
     /// The buffer the effects are written to, if any is on.
     pub(crate) fn look_buffer(&self) -> Option<vk::Buffer> {
         self.look.map(|(b, _)| b)
+    }
+
+    /// The open-sky grid, with weather on.
+    pub(crate) fn sky_buffer(&self) -> Option<vk::Buffer> {
+        self.sky.map(|(b, _)| b)
     }
 }

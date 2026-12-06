@@ -154,6 +154,7 @@ pub fn render_logged(
     output: &Path,
 ) -> (Result<Rendered, RenderError>, Option<PathBuf>) {
     let game_log = s.lab.out_dir().join("render.log");
+    let settings = &settings.for_render();
     let started = std::time::SystemTime::now();
     s.start_job(n, plan.seconds());
     let rendered = catch_unwind(AssertUnwindSafe(|| plan.render(s, settings, &game_log))).unwrap_or_else(|panic| {

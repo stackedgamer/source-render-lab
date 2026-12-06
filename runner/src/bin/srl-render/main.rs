@@ -37,6 +37,8 @@ srl-render: renders SourceJump and Momentum replays and Source game demos (CS:S,
   srl-render mix-steps --fit <steps> <wav with the steps played in the game> <map.bsp>
   srl-render overlay-still <out.png> <width> <height> <overlays JSON>
       the overlays at the app preview's sample moment (transparent PNG)
+  srl-render open-sky <map> [picture.png]
+      where the sky is open over a CS:S map (docs/weather.md), made or from the cache; as a picture
 
 Steam must be running. One game at a time. Ctrl+C closes the game first.";
 
@@ -142,6 +144,7 @@ fn main() -> ExitCode {
         "upgrade-replay" => tools::upgrade_replay(rest),
         "mix-steps" => tools::mix_steps(rest),
         "overlay-still" => tools::overlay_still(rest),
+        "open-sky" => tools::open_sky(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}\n\nSettings (in a job file's \"defaults\" or a job):");
             for (name, help) in all_settings() {

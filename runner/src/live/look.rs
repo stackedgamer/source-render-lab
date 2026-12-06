@@ -15,7 +15,8 @@ pub(super) fn file(s: &Session, game: &'static Profile) -> PathBuf {
 }
 
 /// The variables the game starts with for the look: all effects' room (the
-/// map's sun even with no light shafts yet, so they can be turned on), the
+/// map's sun even with no light shafts yet, and its open-sky grid even with no
+/// weather, so they can be turned on), the
 /// clock's field of view, the file, and the settings' own values.
 pub(super) fn start_env(
     s: &Session,
@@ -34,6 +35,9 @@ pub(super) fn start_env(
     let _ = crate::game::launch::look_env(s, game, map, settings, |k, v| {
         e.insert(k.into(), v);
     });
+    if !e.contains_key("SRL_CAPTURE_OPEN_SKY") {
+        crate::game::launch::open_sky_env(s, game, map, |k, v| _ = e.insert(k.into(), v));
+    }
     let path = file(s, game);
     if write(s, game, map, &settings.look).is_ok() {
         e.insert("SRL_CAPTURE_LOOK_FILE".into(), path.display().to_string());

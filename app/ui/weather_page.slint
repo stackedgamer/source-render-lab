@@ -1,0 +1,152 @@
+// Look's Weather page (page 15): snow lying on surfaces open to the sky, an overcast sky, falling snow or rain and Christmas lights, drawn by the capture layer from the game's depth, the map's open-sky grid and the game's plain frame (docs/weather.md). One field bit (42) covers all of it.
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Toggle, Slider, SettingRow, Seg } from "widgets.slint";
+import { AppState } from "state.slint";
+
+component Value inherits Text {
+    width: 40px;
+    font-size: 12.5px;
+    color: Theme.muted;
+    vertical-alignment: center;
+    horizontal-alignment: right;
+}
+
+export component WeatherPage inherits ScrollView {
+    VerticalLayout {
+        alignment: start;
+        padding-top: 10px;
+        padding-bottom: 20px;
+        padding-left: 6px;
+        padding-right: 22px;
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-bottom: 6px;
+            spacing: 10px;
+            Rectangle {
+                width: back.preferred-width + 16px;
+                height: 30px;
+                border-radius: 7px;
+                background: back-touch.has-hover ? Theme.panel-2 : transparent;
+                back := Text { text: "‹ Look"; font-size: 13px; color: Theme.muted; }
+                back-touch := TouchArea { mouse-cursor: pointer; clicked => { AppState.page = 0; } }
+            }
+            Text { text: "Weather"; font-size: 15px; font-weight: 650; vertical-alignment: center; horizontal-stretch: 1; }
+            Toggle {
+                y: (parent.height - self.height) / 2;
+                on: AppState.settings.weather;
+                toggled => { AppState.settings.weather = !AppState.settings.weather; AppState.edited(); }
+            }
+        }
+        HorizontalLayout {
+            padding-left: 13px;
+            padding-bottom: 8px;
+            Text {
+                text: "Snow lies on the ground and on top of things where the sky is open; none under roofs or indoors. Overcast swaps the sun's light and shadows for a grey sky's. Snow or rain can fall where the sky is open. Christmas lights hang under roofs' and walls' edges. Snow and falling weather show in the video and the open game, overcast and lights in the video only; none in the preview here. Renders take longer.";
+                font-size: 12px;
+                color: Theme.faint;
+                wrap: word-wrap;
+            }
+        }
+        // Greyed while off; still adjustable, for when it's switched on.
+        VerticalLayout {
+            opacity: AppState.settings.weather ? 1 : 0.45;
+            animate opacity { duration: 250ms; }
+            SettingRow {
+                label: "Snow";
+                help: AppState.settings.snow-build ? "How much by the end" : "How much lies";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 1; step: 0.05;
+                    value: AppState.settings.snow;
+                    changed(v) => { AppState.settings.snow = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.snow * 100) + "%"; }
+            }
+            SettingRow {
+                label: "Build up";
+                help: AppState.settings.snow-build ? "Snowier through the video" : "The same all through";
+                Toggle {
+                    y: (Theme.row-h - self.height) / 2;
+                    on: AppState.settings.snow-build;
+                    toggled => { AppState.settings.snow-build = !AppState.settings.snow-build; AppState.edited(); }
+                }
+            }
+            if AppState.settings.snow-build: SettingRow {
+                label: "From";
+                help: "How much at the start";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 1; step: 0.05;
+                    value: AppState.settings.snow-from;
+                    changed(v) => { AppState.settings.snow-from = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.snow-from * 100) + "%"; }
+            }
+            SettingRow {
+                label: "Overcast";
+                help: AppState.settings.overcast > 0 ? "Grey sky, no sun (video only)" : "The map's own sun";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 1; step: 0.05;
+                    value: AppState.settings.overcast;
+                    changed(v) => { AppState.settings.overcast = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.overcast * 100) + "%"; }
+            }
+            SettingRow {
+                label: "Christmas lights";
+                help: AppState.settings.lights > 0 ? "Strings under roofs' edges (video only)" : "None";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 1; step: 0.05;
+                    value: AppState.settings.lights;
+                    changed(v) => { AppState.settings.lights = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.lights * 100) + "%"; }
+            }
+            SettingRow {
+                label: "Falling";
+                help: AppState.settings.falling == 2 ? "Rain, crisp streaks" : AppState.settings.falling == 1 ? "Snowflakes" : "Nothing falls";
+                Seg {
+                    y: (Theme.row-h - self.height) / 2;
+                    options: ["None", "Snow", "Rain"];
+                    current: AppState.settings.falling;
+                    picked(i) => { AppState.settings.falling = i; AppState.edited(); }
+                }
+            }
+            if AppState.settings.falling > 0: SettingRow {
+                label: "Amount";
+                help: "How many fall";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0.25; maximum: 3; step: 0.25;
+                    value: AppState.settings.falling-amount;
+                    changed(v) => { AppState.settings.falling-amount = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.falling-amount * 100) + "%"; }
+            }
+            if AppState.settings.falling > 0: SettingRow {
+                label: "Wind";
+                help: AppState.settings.wind > 0 ? "Blowing them sideways" : "Straight down";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 200; step: 10;
+                    value: AppState.settings.wind;
+                    changed(v) => { AppState.settings.wind = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.wind) + ""; }
+            }
+            if AppState.settings.falling > 0 && AppState.settings.wind > 0: SettingRow {
+                label: "Direction";
+                help: "Which way it blows, round the map";
+                Slider {
+                    y: (Theme.row-h - self.height) / 2;
+                    minimum: 0; maximum: 345; step: 15;
+                    value: AppState.settings.wind-dir;
+                    changed(v) => { AppState.settings.wind-dir = v; AppState.edited(); }
+                }
+                Value { text: Math.round(AppState.settings.wind-dir) + "°"; }
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-// srl-render's tools: what a demo holds, and mixing or measuring footsteps.
+// srl-render's tools: what a demo holds, mixing or measuring footsteps, overlay stills, a map's open sky.
 
 use srl_runner::demo::header::{commands, read_header, views};
 use srl_runner::overlay::paint::{still, SAMPLE};
@@ -230,5 +230,45 @@ pub fn upgrade_replay(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => fail(format!("upgrade-replay: {e}")),
+    }
+}
+
+/// srl-render open-sky <map> [picture.png]: the map's open-sky file made (or found in the cache), and as a picture
+/// (north up, lighter = higher shelter, black = open sky, green = a tree's crown).
+pub fn open_sky(args: &[String]) -> ExitCode {
+    let (Some(map), picture) = (args.first(), args.get(1)) else {
+        return fail("usage: srl-render open-sky <map> [picture.png]");
+    };
+    let lab = srl_runner::session::Lab::from_env();
+    let (path, line) = match srl_runner::weather::open_sky::for_map(&lab, &srl_runner::game::profile::CSS, map) {
+        Ok(r) => r,
+        Err(e) => return fail(format!("open-sky: {e}")),
+    };
+    println!("{line}\n{}", path.display());
+    let Some(picture) = picture else { return ExitCode::SUCCESS };
+    let Some(sky) = srl_runner::weather::open_sky::OpenSky::read(&path) else {
+        return fail(format!("open-sky: {} can't be read back", path.display()));
+    };
+    let covered: Vec<i16> = sky.heights.iter().copied().filter(|v| *v != srl_runner::weather::open_sky::OPEN).collect();
+    let (lo, hi) =
+        (covered.iter().min().copied().unwrap_or(0) as f32, covered.iter().max().copied().unwrap_or(1) as f32);
+    let Some(mut pix) = tiny_skia::Pixmap::new(sky.w.max(1), sky.h.max(1)) else { return fail("open-sky: no picture") };
+    for (i, px) in pix.pixels_mut().iter_mut().enumerate() {
+        // Rows of the file go up in y; the picture's go down, so north stays up.
+        let (x, y) = (i as u32 % sky.w, sky.h - 1 - i as u32 / sky.w);
+        let v = sky.heights[(y * sky.w + x) as usize];
+        let g = if v == srl_runner::weather::open_sky::OPEN {
+            0
+        } else {
+            (40.0 + 215.0 * (v as f32 - lo) / (hi - lo).max(1.0)) as u8
+        };
+        let bw = srl_runner::weather::open_sky::band_size(sky.w, sky.h).0;
+        let crown = sky.leaves[(y / 2 * bw + x / 2) as usize][0] != srl_runner::weather::open_sky::OPEN;
+        let (r, b) = if crown { (g / 3, g / 3) } else { (g, g) };
+        *px = tiny_skia::PremultipliedColorU8::from_rgba(r, g, b, 255).unwrap();
+    }
+    match pix.save_png(picture) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(format!("open-sky: {picture}: {e}")),
     }
 }

@@ -1,5 +1,6 @@
-// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill; their settings and the push constants of depth.wgsl. The picture's colour (tone.rs) is read with them, so the viewfinder's file carries it too.
+// The effects worked out from the game's depth, all optional (off by default): ambient occlusion, depth of field, distance haze, light shafts, bounced light, motion blur's gap fill, weather; their settings (params.rs packs them for depth.wgsl). The picture's colour (tone.rs) is read with them, so the viewfinder's file carries it too.
 
+use super::open_sky::OPEN_SKY;
 use crate::config::CONFIG;
 use crate::tone::Tone;
 use std::collections::HashMap;
@@ -59,6 +60,47 @@ pub(crate) struct Bounce {
     pub show: bool,
 }
 
+/// Falling snow or rain (falling.wgsl).
+#[derive(Clone)]
+pub(crate) struct Falling {
+    pub rain: bool,
+    /// How many, 1 the usual (snow a flake per 48-unit cell, rain 1.5 drops per 40x40x64), up to 3.
+    pub amount: f32,
+    /// Units a second across the map (x, y).
+    pub wind: [f32; 2],
+}
+
+/// Weather (docs/weather.md), with the map's open-sky grid (open_sky.rs).
+#[derive(Clone)]
+pub(crate) struct Weather {
+    /// How much snow lies on open surfaces facing up, 0 (none) to 1, at the
+    /// recording's end; `snow_from` at its start, building up in between.
+    pub snow: f32,
+    pub snow_from: Option<f32>,
+    /// `SRL_CAPTURE_OPEN_SKY_SHOW=1`: sheltered surfaces tinted blue (for checking the grid).
+    pub show_open: bool,
+    /// The sky made overcast, 0-1 (overcast.wgsl).
+    pub overcast: f32,
+    /// srl_tickrate draws motion blur's long frame plain (`SRL_PLAIN_FRAME=1`),
+    /// which lights the snow and the overcast: room for it.
+    pub plain: bool,
+    pub falling: Option<Falling>,
+    /// Christmas lights under roofs' and walls' edges, 0-1: how many of
+    /// the strings hang (decor.wgsl).
+    pub lights: f32,
+}
+
+impl Weather {
+    /// The snow's amount `progress` (0-1) through the recording; None (the
+    /// viewfinder, no length): the end's.
+    pub(crate) fn snow_at(&self, progress: Option<f32>) -> f32 {
+        match (self.snow_from, progress) {
+            (Some(from), Some(t)) => from + (self.snow - from) * t.clamp(0.0, 1.0),
+            _ => self.snow,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Look {
     pub ao: Option<Ao>,
@@ -69,6 +111,7 @@ pub(crate) struct Look {
     /// Motion blur's gap fill (`gap.rs`): each blended frame smeared toward the
     /// next along how far the camera's motion moves each point in a game step.
     pub gap: bool,
+    pub weather: Option<Weather>,
     /// The picture's colour; needs no depth.
     pub tone: Option<Tone>,
 }
@@ -82,6 +125,7 @@ impl Look {
             || self.shafts.is_some()
             || self.bounce.is_some()
             || self.gap
+            || self.weather.is_some()
     }
 
     /// The effects worked out once per video frame, on the blended frame.
@@ -93,7 +137,7 @@ impl Look {
     /// light shafts work on the finished video frame, so alone they read the
     /// last one's.
     pub(crate) fn every_sample(&self) -> bool {
-        self.ao.is_some() || self.haze.is_some() || self.gap
+        self.ao.is_some() || self.haze.is_some() || self.gap || self.weather.is_some()
     }
 
     /// Where the gap fill's camera and motion start in the depth's buffer
@@ -103,15 +147,67 @@ impl Look {
         if self.bounce.is_some() { 2 * points + 4 } else { points + 3 }
     }
 
-    /// Where the depth of field's per-pixel distances start (depth.wgsl
-    /// `dof_base`): after the gap fill's part.
-    pub(crate) fn dof_base(&self, points: u64) -> u64 {
+    /// Where the per-pixel distances start (depth.wgsl `pixels_base`), which
+    /// keep depth of field and weather sharp at full resolution: after the
+    /// gap fill's part.
+    pub(crate) fn pixels_base(&self, points: u64) -> u64 {
         self.gap_base(points) + if self.gap { 4 + points } else { 0 }
+    }
+
+    /// Where the weather's per-point values start (depth.wgsl `look_at`):
+    /// after the per-pixel distances and, with weather, each pixel's other
+    /// surface and settled snow (depth.wgsl `other_base`, `snow_pixels_base`).
+    pub(crate) fn weather_base(&self, points: u64) -> u64 {
+        self.pixels_base(points)
+            + if self.dof.is_some() || self.weather.is_some() { points } else { 0 }
+            + if self.weather.is_some() { 2 * points } else { 0 }
+    }
+
+    /// Whether the plain frame's parts are in the depth's buffer (overcast.wgsl).
+    pub(crate) fn plain_room(&self) -> bool {
+        self.weather.as_ref().is_some_and(|w| w.plain)
+    }
+
+    /// Where the plain frame's camera goes (overcast.wgsl `plain_camera`):
+    /// after the weather's points, the scene's brightness, each point's
+    /// change to its light and each point's plain colour.
+    pub(crate) fn plain_camera_at(&self, points: u64) -> u64 {
+        self.weather_base(points) + 3 * points + 1
+    }
+
+    /// Where falling snow and rain's coverage of each point's 2x2 pixels goes
+    /// (falling.wgsl): after the weather's other parts.
+    pub(crate) fn falling_base(&self, points: u64) -> u64 {
+        // The weather's points, then the scene's brightness (depth.wgsl `scene_light_at`);
+        // with the plain frame, its parts, its camera and the overcast's followed values.
+        if self.plain_room() {
+            return self.plain_camera_at(points) + 5;
+        }
+        self.weather_base(points) + if self.weather.is_some() { points + 1 } else { 0 }
+    }
+
+    /// Where the players' places go (settled.wgsl `in_player`): after falling
+    /// snow and rain's coverage; 0 without weather.
+    pub(crate) fn players_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.falling_base(points) + points } else { 0 }
+    }
+
+    /// Where the settled snow kept for a video frame's other blended frames
+    /// goes (settled.wgsl `kept_snow`): its camera (4 vec4s), then per point
+    /// its 2x2 pixels' snow and their distances; after the players.
+    pub(crate) fn snow_keep_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.players_at(points) + 1 + PLAYERS_MOST as u64 } else { 0 }
+    }
+
+    /// Where each point's 2x2 pixels' Christmas lights go (decor.wgsl), after
+    /// the kept snow.
+    pub(crate) fn decor_at(&self, points: u64) -> u64 {
+        if self.weather.is_some() { self.snow_keep_at(points) + 4 + 2 * points } else { 0 }
     }
 
     /// The depth's buffer's size in vec4s.
     pub(crate) fn buffer_len(&self, points: u64) -> u64 {
-        self.dof_base(points) + if self.dof.is_some() { points } else { 0 }
+        if self.weather.is_some() { self.decor_at(points) + points } else { self.falling_base(points) }
     }
 }
 
@@ -140,7 +236,10 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 /// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
-/// blur), `SRL_CAPTURE_TONE` (tone.rs).
+/// blur), `SRL_CAPTURE_WEATHER_SNOW=<amount>` (with `_FROM`, the amount at the
+/// start), `_OVERCAST`, `_FALLING=snow|rain` (with `_FALLING_AMOUNT`, 1, and
+/// `_WIND`, "x y" units a second), `_LIGHTS` and `SRL_CAPTURE_OPEN_SKY_SHOW=1` (all with the map's
+/// `SRL_CAPTURE_OPEN_SKY`), `SRL_CAPTURE_TONE` (tone.rs).
 fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
     let number = |k: &str| var(k).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite());
     Look {
@@ -172,6 +271,32 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             show: var("SRL_CAPTURE_BOUNCE_SHOW").is_some_and(|v| v == "1"),
         }),
         gap: var("SRL_CAPTURE_GAP_FILL").is_some_and(|v| v == "1") && CONFIG.blur_frames > 1,
+        weather: {
+            let amount = |k: &str| number(k).map(|a| a.clamp(0.0, 1.0));
+            let w = Weather {
+                snow: amount("SRL_CAPTURE_WEATHER_SNOW").unwrap_or(0.0),
+                snow_from: amount("SRL_CAPTURE_WEATHER_SNOW_FROM"),
+                show_open: var("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1"),
+                overcast: amount("SRL_CAPTURE_WEATHER_OVERCAST").unwrap_or(0.0),
+                plain: var("SRL_PLAIN_FRAME").is_some_and(|v| v == "1") && CONFIG.blur_mult > CONFIG.blur_frames,
+                falling: var("SRL_CAPTURE_WEATHER_FALLING")
+                    .filter(|k| k == "snow" || k == "rain")
+                    .map(|k| Falling {
+                        rain: k == "rain",
+                        amount: number("SRL_CAPTURE_WEATHER_FALLING_AMOUNT").unwrap_or(1.0).clamp(0.0, 3.0),
+                        wind: var("SRL_CAPTURE_WEATHER_WIND").map_or([0.0; 2], |v| wind(&v)),
+                    })
+                    .filter(|f| f.amount > 0.0),
+                lights: amount("SRL_CAPTURE_WEATHER_LIGHTS").unwrap_or(0.0),
+            };
+            let any = w.snow > 0.0
+                || w.snow_from.is_some_and(|a| a > 0.0)
+                || w.show_open
+                || w.overcast > 0.0
+                || w.falling.is_some()
+                || w.lights > 0.0;
+            (OPEN_SKY.is_some() && any).then_some(w)
+        },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
     }
 }
@@ -198,6 +323,15 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
+        weather: set.weather.clone().or(OPEN_SKY.as_ref().map(|_| Weather {
+            snow: 0.0,
+            snow_from: None,
+            show_open: false,
+            overcast: 0.0,
+            plain: false,
+            falling: None,
+            lights: 0.0,
+        })),
         tone: set.tone.clone(),
     }
 });
@@ -249,6 +383,15 @@ pub(crate) fn now() -> Arc<Look> {
     live.look.clone()
 }
 
+/// "x y" units a second, each within 400.
+fn wind(v: &str) -> [f32; 2] {
+    let n: Vec<f32> = v.split_whitespace().filter_map(|t| t.parse().ok()).filter(|f: &f32| f.is_finite()).collect();
+    match n[..] {
+        [x, y] => [x.clamp(-400.0, 400.0), y.clamp(-400.0, 400.0)],
+        _ => [0.0; 2],
+    }
+}
+
 /// "x y z", any length but zero, to a unit vector.
 fn sun(v: &str) -> Option<[f32; 3]> {
     let n: Vec<f32> = v.split_whitespace().filter_map(|t| t.parse().ok()).filter(|f: &f32| f.is_finite()).collect();
@@ -286,6 +429,36 @@ pub(crate) fn describe() -> Vec<String> {
     if let Some(b) = &look.bounce {
         v.push(format!("bounced light: strength {}, radius {} units", b.light, b.radius));
     }
+    if let Some(w) = &look.weather {
+        match w.snow_from {
+            Some(from) => v.push(format!("weather: snow building from {from} to {}", w.snow)),
+            None if w.snow > 0.0 => v.push(format!("weather: snow {}", w.snow)),
+            None => {}
+        }
+        if w.show_open {
+            v.push("weather: sheltered surfaces tinted blue (the open-sky check)".into());
+        }
+        if w.overcast > 0.0 {
+            v.push(format!("weather: overcast {}", w.overcast));
+        }
+        if let Some(f) = &w.falling {
+            v.push(format!(
+                "weather: falling {} x{}, wind {:?} units a second{}",
+                if f.rain { "rain" } else { "snow" },
+                f.amount,
+                f.wind,
+                if f.rain { ", over a quarter of the shutter" } else { "" }
+            ));
+        }
+        if w.lights > 0.0 {
+            v.push(format!("weather: Christmas lights {}", w.lights));
+        }
+        if w.plain {
+            v.push("weather: lit by the plain frame (motion blur's long frame, drawn plain)".into());
+        }
+    } else if var("SRL_CAPTURE_WEATHER_SNOW").is_some() && OPEN_SKY.is_none() {
+        v.push("weather: no open-sky grid for this map, so none".into());
+    }
     if look.gap {
         v.push("motion blur's gap fill: each blended frame smeared toward the next along the camera's motion".into());
     }
@@ -297,13 +470,19 @@ pub(crate) fn describe() -> Vec<String> {
 const TAN_Y: f32 = 0.75;
 /// Source's near plane, in game units.
 pub(crate) const NEAR: f32 = 7.0;
+/// Source's far plane when the clock can't say: the map's largest extent
+/// (`r_mapextents`, 16384) times the square root of 3.
+pub(crate) const FAR: f32 = 28377.92;
 
 /// The camera of one frame: the horizontal field of view in degrees (as the
 /// game has widened it for the window), the pitch, down positive, the yaw
 /// and the roll (the light shafts' sun is placed with them, the haze's sky
 /// with pitch and roll); the position in game units (zeros if unknown); with
 /// a camera path the distance to the followed player along the view (the
-/// depth of field focuses there).
+/// depth of field focuses there); the game time in seconds the clock says
+/// it shows (falling snow and rain move by it); the far plane the depth runs
+/// out to (a map's fog can set it nearer); the players drawn (settled snow
+/// stays off them).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct View {
     pub fov: Option<f32>,
@@ -312,6 +491,37 @@ pub(crate) struct View {
     pub roll: f32,
     pub origin: [f32; 3],
     pub focus: Option<f32>,
+    pub time: Option<f64>,
+    pub far: Option<f32>,
+    pub players: Players,
+}
+
+/// The most players a frame tells the layer of (the clock's `PLAYERS_MOST`: a race's runners).
+pub(crate) const PLAYERS_MOST: usize = 64;
+
+/// Where the players a frame shows stand (feet, game units): the followed
+/// player away from the eye, a race's runners (clock/srl_clock_runners.h).
+#[derive(Clone, Copy)]
+pub(crate) struct Players {
+    pub n: usize,
+    pub at: [[f32; 3]; PLAYERS_MOST],
+}
+
+impl Default for Players {
+    fn default() -> Self {
+        Players { n: 0, at: [[0.0; 3]; PLAYERS_MOST] }
+    }
+}
+
+impl Players {
+    /// As the shader reads them (settled.wgsl `in_player`): how many, then each one's feet, a vec4 apiece.
+    pub(crate) fn words(&self) -> Vec<f32> {
+        let mut w = vec![self.n as f32, 0.0, 0.0, 0.0];
+        for a in &self.at[..self.n] {
+            w.extend_from_slice(&[a[0], a[1], a[2], 0.0]);
+        }
+        w
+    }
 }
 
 /// The largest depth of field blur radius, in half-resolution pixels.
@@ -322,7 +532,7 @@ pub(crate) fn dof_radius(look: &Look, height: u32) -> f32 {
 /// How far a followed value moves per depth read to cover most of the way in
 /// `seconds` of video: reads come once per blended game frame, or per video
 /// frame (`every_sample`).
-fn rate(seconds: f32) -> f32 {
+pub(super) fn rate(seconds: f32) -> f32 {
     let fps = CONFIG
         .fps
         .split_once('/')
@@ -342,65 +552,4 @@ pub(crate) fn tangents(view: &View, w: u32, h: u32) -> (f32, f32) {
         }
         None => (TAN_Y * w as f32 / h as f32, TAN_Y),
     }
-}
-
-pub(super) const PARAMS_SIZE: u32 = 116;
-
-/// The shaders' push constants (depth.wgsl `Params`).
-pub(super) struct Frame {
-    pub w: u32,
-    pub h: u32,
-    /// Read the frame's colour too (dumps), or the distance at half resolution.
-    pub colour: bool,
-    pub half: bool,
-    pub count: u64,
-    /// The swapchain's view returns linear values.
-    pub srgb: bool,
-    pub view: View,
-}
-
-pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
-    let now = now();
-    let (strength, radius) = now.ao.as_ref().map_or((0.0, 1.0), |a| (a.strength, a.radius));
-    let (tan_x, tan_y) = tangents(&f.view, f.w, f.h);
-    let haze = now.haze.as_ref();
-    let fixed = haze.and_then(|h| h.colour);
-    let sun = LOOK.shafts.as_ref().map_or([0.0; 3], |s| s.sun);
-    let words: [[u8; 4]; 29] = [
-        f.w.to_ne_bytes(),
-        f.h.to_ne_bytes(),
-        (f.colour as u32).to_ne_bytes(),
-        (f.half as u32).to_ne_bytes(),
-        tan_x.to_ne_bytes(),
-        tan_y.to_ne_bytes(),
-        NEAR.to_ne_bytes(),
-        f.view.pitch.to_radians().to_ne_bytes(),
-        radius.to_ne_bytes(),
-        strength.to_ne_bytes(),
-        (f.count as u32).to_ne_bytes(),
-        (f.srgb as u32).to_ne_bytes(),
-        haze.map_or(0.0, |h| h.density).to_ne_bytes(),
-        haze.map_or(0.0, |h| h.start).to_ne_bytes(),
-        fixed.map_or(-1.0, |c| c[0]).to_ne_bytes(),
-        fixed.map_or(0.0, |c| c[1]).to_ne_bytes(),
-        fixed.map_or(0.0, |c| c[2]).to_ne_bytes(),
-        rate(1.0).to_ne_bytes(),
-        dof_radius(&now, f.h).to_ne_bytes(),
-        now.dof.as_ref().and_then(|d| d.focus).or(f.view.focus).unwrap_or(0.0).to_ne_bytes(),
-        rate(0.3).to_ne_bytes(),
-        f.view.yaw.to_radians().to_ne_bytes(),
-        sun[0].to_ne_bytes(),
-        sun[1].to_ne_bytes(),
-        sun[2].to_ne_bytes(),
-        (now.shafts.is_some() as u32).to_ne_bytes(),
-        // Where the gap fill's part starts depends on it (depth.wgsl `gap_base`): what there is room for.
-        (LOOK.bounce.is_some() as u32).to_ne_bytes(),
-        f.view.roll.to_radians().to_ne_bytes(),
-        (LOOK.gap as u32).to_ne_bytes(),
-    ];
-    let mut p = [0u8; PARAMS_SIZE as usize];
-    for (i, word) in words.iter().enumerate() {
-        p[i * 4..i * 4 + 4].copy_from_slice(word);
-    }
-    p
 }

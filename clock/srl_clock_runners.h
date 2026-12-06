@@ -12,6 +12,23 @@ static const float *cam_runner_at(int r)
 	return g_cam_runner_at[r];
 }
 
+// Where the players the camera shows are drawn this frame (feet), for the
+// capture layer to keep settled snow off them (srl_present_players): a race's
+// runners, else the followed player, each only while its body is drawn (at
+// the eye it isn't: first person stays as it was). Returns how many.
+static int cam_players(float (*out)[3], int most)
+{
+	if (!g_cam_entities)
+		return 0;
+	int n = 0;
+	for (int r = 0; r < g_cam_runners && n < most; r++)
+		if (g_cam_body || g_cam_runner_ent[r] != g_cam_entity)
+			memcpy(out[n++], cam_runner_at(r), sizeof out[0]);
+	if (!g_cam_runners && g_cam_entity && g_cam_body && most > 0)
+		memcpy(out[n++], g_cam_last_anchor, sizeof out[0]);
+	return n;
+}
+
 // A race: the anchor this frame, mixed between the runners as the lines around it say,
 // each runner's weight, and the one weighing most followed. Returns that runner.
 static int cam_runners_anchor(void)

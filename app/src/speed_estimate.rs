@@ -41,7 +41,7 @@ pub(crate) const GUESS_MOMENTUM: Measured =
 /// The depth effects' extra time per game frame drawn, at 1080p (lego, 4x
 /// MSAA, 64 x 0.25, a mid-range card; docs/capture.md), in proportion to the pixels at
 /// others: reading the depth for each blended frame (ambient occlusion,
-/// haze), or once per video frame (depth of field, light shafts, bounced light), and each effect's
+/// haze, weather), or once per video frame (depth of field, light shafts, bounced light), and each effect's
 /// own work on top. The table keeps speeds without them.
 const DEPTH_EVERY_MS: f64 = 0.28;
 const DEPTH_ONCE_MS: f64 = 0.13;
@@ -51,10 +51,12 @@ const DOF_MS: f64 = 0.03;
 const SHAFTS_MS: f64 = 0.1;
 // Fury and culture, 2026-11-22: 62.2 and 47.3 video fps off, 53.9 and 41.1 with bounced light.
 const BOUNCE_MS: f64 = 0.04;
+// Lego2, 2026-12-04: the card's time per depth read 0.30 ms with snow, 0.19 with ambient occlusion.
+const WEATHER_MS: f64 = 0.14;
 
 fn look_ms(s: &Settings) -> f64 {
     let (w, h) = (s.width, s.height);
-    let base = if s.ao || s.haze {
+    let base = if s.ao || s.haze || s.weather {
         DEPTH_EVERY_MS
     } else if s.dof || s.shafts || s.bounce {
         DEPTH_ONCE_MS
@@ -65,7 +67,8 @@ fn look_ms(s: &Settings) -> f64 {
         + if s.ao { AO_MS } else { 0.0 }
         + if s.dof { DOF_MS } else { 0.0 }
         + if s.shafts { SHAFTS_MS } else { 0.0 }
-        + if s.bounce { BOUNCE_MS } else { 0.0 };
+        + if s.bounce { BOUNCE_MS } else { 0.0 }
+        + if s.weather { WEATHER_MS } else { 0.0 };
     ms * (w * h) as f64 / (1920.0 * 1080.0)
 }
 

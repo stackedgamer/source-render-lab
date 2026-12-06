@@ -18,6 +18,11 @@
 // With clock/srl_clock.so preloaded, it also gives the clock a way to set
 // host_framerate for single frames: motion blur's frame skipping covers the
 // time the shutter is closed with one long frame (see srl_clock.c).
+//
+// With SRL_PLAIN_FRAME=1 that long frame, which the video never blends in, is
+// drawn plain: each surface's own colour, unlit, for the capture layer to
+// light snow and relight the scene by (docs/weather.md; srl_tickrate_plain.h,
+// else mat_fullbright 1).
 
 #include <ISmmPlugin.h>
 #include <icvar.h>
@@ -241,12 +246,37 @@ static void HookMainFrame(void *clock_main_frame)
 
 static ICvar *g_Cvars = nullptr;
 static ConVar *g_HostFramerate = nullptr;
+// The plain frame: fullbright, and the exposure held, as fullbright resets the
+// tone map scale to 1 and the frames after would climb back from it (darker).
+static ConVar *g_Fullbright = nullptr;
+static ConVar *g_DynamicTonemap = nullptr;
+static bool g_Plain = false;
+static bool g_PlainDirect = false;  // drawn by srl_tickrate_plain.h, not mat_fullbright
+static int g_TonemapWas = 1;
 
-// The clock's hook also passes how many frames the step covers; only the rate is needed.
-static void SetHostFramerate(double rate, int)
+#include "srl_tickrate_plain.h"
+
+static void SetPlain(bool plain)
+{
+	if (!g_Fullbright || !g_DynamicTonemap || plain == g_Plain)
+		return;
+	if (plain)
+		g_TonemapWas = g_DynamicTonemap->GetInt();
+	if (g_PlainDirect)
+		PlainDirectSet(plain);
+	else
+		g_Fullbright->SetValue(plain ? 1 : 0);
+	g_DynamicTonemap->SetValue(plain ? 0 : g_TonemapWas);
+	g_Plain = plain;
+}
+
+// The clock's hook also passes how many frames the step covers: more than one
+// is the long frame (the plain one, if asked for).
+static void SetHostFramerate(double rate, int steps)
 {
 	if (g_HostFramerate)
 		g_HostFramerate->SetValue((float)rate);
+	SetPlain(steps > 1);
 }
 
 static void HookClockSteps(ISmmAPI *ismm)
@@ -266,6 +296,19 @@ static void HookClockSteps(ISmmAPI *ismm)
 	{
 		META_CONPRINTF("[srl_tickrate] host_framerate not found; no frame skipping\n");
 		return;
+	}
+	const char *plain = getenv("SRL_PLAIN_FRAME");
+	if (plain && strcmp(plain, "1") == 0)
+	{
+		g_PlainDirect = PlainDirectFind(ismm->GetEngineFactory());
+		g_Fullbright = g_Cvars->FindVar("mat_fullbright");
+		g_DynamicTonemap = g_Cvars->FindVar("mat_dynamic_tonemapping");
+		const char *way = !g_Fullbright || !g_DynamicTonemap ? "mat_fullbright not found, none"
+			: g_PlainDirect ? "motion blur's long frame is drawn plain (white lightmaps, models unlit)"
+			: "motion blur's long frame is drawn with mat_fullbright";
+		// Also on stderr, which the render's log keeps (the console's isn't saved).
+		META_CONPRINTF("[srl_tickrate] plain frame: %s\n", way);
+		fprintf(stderr, "[srl_tickrate] plain frame: %s\n", way);
 	}
 	set_hook(&SetHostFramerate);
 #ifdef _WIN32

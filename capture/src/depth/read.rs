@@ -6,6 +6,17 @@ use crate::DeviceData;
 use crate::config::CONFIG;
 use ash::vk::{self, Handle};
 
+/// What a read of the depth is for.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Read {
+    /// The effects of a frame the video uses.
+    Effects,
+    /// Keeping the plain frame (overcast.wgsl `plain_keep`).
+    Plain,
+    /// Saving the depth and the frame as pictures.
+    Dump,
+}
+
 impl Depth {
     unsafe fn view(&mut self, d: &ash::Device, img: &DepthImage) -> Result<vk::ImageView, String> {
         if let Some(v) = self.views.get(&img.image.as_raw()) {
@@ -56,6 +67,9 @@ impl Depth {
         // Without ambient occlusion nothing writes binding 4; it gets a valid buffer all the same.
         let ao_info =
             [vk::DescriptorBufferInfo::default().buffer(self.look_buffer().unwrap_or(buf)).range(vk::WHOLE_SIZE)];
+        // Without weather nothing reads binding 5; it too gets a valid buffer.
+        let sky_info =
+            [vk::DescriptorBufferInfo::default().buffer(self.sky_buffer().unwrap_or(buf)).range(vk::WHOLE_SIZE)];
         let write = |b, ty| vk::WriteDescriptorSet::default().dst_set(set).dst_binding(b).descriptor_type(ty);
         d.update_descriptor_sets(
             &[
@@ -63,6 +77,7 @@ impl Depth {
                 write(2, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&buf_info),
                 write(3, vk::DescriptorType::SAMPLED_IMAGE).image_info(&frame_info),
                 write(4, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&ao_info),
+                write(5, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&sky_info),
             ],
             &[],
         );
@@ -70,16 +85,17 @@ impl Depth {
         Ok(set)
     }
 
-    /// Reads `img` (and, for a dump, the presented frame) on the GPU and,
-    /// unless dumping, works out the effects from it if any is on; timed.
+    /// Reads `img` (and, for a dump, the presented frame) on the GPU and
+    /// works out the effects from it, keeps the plain frame, or saves it; timed.
     pub(super) unsafe fn read(
         &mut self,
         dd: &DeviceData,
         queue: vk::Queue,
         img: &DepthImage,
         frame: (vk::Image, vk::ImageView),
-        dump: bool,
+        what: Read,
     ) -> Result<(), String> {
+        let (dump, plain) = (what == Read::Dump, what == Read::Plain);
         let d = &dd.d;
         let (w, h) = (img.extent.width, img.extent.height);
         let size = w as u64 * h as u64 * 8;
@@ -162,7 +178,8 @@ impl Depth {
         // distance is read for them there. The haze's auto colour follows the sky's and the far scene's.
         let half = !dump && self.look.is_some();
         let sky = half && look::LOOK.haze.as_ref().is_some_and(|h| h.colour.is_none());
-        if dump || sky {
+        // The weather reads the frame's colour too (the snow's light, the plain frame's).
+        if dump || sky || (half && look::LOOK.weather.is_some()) {
             to_read.push(frame_barrier(
                 vk::ImageLayout::PRESENT_SRC_KHR,
                 vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
@@ -196,6 +213,46 @@ impl Depth {
             let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
             d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.gap_base(points) * 16, &bytes);
         }
+        // Where the players stand, for the settled snow to leave them out.
+        if half && look::LOOK.weather.is_some() {
+            let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+            let bytes: Vec<u8> = self.view.players.words().iter().flat_map(|v| v.to_ne_bytes()).collect();
+            d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.players_at(points) * 16, &bytes);
+        }
+        // The settled snow: worked out whole on a video frame's first blended
+        // frame and kept with its camera, carried from it on the others (its
+        // place in the map doesn't move; only what the camera sees does).
+        let mut snow = super::params::SnowPass::Whole;
+        let snow_due = self.recorded && look::LOOK.weather.is_some();
+        if !snow_due {
+            self.snow_kept = false;
+        } else if half && !plain && CONFIG.blur_frames > 1 {
+            match self.phase {
+                Some(0) => {
+                    let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+                    let words = super::plain::camera(&self.view, w, h);
+                    let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
+                    d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.snow_keep_at(points) * 16, &bytes);
+                    self.snow_kept = true;
+                    snow = super::params::SnowPass::Keep;
+                }
+                Some(k) if k < CONFIG.blur_frames && self.snow_kept => snow = super::params::SnowPass::Carry,
+                _ => self.snow_kept = false,
+            }
+        }
+        // The plain frame's camera and distances, for the frames after to find
+        // its colours: the next frame's, one game step later (overcast.wgsl
+        // `plain_keep`).
+        let plain_due = !plain && half && self.plain_camera_due;
+        if plain {
+            self.plain_camera_due = true;
+        } else if half && self.plain_camera_due {
+            self.plain_camera_due = false;
+            let points = w.div_ceil(2) as u64 * h.div_ceil(2) as u64;
+            let words = super::plain::camera(&self.view, w, h);
+            let bytes: Vec<u8> = words.iter().flat_map(|v| v.to_ne_bytes()).collect();
+            d.cmd_update_buffer(cmd, self.look.unwrap().0, look::LOOK.plain_camera_at(points) * 16, &bytes);
+        }
         // The game's frame is finished before the clock starts, so the time is
         // the read alone, layout changes included.
         let mem = [vk::MemoryBarrier::default().src_access_mask(mw).dst_access_mask(mr)];
@@ -210,7 +267,18 @@ impl Depth {
         d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[if ms { 0 } else { 1 }]);
         d.cmd_bind_descriptor_sets(cmd, vk::PipelineBindPoint::COMPUTE, self.layout, 0, &[set], &[]);
         self.look_frames += 1;
-        let params = look::params(&look::Frame {
+        // Falling snow and rain's camera, rain's pulled toward the shutter's middle.
+        let falling =
+            look::now().weather.as_ref().and_then(|w| w.falling.clone()).filter(|_| half && !plain && self.recorded);
+        let phase = self.phase.filter(|p| *p < CONFIG.blur_frames);
+        // The Christmas lights twinkle by the same moment.
+        let lights = look::now().weather.as_ref().is_some_and(|w| w.lights > 0.0) && half && !plain && self.recorded;
+        let timed = (falling.is_some() || lights).then(|| {
+            let shutter = if falling.as_ref().is_some_and(|f| f.rain) { super::falling::RAIN_SHUTTER } else { 1.0 };
+            self.fall.camera(&self.view, self.before.as_ref(), phase, CONFIG.blur_frames, shutter)
+        });
+        let fall = timed.filter(|_| falling.is_some());
+        let params = super::params::params(&super::params::Frame {
             w,
             h,
             colour: dump,
@@ -218,11 +286,23 @@ impl Depth {
             count: self.look_frames,
             srgb: self.srgb,
             view: self.view,
+            progress: CONFIG.frames.map(|n| self.recorded_reads as f32 / (n * CONFIG.blur_frames).max(1) as f32),
+            plain_due,
+            fall,
+            time: timed.map_or(0.0, |t| t.time),
+            snow,
         });
         d.cmd_push_constants(cmd, self.layout, vk::ShaderStageFlags::COMPUTE, 0, &params);
         let (gw, gh) = if half { (w.div_ceil(2), h.div_ceil(2)) } else { (w, h) };
         d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
-        if half {
+        if plain {
+            let written = [vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .dst_access_mask(vk::AccessFlags::SHADER_READ)];
+            d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
+            d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[4]);
+            d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+        } else if half {
             let written = [vk::MemoryBarrier::default()
                 .src_access_mask(vk::AccessFlags::SHADER_WRITE)
                 .dst_access_mask(vk::AccessFlags::SHADER_READ)];
@@ -232,6 +312,12 @@ impl Depth {
             d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
             d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[3]);
             d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+            if snow_due {
+                // The settled snow per pixel, from `look_at`'s points.
+                d.cmd_pipeline_barrier(cmd, compute, compute, vk::DependencyFlags::empty(), &written, &[], &[]);
+                d.cmd_bind_pipeline(cmd, vk::PipelineBindPoint::COMPUTE, self.pipes[5]);
+                d.cmd_dispatch(cmd, gw.div_ceil(8), gh.div_ceil(8), 1);
+            }
         }
         // For a dump the CPU reads the result, for the effects the recording's own pass.
         let host = [vk::MemoryBarrier::default()

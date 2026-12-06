@@ -9,6 +9,7 @@ pub mod events;
 pub mod game;
 pub mod jobs;
 pub mod live;
+pub mod map_geometry;
 pub mod momentum;
 pub mod name_tags;
 pub mod overlay;
@@ -17,6 +18,7 @@ pub mod replay;
 pub mod session;
 pub mod settings;
 pub mod trails;
+pub mod weather;
 
 use std::path::{Path, PathBuf};
 

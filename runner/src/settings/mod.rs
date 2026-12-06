@@ -169,6 +169,17 @@ pub const GHOST_SOUND: f64 = 0.4;
 pub const MOVIE_DELAY_S: f64 = 0.028;
 
 impl Settings {
+    /// As rendered: with snow or the overcast, a spare game frame per video frame for its
+    /// plain frame (`Weather::blur_with_spare`, docs/weather.md).
+    pub fn for_render(&self) -> Settings {
+        let mut s = self.clone();
+        if s.look.weather.lit() && s.clock {
+            (s.blur_samples, s.exposure) =
+                crate::weather::settings::Weather::blur_with_spare(s.blur_samples, s.exposure);
+        }
+        s
+    }
+
     /// The ticks the movie starts after playback, at this tickrate.
     pub fn movie_delay_ticks_at(&self, tickrate: f64) -> u32 {
         self.movie_delay_ticks.unwrap_or_else(|| (MOVIE_DELAY_S * tickrate).round() as u32)

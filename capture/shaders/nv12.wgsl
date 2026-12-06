@@ -43,7 +43,10 @@ struct Params {
     weight: f32, // accumulate: 1 / frames in the exposure
     // The effects in `look` to apply: 1 ambient occlusion, 2 show only it,
     // 4 haze, 8 depth of field, 16 light shafts, 32 bounced light (resolve),
-    // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`).
+    // 64 show only the bounced light, 128 gap fill (accumulate), 256 the colour (`tone`),
+    // 512 sheltered surfaces tinted blue (the weather's open-sky check), 1024 settled snow,
+    // 2048 the overcast (each point's change to its light after the weather's, depth.wgsl),
+    // 4096 falling snow, 8192 falling rain (falling.wgsl), 16384 Christmas lights (decor.wgsl).
     look: u32,
     dof_radius: f32, // the depth of field's largest blur, in half-resolution pixels
     // Light shafts: strength, length (share of the way to the sun), colour (linear).
@@ -58,7 +61,7 @@ struct Params {
     bounce_light: f32,
     bounce_radius: f32,
     gap_base: u32, // where the gap fill's per-point motion starts in `look` (after its camera)
-    dof_base: u32, // where the depth of field's per-point 2x2 pixel distances start in `look`
+    pixels_base: u32, // where the per-point 2x2 pixel distances start in `look` (depth of field, weather)
     // The viewfinder's note (clock_link.rs `note_boxes`), left out of the effects: its left and first
     // line's top, line pitch and height (16 bits each), the 8 lines' widths (two a word; all 0: none).
     note_at: u32,
@@ -68,6 +71,9 @@ struct Params {
     note_w45: u32,
     note_w67: u32,
     trails: u32, // 1: this game frame's path trails are in `trail`, premultiplied, to go over it
+    weather_base: u32, // where the weather's per-point values start in `look` (x: how open the sky is above, y in a tree's crown, z the snow's light); before them its per-pixel parts (`snow_over`)
+    falling_base: u32, // where falling snow and rain's coverage of each point's 2x2 pixels starts in `look`
+    decor_base: u32, // where the Christmas lights on each point's 2x2 pixels start in `look`
 }
 
 var<immediate> p: Params;
@@ -108,12 +114,17 @@ fn half_h() -> u32 {
 // Half-resolution values sit at the top left pixel of their 2x2: the pixels
 // between get the average of their neighbours.
 fn up_look(x: u32, y: u32) -> vec4<f32> {
+    return up_from(0u, x, y);
+}
+
+// The same for the per-point values that start at `b` in `look`.
+fn up_from(b: u32, x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let x0 = x / 2u;
     let y0 = y / 2u;
     let x1 = min(x0 + (x & 1u), hw - 1u);
     let y1 = min(y0 + (y & 1u), half_h() - 1u);
-    return 0.25 * (look[y0 * hw + x0] + look[y0 * hw + x1] + look[y1 * hw + x0] + look[y1 * hw + x1]);
+    return 0.25 * (look[b + y0 * hw + x0] + look[b + y0 * hw + x1] + look[b + y1 * hw + x0] + look[b + y1 * hw + x1]);
 }
 
 fn nearest(px: vec4<f32>) -> f32 {
@@ -129,7 +140,7 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
     let hw = half_w();
     let hh = half_h();
     let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
-    let z = look[p.dof_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
+    let z = look[p.pixels_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
     let at = (vec2(f32(x), f32(y)) + 0.5) * 0.5;
     var sum = vec4(0.0);
     var weight = 0.0;
@@ -138,12 +149,104 @@ fn dof_at(x: u32, y: u32) -> vec4<f32> {
         let off = abs(at - (vec2<f32>(q) + 0.5));
         let near = max(vec2(1.0) - off, vec2(0.0));
         let qi = u32(q.y) * hw + u32(q.x);
-        let rel = abs(nearest(look[p.dof_base + qi]) - z) / max(z, 1.0) / 0.05;
+        let rel = abs(nearest(look[p.pixels_base + qi]) - z) / max(z, 1.0) / 0.05;
         let w = near.x * near.y / (1.0 + rel * rel);
         sum += dof[hw * hh + qi] * w;
         weight += w;
     }
     return sum / max(weight, 1e-12);
+}
+
+// The weather's values at a full-resolution pixel (depth.wgsl `look_at`).
+fn weather_at(x: u32, y: u32) -> vec4<f32> {
+    return up_by_depth(p.weather_base, x, y, 2u);
+}
+
+// The per-point values that start at `base` at a full-resolution pixel, from
+// the 3x3 half-resolution points around it, the ones that looked at the
+// pixel's own distance counting most (each point worked at its block's top
+// left pixel), so snow and the overcast's light don't smear across a doorway's
+// or a ledge's edge. `trust` 1: also by each point's w (the overcast's trust
+// in its light), so a doorway's side or an edge takes its trusted neighbours'
+// change; 2: by whether its w is set (the weather's: the light there is
+// known), so an edge's snow takes its neighbours' light.
+fn up_by_depth(base: u32, x: u32, y: u32, trust: u32) -> vec4<f32> {
+    let hw = half_w();
+    let hh = half_h();
+    let b = vec2(i32(min(x / 2u, hw - 1u)), i32(min(y / 2u, hh - 1u)));
+    let z = look[p.pixels_base + u32(b.y) * hw + u32(b.x)][(x & 1u) + 2u * (y & 1u)];
+    let at = vec2(f32(x), f32(y)) * 0.5;
+    var sum = vec4(0.0);
+    var weight = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+        let q = clamp(b + vec2(i32(k % 3u) - 1, i32(k / 3u) - 1), vec2(0), vec2(i32(hw) - 1, i32(hh) - 1));
+        let off = abs(at - vec2<f32>(q));
+        let near = max(vec2(1.0) - off, vec2(0.0));
+        let qi = u32(q.y) * hw + u32(q.x);
+        let rel = abs(look[p.pixels_base + qi].x - z) / max(z, 1.0) / 0.03;
+        let w = (near.x * near.y + 1e-4) / (1.0 + rel * rel * rel * rel);
+        let v = look[base + qi];
+        // By trust the nearness counts at least 0.05, so trusted neighbours
+        // outweigh an untrusted point under the pixel.
+        let known = select(min(v.w, 1.0), select(0.0, 1.0, v.w > 0.0), trust == 2u);
+        let wt = select(max(near.x * near.y, 0.05) / (1.0 + rel * rel * rel * rel) * (0.02 + known), w, trust == 0u);
+        sum += v * wt;
+        weight += wt;
+    }
+    return sum / max(weight, 1e-12);
+}
+
+// A full-resolution pixel's (its first sample's) distance and its part of `look` at `base`.
+fn pixel_block(x: u32, y: u32) -> vec2<u32> {
+    let hw = half_w();
+    return vec2(min(y / 2u, half_h() - 1u) * hw + min(x / 2u, hw - 1u), (x & 1u) + 2u * (y & 1u));
+}
+
+// The settled snow over a full-resolution pixel `o` (`change` the overcast's
+// change to it, per channel), `snow` its colour lit (settled.wgsl
+// `snow_pixels`). Where its samples show two surfaces (an antialiased edge)
+// each takes its own: the first sample's surface's colour from the pixels
+// beside it wholly on it, the other's the rest of the pixel's, its snow from
+// the pixels beside it at its distance; so a snowy block's top over bare rock
+// keeps no line of its own colour, and a dark pole in front of snow a smooth
+// edge.
+fn snow_over(o: vec3<f32>, change: vec3<f32>, x: u32, y: u32, snow: vec3<f32>) -> vec3<f32> {
+    let n = half_w() * half_h();
+    let at = pixel_block(x, y);
+    let own = look[p.pixels_base + 2u * n + at.x][at.y];
+    let bits = bitcast<u32>(look[p.pixels_base + n + at.x][at.y]);
+    if ((bits & 7u) == 0u) {
+        return o * (1.0 - own) + snow * own;
+    }
+    let far = bitcast<f32>(bits & ~7u);
+    let z0 = look[p.pixels_base + at.x][at.y];
+    var sum = own * 0.02;
+    var weight = 0.02;
+    var mine = vec3(0.0);
+    var count = 0.0;
+    for (var k = 0u; k < 9u; k++) {
+        let qx = u32(clamp(i32(x) + i32(k % 3u) - 1, 0, i32(p.width) - 1));
+        let qy = u32(clamp(i32(y) + i32(k / 3u) - 1, 0, i32(p.height) - 1));
+        let q = pixel_block(qx, qy);
+        let z = look[p.pixels_base + q.x][q.y];
+        let rel = abs(z - far) / max(far, 1.0) / 0.03;
+        let w = 1.0 / (1.0 + rel * rel * rel * rel);
+        sum += look[p.pixels_base + 2u * n + q.x][q.y] * w;
+        weight += w;
+        if (k != 4u && (bitcast<u32>(look[p.pixels_base + n + q.x][q.y]) & 7u) == 0u && abs(z - z0) < 0.03 * z0) {
+            mine += frame_raw(qx, qy);
+            count += 1.0;
+        }
+    }
+    let other = sum / weight;
+    let f = f32(bits & 7u) / 8.0;
+    if (count == 0.0) {
+        let cover = mix(own, other, f);
+        return o * (1.0 - cover) + snow * cover;
+    }
+    let first = mine / count * change;
+    let rest = max(o - (1.0 - f) * first, vec3(0.0));
+    return (1.0 - f) * (first * (1.0 - own) + snow * own) + rest * (1.0 - other) + f * snow * other;
 }
 
 fn up_part(part: u32, x: u32, y: u32) -> vec4<f32> {
@@ -202,9 +305,16 @@ fn note_ink(x: u32, y: u32) -> bool {
     return false;
 }
 
-// Ambient occlusion and haze on a game frame's pixel, in linear light.
+// Snow's colour, linear (docs/weather.md); falling flakes' and raindrops'
+// (at least), raindrops at 0.8 of their coverage (near white streaks read as
+// scratches on dark walls).
+const SNOW = vec3(0.8, 0.82, 0.86);
+const FLAKE = vec3(0.62, 0.64, 0.68);
+const DROP = vec3(0.42, 0.44, 0.47);
+
+// The weather, ambient occlusion and haze on a game frame's pixel, in linear light.
 fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
-    if ((p.look & 7u) == 0u || note_ink(x, y)) {
+    if ((p.look & 32263u) == 0u || note_ink(x, y)) {
         return c;
     }
     let l = up_look(x, y);
@@ -212,11 +322,53 @@ fn apply_look(c: vec3<f32>, x: u32, y: u32) -> vec3<f32> {
     if ((p.look & 2u) != 0u) {
         return vec3(0.5) * l.x;
     }
+    if ((p.look & 2048u) != 0u) {
+        // The overcast: the light changed to a grey sky's on open surfaces
+        // (after the weather's points and the scene's brightness). The sky and
+        // the 3D skybox's scenery, all at one distance, go grey by each pixel's
+        // own colour (their points carry the amount, depth.wgsl): a point's
+        // change spread over its 2x2 pixels drew orange lines where a cloud or
+        // a skybox building met a teal sky.
+        let change = up_by_depth(p.weather_base + half_w() * half_h() + 1u, x, y, 1u);
+        let b = pixel_block(x, y);
+        if (look[p.pixels_base + b.x][b.y] > SKY_Z) {
+            o = mix(o, vec3(0.96, 1.0, 1.05) * dot(o, vec3(0.2126, 0.7152, 0.0722)), change.x);
+        } else {
+            o *= change.rgb;
+        }
+    }
+    if ((p.look & 1024u) != 0u) {
+        // Settled snow over the surface, lit as the video lights it there.
+        o = snow_over(o, o / max(c, vec3(1e-6)), x, y, SNOW * weather_at(x, y).z);
+    }
     if ((p.look & 1u) != 0u) {
         o *= l.x;
     }
+    if ((p.look & 16384u) != 0u) {
+        // Christmas lights: the wire's shade, then the bulbs' light
+        // (decor.wgsl `pack_decor`: square-rooted, a quarter).
+        let b = pixel_block(x, y);
+        let d = unpack4x8unorm(bitcast<u32>(look[p.decor_base + b.x][b.y]));
+        o = o * (1.0 - d.w) + d.rgb * d.rgb * 4.0;
+    }
     if ((p.look & 4u) != 0u) {
         o = mix(o, look[half_w() * half_h()].rgb, l.y);
+    }
+    if ((p.look & 12288u) != 0u) {
+        // Falling snow or rain in front of it all, dimmed in a dark scene (its
+        // brightness after the weather's points, depth.wgsl `scene_light_at`;
+        // a daylit picture averages about 0.1), so a dark map's don't glow.
+        let hw = half_w();
+        let cover = look[p.falling_base + min(y / 2u, half_h() - 1u) * hw + min(x / 2u, hw - 1u)][(x & 1u) + 2u * (y & 1u)];
+        let light = clamp(look[p.weather_base + hw * half_h()].x / 0.08, 0.3, 1.0);
+        // Raindrops at least 0.3 lighter than what is behind them, so they
+        // read on bright sand and an overcast sky as on dark walls.
+        let rain = (p.look & 8192u) != 0u;
+        let colour = select(FLAKE * light, max(DROP * light, min(o + 0.3, vec3(1.0))), rain);
+        o = mix(o, colour, cover * select(1.0, 0.8, rain));
+    }
+    if ((p.look & 512u) != 0u) {
+        o *= mix(vec3(0.35, 0.5, 1.0), vec3(1.0), weather_at(x, y).x);
     }
     return o;
 }
@@ -286,7 +438,7 @@ fn pixel_effects(x: u32, y: u32, blended: bool) -> vec3<f32> {
     if (p.srgb != 0u) {
         c = to_srgb(c);
     }
-    if ((p.look & 7u) != 0u || p.trails != 0u) {
+    if ((p.look & 1543u) != 0u || p.trails != 0u) {
         c = to_srgb(add_trails(apply_look(to_linear(c), x, y), x, y));
     }
     return c;
@@ -316,11 +468,16 @@ fn chroma(c: vec3<f32>) -> vec2<f32> {
 
 // A game frame's pixel in linear light, its effects applied.
 fn frame_linear(x: u32, y: u32) -> vec3<f32> {
+    return apply_look(frame_raw(x, y), x, y);
+}
+
+// The game frame's pixel as the game drew it, linear.
+fn frame_raw(x: u32, y: u32) -> vec3<f32> {
     var c = textureLoad(src, vec2<i32>(i32(x), i32(y)), 0).rgb;
     if (p.srgb == 0u) {
         c = to_linear(c);
     }
-    return apply_look(c, x, y);
+    return c;
 }
 
 // How far the point at a pixel moved on screen since the game frame before
@@ -469,7 +626,7 @@ fn dof_down(@builtin(global_invocation_id) id: vec3<u32>) {
     let x = min(id.x * 2u, p.width - 2u);
     let y = min(id.y * 2u, p.height - 2u);
     let i = id.y * hw + id.x;
-    let px = look[p.dof_base + i];
+    let px = look[p.pixels_base + i];
     let keep = select(vec4(0.0), vec4(1.0), px <= vec4(nearest(px) * 1.05 + 1.0));
     let c = acc[y * p.width + x].rgb * keep.x + acc[y * p.width + x + 1u].rgb * keep.y
         + acc[(y + 1u) * p.width + x].rgb * keep.z + acc[(y + 1u) * p.width + x + 1u].rgb * keep.w;

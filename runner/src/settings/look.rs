@@ -1,9 +1,10 @@
 //! The effects the capture layer works out from the game's depth, all off by
 //! default: ambient occlusion, depth of field, distance haze, light shafts,
-//! bounced light; and the picture's colour, the editor's (docs/capture.md).
+//! bounced light, weather (docs/weather.md); and the picture's colour, the editor's (docs/capture.md).
 
 use crate::colour::{curve, Colour};
 use crate::game::sun::Sun;
+use crate::weather::settings::Weather;
 use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +29,8 @@ pub struct Look {
     /// Bounced light's strength, 0 = off; how far it reaches, in game units.
     pub bounce_light: f64,
     pub bounce_light_radius: f64,
+    /// Snow lying on open surfaces (docs/weather.md), none by default.
+    pub weather: Weather,
     /// The picture's colour (exposure, contrast, saturation, the wheels…), as an editor clip's; neutral = as the game draws it.
     pub colour: Colour,
 }
@@ -47,6 +50,7 @@ impl Default for Look {
             light_shafts_colour: None,
             bounce_light: 0.0,
             bounce_light_radius: 128.0,
+            weather: Weather::default(),
             colour: Colour::default(),
         }
     }
@@ -66,6 +70,7 @@ pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("light_shafts_colour", "the light shafts' colour as rrggbb, or auto: the map's sun's (auto)"),
     ("bounce_light", "lit surfaces tint nearby ones with their colour: strength 0-4, 0 = off (0)"),
     ("bounce_light_radius", "how far bounced light reaches, 16-1024 game units (128)"),
+    ("weather", "snow and rain where the sky is open: {\"snow\": 0.8} lying, an amount 0-1, or [0.2, 0.9] building up over the clip; \"overcast\": 0-1 a grey sky; \"falling\": \"snow\" or \"rain\", with \"falling_amount\" 0.25-3 (1) and \"wind\": [x, y] units a second (none)"),
     ("colour", "the picture's colour as the editor's: {\"exposure\": 30, \"contrast\": 15, \"saturation\": 10, \"vibrance\": 40, \"wheels\": {\"shadows\": [x, y]}}, whole percents; also brightness, shadows, highlights, temperature, the midtones and highlights wheels (none)"),
 ];
 
@@ -132,6 +137,7 @@ impl Look {
             "bounce_light_radius" => {
                 range(key, v, 16.0, 1024.0, "16-1024 game units").map(|n| self.bounce_light_radius = n)
             }
+            "weather" => Weather::from_json(v).map(|w| self.weather = w).map_err(|e| format!("\"weather\": {e}")),
             "colour" => Colour::from_json(v).map(|c| self.colour = c).map_err(|e| format!("\"colour\": {e}")),
             _ => return None,
         };
@@ -145,6 +151,7 @@ impl Look {
             || self.haze > 0.0
             || self.light_shafts > 0.0
             || self.bounce_light > 0.0
+            || self.weather.any()
     }
 
     /// The capture layer's variables for what is on; and the clock's, which
@@ -174,6 +181,7 @@ impl Look {
             set("SRL_CAPTURE_BOUNCE", num(self.bounce_light));
             set("SRL_CAPTURE_BOUNCE_RADIUS", num(self.bounce_light_radius));
         }
+        self.weather.env(&mut set);
         if let Some(tone) = curve::layer_values(&self.colour) {
             set("SRL_CAPTURE_TONE", tone);
             set("SRL_CAPTURE_COLOUR", self.colour.to_json().to_string());
@@ -208,6 +216,7 @@ impl Look {
             let v: Value = serde_json::from_str(&c).map_err(|e| format!("SRL_CAPTURE_COLOUR: {e}"))?;
             self.colour = Colour::from_json(&v).map_err(|e| format!("SRL_CAPTURE_COLOUR: {e}"))?;
         }
+        self.weather = Weather::from_env(&var)?;
         for (k, key) in [
             ("SRL_CAPTURE_AO", "ambient_occlusion"),
             ("SRL_CAPTURE_AO_RADIUS", "ambient_occlusion_radius"),
@@ -288,6 +297,7 @@ mod tests {
             ("light_shafts_length", json!(0.7)),
             ("bounce_light", json!(1.5)),
             ("bounce_light_radius", json!(200)),
+            ("weather", json!({"snow": [0.2, 0.9]})),
             ("colour", json!({"exposure": 30, "vibrance": 40, "wheels": {"shadows": [-8, -29]}})),
         ] {
             l.set(k, &v).unwrap().unwrap();
