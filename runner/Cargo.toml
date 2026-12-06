@@ -1,6 +1,6 @@
 [package]
 name = "runner"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 description = "Source Render Lab's job runner: renders replays and demos with the game."
 
@@ -31,7 +31,7 @@ lzma-rs = "0.3"
 [target."cfg(windows)".dependencies]
 # Whether the runner runs as administrator (game/elevation.rs); already in the
 # workspace through the editor.
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading"] }
+windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target."cfg(unix)".dependencies]
 # Ctrl+C in the command line closes the game first (signal handler).

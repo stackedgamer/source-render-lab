@@ -139,6 +139,8 @@ pub struct Game {
     size: (u32, u32),
     /// The layer's video (SRL_CAPTURE_OUT): its growth shows the recording moves on.
     video: Option<PathBuf>,
+    /// As administrator, the layer listed in the machine's registry until the game is done (game/elevation.rs).
+    _layer_listing: Option<crate::game::elevation::LayerListing>,
 }
 
 /// Starts the game directly (not through the Steam client) with the capture layer.
@@ -166,12 +168,6 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
             "Steam isn't running; start it first (steam -silent starts it without a window)"
         };
         return Err(RenderError::new(Kind::Game, how));
-    }
-    if crate::game::elevation::elevated() {
-        return Err(RenderError::new(Kind::Game, crate::game::elevation::REFUSAL));
-    }
-    if crate::game::elevation::elevated() {
-        return Err(RenderError::new(Kind::Game, crate::game::elevation::REFUSAL));
     }
     let game_dir = s.lab.game_dir(game);
     let out_dir = s.lab.out_dir();
@@ -258,15 +254,25 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
         parts.join(sep)
     };
     let lab = &s.lab.root;
+    let mut layer_listing = None;
     if cfg!(windows) {
         // DXVK writes its log next to the game unless told otherwise.
         if var("DXVK_LOG_PATH").is_none() {
             cmd.env("DXVK_LOG_PATH", &out_dir);
         }
-        cmd.env("VK_ADD_LAYER_PATH", lab.join("capture").join("manifest").join("windows"));
+        let manifests = lab.join("capture").join("manifest").join("windows");
+        layer_listing = crate::game::elevation::list_layer(&manifests.join("VkLayer_SRL_capture.json"))
+            .map_err(|e| RenderError::new(Kind::Game, e))?;
+        // The variables every loader knows: a tester's Momentum (loader 1.4.357, run as administrator) ignored
+        // VK_LOADER_LAYERS_* (Steam's layers loaded, ours didn't) and took VK_INSTANCE_LAYERS. Why isn't known.
+        cmd.env("VK_LAYER_PATH", manifests);
+        cmd.env("VK_INSTANCE_LAYERS", "VK_LAYER_SRL_capture");
         // No layer the system adds by itself: Steam's overlay drew its
-        // notices into the recorded frames (Momentum, 2026-12-02).
+        // notices into the recorded frames (Momentum, 2026-12-02). Each
+        // layer's own switch too, for where the loader ignores the filter.
         cmd.env("VK_LOADER_LAYERS_DISABLE", "~implicit~");
+        cmd.env("DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1");
+        cmd.env("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1");
         // The layer loads the game-time clock, which hooks the engine itself
         // (Windows has no LD_PRELOAD; see clock/srl_clock_win.h).
         if clock {
@@ -379,7 +385,18 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
     let launched = SystemTime::now();
     let child = cmd.spawn().map_err(|e| RenderError::io(Kind::Game, &format!("starting {}", game.name), e))?;
     let video = l.env.as_ref().and_then(|e| e.get("SRL_CAPTURE_OUT")).map(PathBuf::from);
-    Ok(Game { child, dir: game_dir, install, strata: game.strata, before, launched, quit_asked: false, size, video })
+    Ok(Game {
+        child,
+        dir: game_dir,
+        install,
+        strata: game.strata,
+        before,
+        launched,
+        quit_asked: false,
+        size,
+        video,
+        _layer_listing: layer_listing,
+    })
 }
 
 impl Game {
@@ -571,6 +588,20 @@ fn not_recording(game: &Game, text: &str, clock_on: &mut Option<Instant>) -> Res
     ))
 }
 
+/// The layer says it loaded as the game creates its Vulkan instance, seconds after starting. Without it nothing
+/// records, and a Momentum replay just waits on its first tick (no clock to press its key).
+const LAYER_DUE: Duration = Duration::from_secs(90);
+
+fn layer_loaded(game: &Game, text: &str) -> Result<()> {
+    if text.contains("[srl-capture] loaded") || game.launched.elapsed().is_ok_and(|t| t < LAYER_DUE) {
+        return Ok(());
+    }
+    Err(RenderError::new(
+        Kind::Game,
+        format!("the recorder didn't load into the game within {} s (see the log)", LAYER_DUE.as_secs()),
+    ))
+}
+
 pub fn wait_for_capture(
     s: &mut Session,
     game: &mut Game,
@@ -600,6 +631,7 @@ pub fn wait_for_capture(
             return Err(RenderError::new(Kind::Game, "the game exited before the recording was done (see the log)"));
         }
         stall.check(game)?;
+        layer_loaded(game, &text)?;
         if game.strata {
             not_recording(game, &text, &mut clock_on)?;
         }

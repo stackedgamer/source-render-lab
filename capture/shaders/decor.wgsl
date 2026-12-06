@@ -115,7 +115,7 @@ fn pack_decor(d: vec4<f32>) -> f32 {
 }
 
 // The Christmas lights on full-resolution pixel `q`: on walls under roofs'
-// edges, not on leaves (a bush's cards can be a top). Only where the sky is
+// edges, not on leaves in a crown (a bush's cards can be a top). Only where the sky is
 // open, and never on a player.
 fn pixel_decor(q: vec2<i32>, ax: Axes) -> f32 {
     let z = pixel_distance(q);
@@ -130,11 +130,16 @@ fn pixel_decor(q: vec2<i32>, ax: Axes) -> f32 {
     }
     let unit = 2.0 * p.tan_x * z / f32(p.width);
     var out = vec4(0.0);
-    let top = map_top(at.x, at.y);
+    let top = map_top_near(at.x, at.y);
     // Under an edge: the facing costs depth reads, so only near a top.
-    if (top != OPEN && at.z <= f32(top) + 0.5 && at.z >= f32(top) - 16.0 && !foliage(q, z, unit)) {
-        let n = world_facing(pixel_facing(q, c, clamp(i32(round(3.0 / unit)), 1, 8)), ax);
-        out = wall_lights(at, n, unit);
+    // Leaves only in a crown's band: everywhere else the test's broken depth
+    // is just an edge, and bulbs hang right under one (they blinked out as the view turned).
+    if (top != OPEN && at.z <= f32(top) + 0.5 && at.z >= f32(top) - 16.0) {
+        let leafy = select(0.0, foliage(q, z, unit), in_crown(crown(at.x, at.y), at.z));
+        if (leafy < 1.0) {
+            let n = world_facing(pixel_facing(q, c, clamp(i32(round(3.0 / unit)), 1, 8)), ax);
+            out = wall_lights(at, n, unit) * (1.0 - leafy);
+        }
     }
     let open = smoothstep(0.05, 0.4, near.x);
     return pack_decor(vec4(out.rgb * open, out.w * open));

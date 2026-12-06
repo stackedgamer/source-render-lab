@@ -1,5 +1,5 @@
-// Windows: started as administrator, the app reopens itself as a normal program through the desktop (Explorer),
-// since renders can't record from an elevated process (runner's game/elevation.rs, docs/windows.md).
+// Windows: started as administrator, the app reopens itself as a normal program through the desktop (Explorer), so
+// renders need no machine-wide registry entry for the capture layer (runner's game/elevation.rs, docs/windows.md).
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
@@ -25,7 +25,8 @@ pub fn args_or_reopen() -> Vec<String> {
         let _ = std::fs::remove_file(&note);
         return if args.is_empty() { passed.unwrap_or_default() } else { args };
     }
-    if !srl_runner::game::elevation::elevated() {
+    // Reopened by an elevated Explorer it would be elevated again, after a second "Open File" warning for nothing.
+    if !srl_runner::game::elevation::elevated() || srl_runner::game::elevation::shell_elevated() {
         return args;
     }
     let Ok(exe) = std::env::current_exe() else { return args };

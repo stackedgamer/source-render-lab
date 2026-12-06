@@ -53,7 +53,8 @@ fn steam_roots() -> Vec<PathBuf> {
                 text.lines().find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().to_string()))
             })
             .unwrap_or_else(|| r"C:\Program Files (x86)\Steam".to_string());
-        return vec![PathBuf::from(steam)];
+        // Steam writes it with forward slashes, which Explorer doesn't take: given one, it opens Documents.
+        return vec![PathBuf::from(steam.replace('/', "\\"))];
     }
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return Vec::new() };
     [".local/share/Steam", ".steam/steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
@@ -250,6 +251,28 @@ pub fn map_file(lab: &crate::session::Lab, game: &'static Profile, map: &str) ->
         return Some(ours);
     }
     install_map(&find_install(game).ok()?, game, map).map(|(src, _)| src)
+}
+
+/// Momentum: the install's map linked into our game folder (a copy on another drive), again whenever the install's
+/// changes; a map only our folder has (downloaded by the app) stays. Left only in the install, the engine read part
+/// of the map from another game's copy that gameinfo's mount adds (a player's CS:S bhop_monority), and the props
+/// failed to load: docs/decisions/momentum-map-in-game-folder.md.
+pub fn link_map(s: &Session, game: &'static Profile, map: &str) -> Result<PathBuf> {
+    let dst = s.lab.game_dir(game).join("maps").join(format!("{map}.bsp"));
+    if let Some((src, _)) = install_map(&find_install(game)?, game, map) {
+        let linked = std::fs::create_dir_all(dst.parent().unwrap_or(Path::new(".")))
+            .and_then(|_| crate::game::mirror::link_file(&src, &dst));
+        linked.map_err(|e| RenderError::io(Kind::Game, "linking the map into the game folder", e))?;
+        return Ok(dst);
+    }
+    if dst.exists() {
+        return Ok(dst);
+    }
+    Err(RenderError::missing_map(
+        game,
+        map,
+        format!("missing map {map}: put {map}.bsp in {}", dst.parent().unwrap_or(Path::new(".")).display()),
+    ))
 }
 
 pub fn find_map(s: &mut Session, game: &'static Profile, map: &str, copy: bool) -> Result<PathBuf> {

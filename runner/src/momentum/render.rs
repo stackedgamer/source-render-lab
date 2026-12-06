@@ -3,7 +3,7 @@
 use crate::error::{Kind, RenderError, Result};
 use crate::events::{FileInfo, InputKind};
 use crate::game::encoder::capture_args;
-use crate::game::install::{find_install, find_map, map_file, tool, wait_for_no_game};
+use crate::game::install::{find_install, find_map, link_map, tool, wait_for_no_game};
 use crate::game::launch::{game_env, run_game, wait_for_capture, Game, Launch};
 use crate::game::mux::mux;
 use crate::game::profile::MOMENTUM;
@@ -214,13 +214,14 @@ pub(crate) fn settings_cfg(settings: &Settings, timescale: f64) -> Vec<String> {
 /// screen is still up: settings, the replay paused on its first tick, then the
 /// clock's start file. The key the clock presses at KEY_FRAMES seeks again,
 /// then plays and runs the mark file, which starts the recording in that
-/// frame (clock/srl_clock_cue.h).
+/// frame (clock/srl_clock_cue.h). It plays with a seek that says play, not the
+/// play/pause toggle, which pauses a replay that is somehow already playing.
 fn render_cfg(settings: &Settings, timescale: f64, start_tick: u64) -> String {
     let mut c = settings_cfg(settings, timescale);
     c.push("mom_tv_replay_watch \"momtv/render.mtv\"".into());
     c.push(format!("mom_tv_replay_goto {start_tick} pause"));
     c.push(format!("alias srl_seek \"mom_tv_replay_goto {start_tick} pause; alias srl_cue srl_play\""));
-    c.push(format!("alias srl_play \"mom_tv_replay_play_pause; exec {MARK}\""));
+    c.push(format!("alias srl_play \"mom_tv_replay_goto {start_tick} play; exec {MARK}\""));
     c.push("alias srl_cue srl_seek".into());
     c.push("bind scrolllock srl_cue".into());
     c.push("hideconsole".into());
@@ -266,8 +267,8 @@ pub fn render(s: &mut Session, plan: &MomPlan, settings: &Settings, log: &Path) 
     std::fs::create_dir_all(game_dir.join("momtv")).map_err(io("the game folder"))?;
     std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(io("the output folder"))?;
     std::fs::copy(&plan.input, game_dir.join("momtv").join("render.mtv")).map_err(io("copying the replay"))?;
-    let map = map_file(&s.lab, &MOMENTUM, &plan.header.map);
-    let volumetrics = map.as_deref().is_none_or(map_shows_volumetrics);
+    let map = link_map(s, &MOMENTUM, &plan.header.map)?;
+    let volumetrics = map_shows_volumetrics(&map);
     copy_player_settings(&game_dir, volumetrics)?;
     let _ = std::fs::remove_file(&start_file);
     let _ = std::fs::remove_file(&clock_file);
@@ -410,7 +411,7 @@ mod tests {
             c.ends_with(
                 "mom_tv_replay_watch \"momtv/render.mtv\"\nmom_tv_replay_goto 300 pause\n\
                  alias srl_seek \"mom_tv_replay_goto 300 pause; alias srl_cue srl_play\"\n\
-                 alias srl_play \"mom_tv_replay_play_pause; exec srlmark.cfg\"\n\
+                 alias srl_play \"mom_tv_replay_goto 300 play; exec srlmark.cfg\"\n\
                  alias srl_cue srl_seek\nbind scrolllock srl_cue\n\
                  hideconsole\nhost_writeconfig srlclock\n"
             ),

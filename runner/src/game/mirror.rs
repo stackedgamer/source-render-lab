@@ -58,8 +58,9 @@ fn mirror_dir(from: &Path, to: &Path, keep: &Path) -> std::io::Result<()> {
 }
 
 /// A hard link to the install's file, or a copy where that can't be (another
-/// drive); left alone when it already matches in size and time.
-fn link_file(src: &Path, dst: &Path) -> std::io::Result<()> {
+/// drive); left alone when it already matches in size and time. Also Momentum's
+/// map in our game folder (`install::link_map`).
+pub(crate) fn link_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     let a = std::fs::metadata(src)?;
     if let Ok(b) = std::fs::metadata(dst) {
         if a.len() == b.len() && a.modified().ok() == b.modified().ok() {
@@ -69,6 +70,10 @@ fn link_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     if std::fs::hard_link(src, dst).is_err() {
         std::fs::copy(src, dst)?;
+        // The source's time, which the check above compares (a copy on Linux gets the time it was made).
+        if let Ok(t) = a.modified() {
+            std::fs::File::options().write(true).open(dst)?.set_modified(t)?;
+        }
     }
     Ok(())
 }
