@@ -34,6 +34,9 @@ pub(crate) struct Haze {
     /// Linear RGB; None: the sky's colour near the horizon, the far scene's
     /// where there is little sky (indoors), followed slowly.
     pub colour: Option<[f32; 3]>,
+    /// How much of the sky overhead it covers, 0-1: 0 clears above the
+    /// horizon (a hazy day), 1 the whole sky (a snowstorm: no skybox shows).
+    pub sky: f32,
 }
 
 #[derive(Clone)]
@@ -231,8 +234,8 @@ fn colour(hex: &str) -> Option<[f32; 3]> {
 
 /// From the environment the runner sets: `SRL_CAPTURE_AO=<strength>` (with
 /// `_RADIUS`, 48, and `_SHOW`), `SRL_CAPTURE_DOF=<strength>` (with `_FOCUS`,
-/// game units or auto), `SRL_CAPTURE_HAZE=<density>` (with `_START`, 0, and
-/// `_COLOUR`, rrggbb or auto), `SRL_CAPTURE_SHAFTS=<strength>` (with
+/// game units or auto), `SRL_CAPTURE_HAZE=<density>` (with `_START`, 0,
+/// `_COLOUR`, rrggbb or auto, and `_SKY`, 0-1), `SRL_CAPTURE_SHAFTS=<strength>` (with
 /// `_LENGTH`, 0.5, `_COLOUR`, rrggbb, and `_SUN`, "x y z" toward the sun:
 /// without it there are none), `SRL_CAPTURE_BOUNCE=<strength>` (with
 /// `_RADIUS`, 128, and `_SHOW`), `SRL_CAPTURE_GAP_FILL=1` (only with motion
@@ -256,6 +259,7 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             density: d.min(16.0),
             start: number("SRL_CAPTURE_HAZE_START").unwrap_or(0.0).clamp(0.0, 65536.0),
             colour: var("SRL_CAPTURE_HAZE_COLOUR").and_then(|c| colour(&c)),
+            sky: number("SRL_CAPTURE_HAZE_SKY").unwrap_or(0.0).clamp(0.0, 1.0),
         }),
         shafts: number("SRL_CAPTURE_SHAFTS").filter(|s| *s > 0.0).and_then(|s| {
             Some(Shafts {
@@ -319,7 +323,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         ao: set.ao.clone().or(Some(Ao { strength: 0.0, radius: 48.0, show: false })),
         dof: set.dof.clone().or(Some(Dof { strength: 0.0, focus: None })),
         // Colour None: the sky is read, for when the haze's colour goes to auto.
-        haze: Some(Haze { density: 0.0, start: 0.0, colour: None }),
+        haze: Some(Haze { density: 0.0, start: 0.0, colour: None, sky: 0.0 }),
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
@@ -416,7 +420,10 @@ pub(crate) fn describe() -> Vec<String> {
     }
     if let Some(h) = &look.haze {
         let colour = h.colour.map_or("auto (the sky's, indoors the far walls')".into(), |c| format!("{c:?} (linear)"));
-        v.push(format!("distance haze: density {}, from {} units, colour {colour}", h.density, h.start));
+        v.push(format!(
+            "distance haze: density {}, from {} units, colour {colour}, over {} of the sky overhead",
+            h.density, h.start, h.sky
+        ));
     }
     if let Some(s) = &look.shafts {
         v.push(format!(

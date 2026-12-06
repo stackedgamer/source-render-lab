@@ -56,6 +56,7 @@ export struct Settings {
     haze-density: float,     // the runner's haze (0.1-2 here)
     haze-start: float,       // where it starts, game units
     haze-colour: color,      // any colour; transparent: the sky's (auto)
+    haze-sky: float,         // how much of the sky overhead it covers, 0-1
     shafts: bool,            // light shafts: beams of sunlight when the sun is near the screen (the capture layer)
     shafts-strength: float,  // the runner's light_shafts (0.25-4)
     shafts-length: float,    // how far they reach, 0.1-1 of the way to the sun
@@ -322,6 +323,7 @@ export global AppState {
             root.settings.haze-density = 1.5;
             root.settings.haze-start = 0;
             root.settings.haze-colour = transparent;
+            root.settings.haze-sky = 1;
         }
     }
     public pure function taken(i: int) -> bool { return root.look-custom[i] >= 0; }

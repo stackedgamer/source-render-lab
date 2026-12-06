@@ -111,6 +111,8 @@ struct Params {
     lights: f32,
     decor_time: f32,
     decor_base: u32,
+    // How much of the sky overhead the haze covers (0: clear above the horizon, 1: all of it).
+    haze_sky: f32,
 }
 
 var<immediate> p: Params;
@@ -386,11 +388,11 @@ fn elevation(x: i32, y: i32) -> f32 {
 
 // The haze's amount at a distance; the sky (and the 3D skybox, which the depth
 // shows as sky) takes the amount far away, fading out above the horizon the
-// way the sky clears overhead.
+// way the sky clears overhead, less so by haze_sky (a snowstorm hides it all).
 fn haze_amount(x: i32, y: i32, c: vec3<f32>) -> f32 {
     if (c.z > SKY) {
         let far = 1.0 - exp2(-p.haze_density * max(16384.0 - p.haze_start, 0.0) / 1000.0);
-        return far * (1.0 - smoothstep(0.0, 0.35, elevation(x, y)));
+        return far * mix(1.0 - smoothstep(0.0, 0.35, elevation(x, y)), 1.0, p.haze_sky);
     }
     return 1.0 - exp2(-p.haze_density * max(length(c) - p.haze_start, 0.0) / 1000.0);
 }
