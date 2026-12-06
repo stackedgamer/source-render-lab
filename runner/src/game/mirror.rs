@@ -70,6 +70,10 @@ pub(crate) fn link_file(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     if std::fs::hard_link(src, dst).is_err() {
         std::fs::copy(src, dst)?;
+        // The source's time, which the check above compares (a copy on Linux gets the time it was made).
+        if let Ok(t) = a.modified() {
+            std::fs::File::options().write(true).open(dst)?.set_modified(t)?;
+        }
     }
     Ok(())
 }
