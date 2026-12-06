@@ -61,6 +61,8 @@ fn weather_near(q: vec2<i32>, z: f32) -> vec2<f32> {
 const SNOW_DEPTH: f32 = 4.0;
 // How high snow drifts up an upright face from the snowy ground at its foot, at most.
 const DRIFT: f32 = 14.0;
+// How much sparser the snow's clumps on leaves are than its patches on the ground (in the noise's range).
+const LEAF_SPARSE: f32 = 0.27;
 
 // The top surface of cell (i, j) (the open-sky file's planes): its height at
 // the map's (x, y), carried along its slope (y, z: rise per unit along x and
@@ -195,14 +197,28 @@ fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
     // took it in blocks) and broken up in depth (a trunk or a player there
     // is smooth).
     let band = crown(at.x, at.y);
-    if (!on_map && band.y >= band.x && at.z >= band.x - 4.0 && at.z <= band.y + 4.0 && foliage(q, z, unit)) {
+    if (!on_map && in_crown(band, at.z)) {
+        let leafy = foliage(q, z, unit);
+        if (leafy <= 0.0) {
+            return cover;
+        }
         let deep = mix(1.0, 0.5, smoothstep(0.0, 1.0, (band.y - at.z) / max(band.y - band.x, 16.0)));
         let up = vec3(0.0, 0.0, 1.0);
-        let leaves = snow_amount(snow_noise(at, 1.0), up, up, near.x * deep, 1.0);
-        let n = world_facing(pixel_facing(q, c, facing_reach), ax);
-        cover = max(cover, smoothstep(-0.35, -0.2, n.z) * leaves);
+        // Fewer clumps than on the ground (each leaf's facing used to leave about half bare): green between them.
+        let leaves = snow_amount(snow_noise(at, 1.0) - LEAF_SPARSE, up, up, near.x * deep, 1.0);
+        // Seen from under the crown its leaves' undersides show, which take
+        // none. By the view's slope, not each leaf's facing: read off cards
+        // full of gaps that was noise pixel to pixel, and the snow on a bush
+        // speckled and swapped as the view moved.
+        let from_below = smoothstep(0.1, 0.6, normalize(at - vec3(p.eye_x, p.eye_y, p.eye_z)).z);
+        cover = max(cover, leafy * (1.0 - from_below) * leaves);
     }
     return cover;
+}
+
+// Whether a point at height `z` is in a crown's band (`crown`: its lowest and highest leaf).
+fn in_crown(band: vec2<f32>, z: f32) -> bool {
+    return band.y >= band.x && z >= band.x - 4.0 && z <= band.y + 4.0;
 }
 
 // A player's room: an upright cylinder around where each stands, 60 units
@@ -234,22 +250,27 @@ fn in_player(at: vec3<f32>) -> bool {
     return false;
 }
 
-// Whether full-resolution pixel `q` (at distance `z`, `unit` across) looks
-// like foliage: on two of four lines through it, the pixels 3 units either
-// side don't lie on one surface with it (1 / distance runs straight across a
-// flat face on screen; leaf cards break it with gaps and edges).
-fn foliage(q: vec2<i32>, z: f32, unit: f32) -> bool {
-    let r = clamp(i32(round(3.0 / unit)), 2, 12);
+// How much full-resolution pixel `q` (at distance `z`, `unit` across) looks
+// like foliage, 0-1: of eight lines through it (four directions, the pixels 3
+// and 6 units either side), how many don't lie on one surface with it (1 /
+// distance runs straight across a flat face on screen; leaf cards break it
+// with gaps and edges). A share, not a yes or no: one radius's few lines
+// flipped as the camera moved, gaps lining up or not, and snow and lights
+// in crowns and on a lattice blinked frame to frame.
+fn foliage(q: vec2<i32>, z: f32, unit: f32) -> f32 {
     var lines = array(vec2(1, 0), vec2(0, 1), vec2(1, 1), vec2(1, -1));
-    var broken = 0;
-    for (var k = 0; k < 4; k++) {
-        let a = pixel_distance(q + lines[k] * r);
-        let b = pixel_distance(q - lines[k] * r);
-        if (a > SKY || b > SKY || abs(2.0 / (1.0 / a + 1.0 / b) - z) > max(1.0, 0.004 * z)) {
-            broken++;
+    var broken = 0.0;
+    for (var s = 1; s <= 2; s++) {
+        let r = clamp(i32(round(3.0 * f32(s) / unit)), 2 * s, 12 * s);
+        for (var k = 0; k < 4; k++) {
+            let a = pixel_distance(q + lines[k] * r);
+            let b = pixel_distance(q - lines[k] * r);
+            if (a > SKY || b > SKY || abs(2.0 / (1.0 / a + 1.0 / b) - z) > max(1.0, 0.004 * z)) {
+                broken += 1.0;
+            }
         }
     }
-    return broken >= 2;
+    return smoothstep(0.25, 0.625, broken / 8.0);
 }
 
 // A facing from the camera's axes into the map's.
