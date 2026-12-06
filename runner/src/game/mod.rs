@@ -1,5 +1,6 @@
 // Everything about the game process: finding it, starting it, talking to it, and turning its output into a file.
 
+pub mod elevation;
 pub mod encoder;
 pub mod install;
 pub mod launch;
