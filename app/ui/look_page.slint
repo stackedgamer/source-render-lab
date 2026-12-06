@@ -189,7 +189,7 @@ export component LookPage inherits ScrollView {
                     }
                 }
                 ColourRow {
-                    help: AppState.settings.haze-colour.alpha == 0 ? "Auto: the sky's near the horizon; indoors the far walls'" : "";
+                    help: AppState.settings.haze-colour.alpha != 0 ? "" : AppState.settings.weather && AppState.settings.falling == 1 ? "Auto: a snowy grey while snow falls" : "Auto: the sky's near the horizon; indoors the far walls'";
                     changed: AppState.ch(23);
                     value: AppState.settings.haze-colour;
                     swatches: AppState.haze-colors;

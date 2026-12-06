@@ -17,7 +17,7 @@ pub struct Look {
     pub depth_of_field: f64,
     pub depth_of_field_focus: Option<f64>,
     /// Haze's density, 0 = off; where it starts, in game units; its colour as
-    /// rrggbb, None = auto (the sky's; indoors the far walls').
+    /// rrggbb, None = auto (the sky's, indoors the far walls'; with falling snow, `SNOW_HAZE`).
     pub haze: f64,
     pub haze_start: f64,
     pub haze_colour: Option<String>,
@@ -57,6 +57,11 @@ impl Default for Look {
 }
 
 /// The settings' names and help lines, for `Settings`' list.
+/// The haze's auto colour while snow falls: a cool light grey near the
+/// flakes' own, so distant flakes melt into it (the sky's would tint a
+/// snowstorm blue, a rock-walled map's brown).
+pub const SNOW_HAZE: [u8; 3] = [0xc4, 0xc8, 0xcf];
+
 pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("ambient_occlusion", "soft shadows where surfaces meet, from the depth: strength 0-4, 0 = off (0)"),
     ("ambient_occlusion_radius", "how far ambient occlusion looks for surfaces, 8-256 game units (48)"),
@@ -64,7 +69,7 @@ pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("depth_of_field_focus", "the sharp distance in game units, 8-65536, or auto: the followed player with camera keys, else what is at the screen centre (auto)"),
     ("haze", "far parts of the map fade into a colour: density 0-16, 0 = off; 1 = half faded 1000 units on (0)"),
     ("haze_start", "where the haze starts, 0-65536 game units (0)"),
-    ("haze_colour", "the haze's colour as rrggbb, or auto: the sky's near the horizon, indoors the far walls' (auto)"),
+    ("haze_colour", "the haze's colour as rrggbb, or auto: the sky's near the horizon, indoors the far walls', a snowy grey while snow falls (auto)"),
     ("light_shafts", "beams of sunlight from the sky when the sun is on or near the screen: strength 0-4, 0 = off (0)"),
     ("light_shafts_length", "how far the light shafts reach, 0.1-1 of the way to the sun (0.5)"),
     ("light_shafts_colour", "the light shafts' colour as rrggbb, or auto: the map's sun's (auto)"),
@@ -170,7 +175,11 @@ impl Look {
         if self.haze > 0.0 {
             set("SRL_CAPTURE_HAZE", num(self.haze));
             set("SRL_CAPTURE_HAZE_START", num(self.haze_start));
-            set("SRL_CAPTURE_HAZE_COLOUR", self.haze_colour.clone().unwrap_or_else(|| "auto".into()));
+            let auto = match self.weather.falling {
+                Some(crate::weather::settings::Falling::Snow) => SNOW_HAZE.map(|v| format!("{v:02x}")).concat(),
+                _ => "auto".into(),
+            };
+            set("SRL_CAPTURE_HAZE_COLOUR", self.haze_colour.clone().unwrap_or(auto));
         }
         if self.light_shafts > 0.0 {
             set("SRL_CAPTURE_SHAFTS", num(self.light_shafts));
@@ -284,6 +293,28 @@ mod tests {
         l.with_sun(Some(&sun), |k, v| _ = env.insert(k.to_string(), v));
         assert_eq!(env["SRL_CAPTURE_SHAFTS_COLOUR"], "ffe6c8");
         assert!(l.set("light_shafts_length", &json!(2)).unwrap().is_err());
+    }
+
+    #[test]
+    fn auto_haze_goes_grey_in_falling_snow() {
+        let haze_colour = |l: &Look| {
+            let mut c = String::new();
+            l.env(|k, v| {
+                if k == "SRL_CAPTURE_HAZE_COLOUR" {
+                    c = v;
+                }
+            });
+            c
+        };
+        let mut l = Look::default();
+        l.set("haze", &json!(1.5)).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "auto");
+        l.set("weather", &json!({"falling": "rain"})).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "auto");
+        l.set("weather", &json!({"falling": "snow"})).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "c4c8cf");
+        l.set("haze_colour", &json!("102030")).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "102030");
     }
 
     #[test]

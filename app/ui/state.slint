@@ -314,6 +314,16 @@ export global AppState {
     in-out property <string> custom-draft;
     callback custom-open();                   // fills custom-draft
     callback custom-commit(string);           // keeps the page's text
+    // Falling snow brings distance haze when it is off, at the values that hide
+    // where the flakes end (docs/weather-falling.md); auto is a snowy grey then.
+    public function snow-haze() {
+        if root.settings.weather && root.settings.falling == 1 && !root.settings.haze {
+            root.settings.haze = true;
+            root.settings.haze-density = 1.5;
+            root.settings.haze-start = 0;
+            root.settings.haze-colour = transparent;
+        }
+    }
     public pure function taken(i: int) -> bool { return root.look-custom[i] >= 0; }
     public pure function look-on(i: int, own: bool) -> bool { return root.taken(i) ? root.look-custom[i] == 1 : own; }
     // Look's Colour (colour_page.rs): as the editor's colour controls show it (ui/editor/colour.slint).

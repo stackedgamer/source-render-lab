@@ -75,7 +75,11 @@ impl Look {
             dof_focus: s.dof_focus,
             haze: if s.haze { s.haze_density } else { 0.0 },
             haze_start: s.haze_start,
-            haze_colour: pick(s.haze_colour, [0xaa, 0xb4, 0xc0]),
+            // In falling snow the render's auto is a snowy grey.
+            haze_colour: pick(
+                s.haze_colour,
+                if s.weather && s.falling == 1 { srl_runner::settings::SNOW_HAZE } else { [0xaa, 0xb4, 0xc0] },
+            ),
             shafts: if s.shafts { s.shafts_strength } else { 0.0 },
             shafts_length: s.shafts_length,
             shafts_colour: pick(s.shafts_colour, [0xff, 0xf2, 0xdc]),

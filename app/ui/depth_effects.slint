@@ -28,7 +28,7 @@ export component DepthEffects inherits VerticalLayout {
                 if i == 1 { AppState.settings.haze = !AppState.settings.haze; }
                 if i == 2 { AppState.settings.shafts = !AppState.settings.shafts; }
                 if i == 3 { AppState.settings.bounce = !AppState.settings.bounce; }
-                if i == 4 { AppState.settings.weather = !AppState.settings.weather; }
+                if i == 4 { AppState.settings.weather = !AppState.settings.weather; AppState.snow-haze(); }
                 AppState.edited();
             }
         }
