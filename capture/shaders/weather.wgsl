@@ -48,6 +48,20 @@ fn map_top(x: f32, y: f32) -> i32 {
     return bitcast<i32>(select(word << 16u, word, (c & 1u) == 1u)) >> 16u;
 }
 
+// The highest top (`map_top`) at the map's (x, y) or a unit and a half
+// either side: a point on a block's side lies on the cells' boundary when the
+// block is on the grid (japan's jump blocks), and the depth put it in the
+// cell outside (only ground) or inside by a hair, so its snow and lights
+// came and went with the distance and were gone close up.
+fn map_top_near(x: f32, y: f32) -> i32 {
+    var top = map_top(x, y);
+    for (var k = 0; k < 4; k++) {
+        let d = select(vec2(0.0, 1.5), vec2(1.5, 0.0), k < 2) * select(-1.0, 1.0, k % 2 == 0);
+        top = max(top, map_top(x + d.x, y + d.y));
+    }
+    return top;
+}
+
 // Whether the cover `h` over the map's (x, y) is a tree's leaves (within its crown).
 fn leafy(x: f32, y: f32, h: i32) -> bool {
     let band = crown(x, y);
