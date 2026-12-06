@@ -27,10 +27,10 @@ No local replay has one. The reader looks forward, byte by byte, for an offset w
 - Position steps agree except where the map moves the player: teleports and conc_cascade's pushes (2494 u/s while the velocity is 0, then 463).
 - Every template fills its stored bit length exactly; each new property occurs in them or in frames.
 - Spoilt frames across the bhop_space record, df_kool_airflow (rockets) and sj_sacrifice (stickybombs): each costs exactly its own tick.
+- The overlay against the picture frame by frame (bhop_fly_ninja rank 1, the game's HUD on, Linux and a 3.5 fps Windows render): the speed changes on the same frame as Momentum's speedometer, or a frame before it (the HUD shows a tick late). The speed overlay uses position steps; `Ticks::velocity` is what the stats measure.
 - The record: 51/50 strafe presses (stats: 100 strafes). A 720p render of bhop_space rank 2: the timer at 0 in the start zone, counting from the start tick; speed and keys follow the run.
 
 ## Not known yet
 - Climb (modes 4-6): no runs to test (every kz leaderboard was empty).
 - Never seen, from the SendProps: the shotgun's `m_fInSpecialReload`, the dissolve's `m_flFadeInStart`, the DF weapons and projectiles beyond the rocket. Which dissolve time has the 33rd bit (templates fix the total; `m_flStartTime` guessed).
 - The player's full-data-only sizes (`m_vecMinsPreScaled`/`m_vecMaxsPreScaled` 96, `m_nBody`, `m_clrModel*` 32) fit as a whole only. The view model's 8 extra bits: its sequence or its parities.
-- The overlay against the picture frame by frame. The speed overlay uses position steps; `Ticks::velocity` is what the stats measure.

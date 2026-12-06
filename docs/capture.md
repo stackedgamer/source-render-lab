@@ -48,7 +48,7 @@ How a frame gets from the game into the video: the Vulkan layer, motion blur, fr
 ## Encoding
 - Default NVENC HEVC, p5, tune hq, VBR CQ 16 with `-b:v 0 -maxrate 200M`, spatial/temporal AQ, lookahead, B-frames, BT.709 tags: 47-55 Mbit/s at 1080p60. The runner picks the first working one of NVENC, AMF, Quick Sync, VAAPI, libx265 (a 1 s test encode); `SRL_ENCODER=h264` or a name overrides (`decisions/0005-encoding.md`).
 - **10-bit** (`bit_depth` 10, `decisions/0026-ten-bit.md`): P010 from the layer; an HEVC encoder whose `ffmpeg -h encoder=` lists `p010le` or `yuv420p10le`, given that `-pix_fmt` (else ffmpeg quietly makes 8-bit); H.264 fails the check; hash mode's lossless copy is HEVC.
-- With overlays, the runner adds its overlay frames (a local socket) as a second input and an `overlay` filter to the layer's ffmpeg (`runner.md`).
+- With overlays, the runner adds its overlay frames (a file) as a second input and an `overlay` filter to the layer's ffmpeg (`runner.md`).
 - Recorded to `<out>.video.mkv` first (playable after a crash), then muxed (`.mp4`/`.mov`: `+faststart`, the `hvc1` tag).
 
 ## Invariants
