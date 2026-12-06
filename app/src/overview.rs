@@ -167,6 +167,10 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
             if let Some(l) = followed {
                 warn = ov.follow_warning(l, it.start.round() as i32, it.end.round() as i32).unwrap_or_default();
             }
+            if warn.is_empty() {
+                let unread = srl_runner::momentum::frames::unread_warning(&ov.unread, it.start, it.end);
+                warn = unread.map(|w| w + ".").unwrap_or_default();
+            }
             // Speed of whom the video shows: the followed player, or the one player.
             let shown = if sourcetv { followed } else { ov.lanes.first() };
             if let Some(l) = shown {
