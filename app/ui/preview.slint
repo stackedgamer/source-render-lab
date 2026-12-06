@@ -1,6 +1,7 @@
 // The preview column: the test scene with the overlays on it (its switches in preview_menu.slint), the blur-length strip, the clip timeline.
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField } from "widgets.slint";
+import { Theme, Toggle, Seg, Slider, Button, Swatches, SettingRow, SectionTitle, NumberField, InfoDot } from "widgets.slint";
+import { InfoText } from "info_text.slint";
 import { AppState, Overlay } from "state.slint";
 import { Stage } from "stage.slint";
 import { KindBadge } from "queue.slint";
@@ -165,11 +166,18 @@ export component PreviewColumn inherits VerticalLayout {
                 color: Theme.muted;
                 wrap: word-wrap;
             }
-            if AppState.lanes-warning != "": Text {
-                text: AppState.lanes-warning;
-                font-size: 12px;
-                color: Theme.err;
-                wrap: word-wrap;
+            if AppState.lanes-warning != "": HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: AppState.lanes-warning;
+                    font-size: 12px;
+                    color: Theme.err;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                if AppState.lanes-warning-unread: InfoDot { title: InfoText.unread-title; body: InfoText.unread; }
+                Rectangle { horizontal-stretch: 1; }
             }
             // overview of the whole file when zoomed in
             if AppState.clip-info.view-end - AppState.clip-info.view-start < AppState.clip-info.length * 0.999: HorizontalLayout {

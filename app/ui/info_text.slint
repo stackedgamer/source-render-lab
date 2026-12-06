@@ -17,6 +17,11 @@ export global InfoText {
         + "•  Other players, and moving parts of the map such as doors.\n"
         + "•  The demo's own sound. Footsteps are added back.\n"
         + "•  For SourceTV and watched players, the keys overlay shows only jump and duck.";
+    out property <string> unread-title: "Parts that couldn't be read";
+    out property <string> unread: "Render Lab reads the replay file itself for the speed, keys and timer overlays. Momentum doesn't publish its replay format, so something in a map can be new to Render Lab, and the part of the replay after it can't be read.\n\n"
+        + "•  The video itself is fine: Momentum plays the replay as always.\n"
+        + "•  In the parts listed, the speed, keys and timer stop changing and hold their last values until the replay can be read again.\n\n"
+        + "What you can do: take a part of the run outside these stretches, or turn the overlays off for this video. Reporting the map and the run helps get it fixed.";
     out property <string> race-title: "A race";
     out property <string> race: "Several runs of one map in one video, side by side, as if raced together. Everyone starts together on one start: where they leave the map's start zone.\n\n"
         + "•  Followed: the camera follows that runner, and the overlays (speed, keys, timer) are theirs. Follow on another runner switches.\n"

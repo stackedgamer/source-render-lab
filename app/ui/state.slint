@@ -342,6 +342,7 @@ export global AppState {
     in property <[Lane]> lanes;
     in property <string> lanes-note;
     in property <string> lanes-warning;
+    in property <bool> lanes-warning-unread;   // the warning is a replay's unread parts: its ? explains
     callback lane-follow(int);                 // a lane's name: follow them
     callback lane-pick(int, float, float);     // a click (a == b) or drag on a lane, in the clip's units
     // Speed of whom the video shows over the view: per column a share of the top (-1 unknown), and the top.
