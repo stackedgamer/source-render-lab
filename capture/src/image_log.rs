@@ -88,16 +88,19 @@ pub(crate) unsafe extern "system" fn create_image_view(
     r
 }
 
-pub(crate) unsafe fn count_rendering(cmd: vk::CommandBuffer, info: *const vk::RenderingInfo) {
+/// Before a pass begins. Returns a depth image to copy first (the 3D
+/// skybox's, which the pass clears: track.rs `sky_due`).
+pub(crate) unsafe fn count_rendering(
+    cmd: vk::CommandBuffer,
+    info: *const vk::RenderingInfo,
+) -> Option<crate::depth::track::DepthImage> {
     let info = &*info;
-    if *crate::depth::track::TRACKING {
-        crate::depth::track::begin_rendering(cmd, info);
-    }
+    let sky = if *crate::depth::track::TRACKING { crate::depth::track::begin_rendering(cmd, info) } else { None };
     if crate::jitter::JITTER.is_some() {
         crate::jitter::begin_rendering(info, cmd);
     }
     if !*LOG_IMAGES {
-        return;
+        return sky;
     }
     let mut ii = IMAGE_INFO.lock().unwrap();
     for i in 0..info.color_attachment_count as usize {
@@ -109,17 +112,24 @@ pub(crate) unsafe fn count_rendering(cmd: vk::CommandBuffer, info: *const vk::Re
             ii.resolves += 1;
         }
     }
+    sky
 }
 
 pub(crate) unsafe extern "system" fn cmd_begin_rendering(cmd: vk::CommandBuffer, info: *const vk::RenderingInfo) {
-    count_rendering(cmd, info);
+    let sky = count_rendering(cmd, info);
     let Some(dd) = device_for(key(cmd)) else { return };
+    if let Some(sky) = sky {
+        crate::depth::sky_snapshot(&dd, cmd, &sky);
+    }
     (dd.d.fp_v1_3().cmd_begin_rendering)(cmd, info);
 }
 
 pub(crate) unsafe extern "system" fn cmd_begin_rendering_khr(cmd: vk::CommandBuffer, info: *const vk::RenderingInfo) {
-    count_rendering(cmd, info);
+    let sky = count_rendering(cmd, info);
     let Some(dd) = device_for(key(cmd)) else { return };
+    if let Some(sky) = sky {
+        crate::depth::sky_snapshot(&dd, cmd, &sky);
+    }
     let f: vk::PFN_vkCmdBeginRendering = transmute((dd.next_gdpa)(dd.handle, c"vkCmdBeginRenderingKHR".as_ptr()));
     f(cmd, info);
 }

@@ -21,7 +21,7 @@ macro_rules! for_fields {
             trails 38, trails_speed 38, trails_behind 38, trails_ahead 38, trails_width 38, trails_glow 38,
             trails_fade 38, trails_jumps 38, tags 39, colour 40, weapon_fire 41,
             weather 42, snow 42, snow_build 42, snow_from 42, overcast 42, falling 42,
-            falling_amount 42, wind 42, wind_dir 42, lights 42, haze_sky 43)
+            falling_amount 42, wind 42, wind_dir 42, lights 42, haze_sky 43, haze_skybox 44)
     };
 }
 
@@ -79,6 +79,8 @@ pub(crate) fn default_settings() -> Settings {
         haze_colour: crate::look::AUTO,
         // Clear above the horizon, as on a hazy day; falling snow sets it to all of the sky.
         haze_sky: 0.0,
+        // The map's 3D skybox far off in the haze, still showing (the runner's default).
+        haze_skybox: 0.25,
         // Light shafts, from the depth and the map's sun: off unless chosen.
         shafts: false,
         shafts_strength: 1.5,

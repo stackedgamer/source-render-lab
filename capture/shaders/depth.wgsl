@@ -113,6 +113,12 @@ struct Params {
     decor_base: u32,
     // How much of the sky overhead the haze covers (0: clear above the horizon, 1: all of it).
     haze_sky: f32,
+    // The 3D skybox's scenery: how many units of the world one of its
+    // miniature's stands for in the haze (1 its own size, up to the
+    // sky_camera's scale: its real distance); 0: taken as sky.
+    skybox_reach: f32,
+    // The 3D skybox's sky_camera's scale (0: no 3D skybox).
+    skybox_scale: f32,
 }
 
 var<immediate> p: Params;
@@ -139,6 +145,10 @@ var<immediate> p: Params;
 // The open-sky grid's heights, two to a word (the first in the low half),
 // OPEN where nothing shelters the cell.
 @group(0) @binding(5) var<storage, read> sky: array<u32>;
+// The 3D skybox's depth (track.rs `sky_due`), as bindings 0 and 1; the
+// scene's own where there is none this frame (then no scenery is found).
+@group(0) @binding(6) var sky_ms: texture_depth_multisampled_2d;
+@group(0) @binding(7) var sky_one: texture_depth_2d;
 
 // The half-resolution grid ambient occlusion works on.
 fn half_size() -> vec2<u32> {
@@ -154,6 +164,23 @@ fn distance(d: f32) -> f32 {
         return p.near * 1e6;
     }
     return p.near / max(1.0 - d * (1.0 - p.near / p.far), 1e-6);
+}
+
+// A half-resolution point's distance. Where the world shows sky but the 3D
+// skybox drew something, the sky's plus the skybox's own distance (in its
+// miniature's units): haze reads it (`scenery`), everything else takes it as
+// sky.
+fn scene_distance(d: f32, sky_d: f32) -> f32 {
+    if (d >= 1.0 && sky_d < 1.0) {
+        return p.near * 1e6 + distance(sky_d);
+    }
+    return distance(d);
+}
+
+// The skybox scenery's distance in its miniature's units at a point whose
+// z is `z`; 0 for the sky itself and anything in the world.
+fn scenery(z: f32) -> f32 {
+    return max(z - p.near * 1e6, 0.0);
 }
 
 // The depth pixel a half-resolution point reads: the top left of its 2x2.
@@ -212,12 +239,14 @@ fn depth_ms(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.half != 0u) {
         if (id.x < hs.x && id.y < hs.y) {
             let q = half_source(id.xy);
-            dst[id.y * hs.x + id.x] = distance(textureLoad(ms, q, 0));
+            dst[id.y * hs.x + id.x] = scene_distance(textureLoad(ms, q, 0), textureLoad(sky_ms, q, 0));
             if (p.dof_radius > 0.0 || p.weather_base != 0u) {
                 let e = block_corner(q);
                 look[pixels_base() + id.y * hs.x + id.x] = vec4(
-                    distance(textureLoad(ms, q, 0)), distance(textureLoad(ms, vec2(e.x, q.y), 0)),
-                    distance(textureLoad(ms, vec2(q.x, e.y), 0)), distance(textureLoad(ms, e, 0)));
+                    scene_distance(textureLoad(ms, q, 0), textureLoad(sky_ms, q, 0)),
+                    scene_distance(textureLoad(ms, vec2(e.x, q.y), 0), textureLoad(sky_ms, vec2(e.x, q.y), 0)),
+                    scene_distance(textureLoad(ms, vec2(q.x, e.y), 0), textureLoad(sky_ms, vec2(q.x, e.y), 0)),
+                    scene_distance(textureLoad(ms, e, 0), textureLoad(sky_ms, e, 0)));
             }
             if (p.weather_base != 0u) {
                 let e = block_corner(q);
@@ -239,12 +268,14 @@ fn depth_one(@builtin(global_invocation_id) id: vec3<u32>) {
     if (p.half != 0u) {
         if (id.x < hs.x && id.y < hs.y) {
             let q = half_source(id.xy);
-            dst[id.y * hs.x + id.x] = distance(textureLoad(one, q, 0));
+            dst[id.y * hs.x + id.x] = scene_distance(textureLoad(one, q, 0), textureLoad(sky_one, q, 0));
             if (p.dof_radius > 0.0 || p.weather_base != 0u) {
                 let e = block_corner(q);
                 look[pixels_base() + id.y * hs.x + id.x] = vec4(
-                    distance(textureLoad(one, q, 0)), distance(textureLoad(one, vec2(e.x, q.y), 0)),
-                    distance(textureLoad(one, vec2(q.x, e.y), 0)), distance(textureLoad(one, e, 0)));
+                    scene_distance(textureLoad(one, q, 0), textureLoad(sky_one, q, 0)),
+                    scene_distance(textureLoad(one, vec2(e.x, q.y), 0), textureLoad(sky_one, vec2(e.x, q.y), 0)),
+                    scene_distance(textureLoad(one, vec2(q.x, e.y), 0), textureLoad(sky_one, vec2(q.x, e.y), 0)),
+                    scene_distance(textureLoad(one, e, 0), textureLoad(sky_one, e, 0)));
             }
             if (p.weather_base != 0u) {
                 look[other_base() + id.y * hs.x + id.x] = vec4(0.0);
@@ -386,10 +417,15 @@ fn elevation(x: i32, y: i32) -> f32 {
     return -d.x * sin(p.roll) * cp + d.y * cos(p.roll) * cp - d.z * sin(p.pitch);
 }
 
-// The haze's amount at a distance; the sky (and the 3D skybox, which the depth
-// shows as sky) takes the amount far away, fading out above the horizon the
-// way the sky clears overhead, less so by haze_sky (a snowstorm hides it all).
+// The haze's amount at a distance; the sky takes the amount far away, fading
+// out above the horizon the way the sky clears overhead, less so by haze_sky
+// (a snowstorm hides it all). The 3D skybox's scenery fades by its own
+// distance, so it stays part of the world in the haze (`skybox_reach`).
 fn haze_amount(x: i32, y: i32, c: vec3<f32>) -> f32 {
+    let s = scenery(c.z);
+    if (s > 0.0 && p.skybox_reach > 0.0) {
+        return 1.0 - exp2(-p.haze_density * max(s * p.skybox_reach - p.haze_start, 0.0) / 1000.0);
+    }
     if (c.z > SKY) {
         let far = 1.0 - exp2(-p.haze_density * max(16384.0 - p.haze_start, 0.0) / 1000.0);
         return far * mix(1.0 - smoothstep(0.0, 0.35, elevation(x, y)), 1.0, p.haze_sky);
@@ -690,9 +726,22 @@ fn look_at(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
                 v.z = min(lit, 1.0 / 0.86);
             }
-        } else if (p.plain != 0u) {
-            // The sky: the overcast's amount; each pixel goes grey by its own colour (nv12.wgsl `apply_look`).
-            look[relight_base() + i] = vec4(vec3(p.overcast), 1.0);
+        } else {
+            if (p.plain != 0u) {
+                // The sky: the overcast's amount; each pixel goes grey by its own colour (nv12.wgsl `apply_look`).
+                look[relight_base() + i] = vec4(vec3(p.overcast), 1.0);
+            }
+            if (p.snow > 0.0 && scenery(c.z) > 0.0) {
+                // Snow on the 3D skybox's scenery (settled.wgsl `scenery_snow`)
+                // takes the open surfaces' light, as the world's does where its
+                // own isn't known; without the plain frame most of the scene's.
+                let kept = look[overcast_kept()].w;
+                var lit = 0.8 * look[scene_light_at()].x / 0.3;
+                if (p.plain != 0u && kept > 0.0) {
+                    lit = mix(kept, dot(grey_sky(kept, vec3(0.0, 0.0, 1.0)), LUMA), p.overcast);
+                }
+                v.z = min(lit, 1.0 / 0.86);
+            }
         }
         look[p.weather_base + i] = v;
     }

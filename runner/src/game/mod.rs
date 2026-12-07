@@ -11,6 +11,7 @@ pub mod note_font;
 pub mod player_models;
 pub mod profile;
 pub mod rcon;
+pub mod sky_camera;
 pub mod sun;
 pub mod video;
 pub mod video_registry;

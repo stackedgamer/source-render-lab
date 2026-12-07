@@ -23,6 +23,9 @@ pub struct Look {
     pub haze_colour: Option<String>,
     /// How much of the sky overhead the haze covers, 0-1 (0: it clears above the horizon).
     pub haze_sky: f64,
+    /// How far the 3D skybox's scenery reads in the haze, 0-1: 0 as near as
+    /// its miniature, 1 its real distance (gone in any haze).
+    pub haze_skybox: f64,
     /// Light shafts' strength, 0 = off; their length (a share of the way to
     /// the sun on screen); their colour as rrggbb, None = the map's sun's.
     pub light_shafts: f64,
@@ -48,6 +51,7 @@ impl Default for Look {
             haze_start: 0.0,
             haze_colour: None,
             haze_sky: 0.0,
+            haze_skybox: 0.25,
             light_shafts: 0.0,
             light_shafts_length: 0.5,
             light_shafts_colour: None,
@@ -74,6 +78,7 @@ pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("haze_start", "where the haze starts, 0-65536 game units (0)"),
     ("haze_colour", "the haze's colour as rrggbb, or auto: the sky's near the horizon, indoors the far walls', a snowy grey while snow falls (auto)"),
     ("haze_sky", "how much of the sky overhead the haze covers, 0-1: 0 clears above the horizon (a hazy day), 1 hides the whole sky (a snowstorm) (0)"),
+    ("haze_skybox", "how far the map's 3D skybox reads in the haze, 0-1: 0 as near as its miniature, 1 its real distance, gone in any haze (0.25)"),
     ("light_shafts", "beams of sunlight from the sky when the sun is on or near the screen: strength 0-4, 0 = off (0)"),
     ("light_shafts_length", "how far the light shafts reach, 0.1-1 of the way to the sun (0.5)"),
     ("light_shafts_colour", "the light shafts' colour as rrggbb, or auto: the map's sun's (auto)"),
@@ -119,6 +124,7 @@ impl Look {
             "haze" => range(key, v, 0.0, 16.0, "0 (off) to 16").map(|n| self.haze = n),
             "haze_start" => range(key, v, 0.0, 65536.0, "0-65536 game units").map(|n| self.haze_start = n),
             "haze_sky" => range(key, v, 0.0, 1.0, "0-1").map(|n| self.haze_sky = n),
+            "haze_skybox" => range(key, v, 0.0, 1.0, "0-1").map(|n| self.haze_skybox = n),
             "haze_colour" if is_auto(v) => {
                 self.haze_colour = None;
                 Ok(())
@@ -181,6 +187,7 @@ impl Look {
             set("SRL_CAPTURE_HAZE", num(self.haze));
             set("SRL_CAPTURE_HAZE_START", num(self.haze_start));
             set("SRL_CAPTURE_HAZE_SKY", num(self.haze_sky));
+            set("SRL_CAPTURE_HAZE_SKYBOX", num(self.haze_skybox));
             let auto = match self.weather.falling {
                 Some(crate::weather::settings::Falling::Snow) => SNOW_HAZE.map(|v| format!("{v:02x}")).concat(),
                 _ => "auto".into(),
@@ -241,6 +248,7 @@ impl Look {
             ("SRL_CAPTURE_HAZE_START", "haze_start"),
             ("SRL_CAPTURE_HAZE_COLOUR", "haze_colour"),
             ("SRL_CAPTURE_HAZE_SKY", "haze_sky"),
+            ("SRL_CAPTURE_HAZE_SKYBOX", "haze_skybox"),
             ("SRL_CAPTURE_SHAFTS", "light_shafts"),
             ("SRL_CAPTURE_SHAFTS_LENGTH", "light_shafts_length"),
             ("SRL_CAPTURE_SHAFTS_COLOUR", "light_shafts_colour"),
@@ -332,6 +340,7 @@ mod tests {
             ("haze", json!(0.5)),
             ("haze_colour", json!("102030")),
             ("haze_sky", json!(0.8)),
+            ("haze_skybox", json!(0.6)),
             ("light_shafts", json!(1.5)),
             ("light_shafts_length", json!(0.7)),
             ("bounce_light", json!(1.5)),

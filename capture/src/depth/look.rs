@@ -37,6 +37,10 @@ pub(crate) struct Haze {
     /// How much of the sky overhead it covers, 0-1: 0 clears above the
     /// horizon (a hazy day), 1 the whole sky (a snowstorm: no skybox shows).
     pub sky: f32,
+    /// The 3D skybox's scenery fades by its own distance times this (1: as
+    /// near as its miniature, the sky_camera's scale: its real distance); 0
+    /// without a 3D skybox: taken as sky.
+    pub skybox_reach: f32,
 }
 
 #[derive(Clone)]
@@ -117,6 +121,14 @@ pub(crate) struct Look {
     pub weather: Option<Weather>,
     /// The picture's colour; needs no depth.
     pub tone: Option<Tone>,
+    /// The map's 3D skybox, its sky_camera's scale (`SRL_CAPTURE_SKYBOX`, the
+    /// runner's; the miniature is the world at 1 / scale): haze and settled
+    /// snow take its scenery as part of the world (track.rs `sky_due`).
+    pub skybox: Option<f32>,
+}
+
+fn skybox(v: Option<String>) -> Option<f32> {
+    v?.trim().parse::<f32>().ok().filter(|s| s.is_finite()).map(|s| s.clamp(1.0, 256.0))
 }
 
 impl Look {
@@ -260,6 +272,9 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             start: number("SRL_CAPTURE_HAZE_START").unwrap_or(0.0).clamp(0.0, 65536.0),
             colour: var("SRL_CAPTURE_HAZE_COLOUR").and_then(|c| colour(&c)),
             sky: number("SRL_CAPTURE_HAZE_SKY").unwrap_or(0.0).clamp(0.0, 1.0),
+            skybox_reach: skybox(var("SRL_CAPTURE_SKYBOX")).map_or(0.0, |scale| {
+                1.0 + (scale - 1.0) * number("SRL_CAPTURE_HAZE_SKYBOX").unwrap_or(0.25).clamp(0.0, 1.0)
+            }),
         }),
         shafts: number("SRL_CAPTURE_SHAFTS").filter(|s| *s > 0.0).and_then(|s| {
             Some(Shafts {
@@ -302,6 +317,7 @@ fn read(var: &dyn Fn(&str) -> Option<String>) -> Look {
             (OPEN_SKY.is_some() && any).then_some(w)
         },
         tone: var("SRL_CAPTURE_TONE").and_then(|v| Tone::parse(&v)),
+        skybox: skybox(var("SRL_CAPTURE_SKYBOX")),
     }
 }
 
@@ -323,7 +339,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
         ao: set.ao.clone().or(Some(Ao { strength: 0.0, radius: 48.0, show: false })),
         dof: set.dof.clone().or(Some(Dof { strength: 0.0, focus: None })),
         // Colour None: the sky is read, for when the haze's colour goes to auto.
-        haze: Some(Haze { density: 0.0, start: 0.0, colour: None, sky: 0.0 }),
+        haze: Some(Haze { density: 0.0, start: 0.0, colour: None, sky: 0.0, skybox_reach: 0.0 }),
         shafts: set.shafts.clone().or(sun.map(|sun| Shafts { strength: 0.0, length: 0.5, colour: [1.0; 3], sun })),
         bounce: set.bounce.clone().or(Some(Bounce { light: 0.0, radius: 128.0, show: false })),
         gap: set.gap,
@@ -337,6 +353,7 @@ pub(crate) static LOOK: LazyLock<Look> = LazyLock::new(|| {
             lights: 0.0,
         })),
         tone: set.tone.clone(),
+        skybox: set.skybox,
     }
 });
 
@@ -421,8 +438,9 @@ pub(crate) fn describe() -> Vec<String> {
     if let Some(h) = &look.haze {
         let colour = h.colour.map_or("auto (the sky's, indoors the far walls')".into(), |c| format!("{c:?} (linear)"));
         v.push(format!(
-            "distance haze: density {}, from {} units, colour {colour}, over {} of the sky overhead",
-            h.density, h.start, h.sky
+            "distance haze: density {}, from {} units, colour {colour}, over {} of the sky overhead, \
+             the 3D skybox's scenery at {} times its distance",
+            h.density, h.start, h.sky, h.skybox_reach
         ));
     }
     if let Some(s) = &look.shafts {

@@ -47,8 +47,9 @@ impl Depth {
         layout: vk::ImageLayout,
         frame: vk::ImageView,
         buf: vk::Buffer,
+        sky_depth: vk::ImageView,
     ) -> Result<vk::DescriptorSet, String> {
-        let k = (depth.as_raw(), frame.as_raw(), buf.as_raw(), layout.as_raw());
+        let k = (depth.as_raw(), frame.as_raw(), buf.as_raw(), layout.as_raw(), sky_depth.as_raw());
         if let Some(s) = self.sets.get(&k) {
             return Ok(*s);
         }
@@ -60,6 +61,7 @@ impl Depth {
             )
             .map_err(err)?[0];
         let depth_info = [vk::DescriptorImageInfo::default().image_view(depth).image_layout(layout)];
+        let sky_depth_info = [vk::DescriptorImageInfo::default().image_view(sky_depth).image_layout(layout)];
         let frame_info = [vk::DescriptorImageInfo::default()
             .image_view(frame)
             .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
@@ -78,6 +80,7 @@ impl Depth {
                 write(3, vk::DescriptorType::SAMPLED_IMAGE).image_info(&frame_info),
                 write(4, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&ao_info),
                 write(5, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&sky_info),
+                write(if ms { 6 } else { 7 }, vk::DescriptorType::SAMPLED_IMAGE).image_info(&sky_depth_info),
             ],
             &[],
         );
@@ -120,7 +123,16 @@ impl Depth {
         };
         let ms = img.samples != vk::SampleCountFlags::TYPE_1;
         let view = self.view(d, img)?;
-        let set = self.set(d, view, ms, read_layout, frame.1, buf)?;
+        // The 3D skybox's depth when this frame's was copied and matches the
+        // scene's; else the scene's own, in which no scenery is found.
+        let sky = super::sky_depth()
+            .filter(|s| super::track::sky_fresh() && s.extent == img.extent && s.samples == img.samples)
+            .filter(|s| s.format == img.format && s.layout == read_layout);
+        let sky_view = match sky {
+            Some(s) => self.view(d, &s)?,
+            None => view,
+        };
+        let set = self.set(d, view, ms, read_layout, frame.1, buf, sky_view)?;
 
         let slot = (self.reads as usize) % RING;
         let (cmd, fence, used) = self.ring[slot];
@@ -396,10 +408,13 @@ impl Depth {
         for c in frame {
             ppm.extend_from_slice(&c.to_bits().to_le_bytes()[..3]);
         }
-        std::fs::write(format!("{base}.depth.pgm"), pgm).map_err(|e| e.to_string())?;
+        let name = self.dump_name;
+        std::fs::write(format!("{base}.{name}.pgm"), pgm).map_err(|e| e.to_string())?;
         let raw: Vec<u8> = depth.iter().flat_map(|d| d.to_le_bytes()).collect();
-        std::fs::write(format!("{base}.depth.f32"), raw).map_err(|e| e.to_string())?;
-        std::fs::write(format!("{base}.colour.ppm"), ppm).map_err(|e| e.to_string())?;
+        std::fs::write(format!("{base}.{name}.f32"), raw).map_err(|e| e.to_string())?;
+        if name == "depth" {
+            std::fs::write(format!("{base}.colour.ppm"), ppm).map_err(|e| e.to_string())?;
+        }
         Ok(())
     }
 }
