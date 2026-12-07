@@ -317,14 +317,40 @@ export global AppState {
     callback custom-commit(string);           // keeps the page's text
     // Falling snow brings distance haze when it is off, at the values that hide
     // where the flakes end (docs/weather-falling.md); auto is a snowy grey then.
+    // It follows the snow's Amount (1.5 and all of the sky at 1; a flurry
+    // thinner and the sky showing; a storm thicker, but only to 2.25 at 3:
+    // 4.5 hid the course a few metres ahead) and goes with the snow, until
+    // the haze is changed by hand.
+    public pure function snow-haze-density(amount: float) -> float {
+        return amount <= 1 ? 1.5 * amount : 1.5 + 0.375 * (amount - 1);
+    }
+    public pure function snow-haze-sky(amount: float) -> float { return Math.min(1, amount); }
+    public pure function haze-from-snow(amount: float) -> bool {
+        return root.settings.haze && Math.abs(root.settings.haze-density - root.snow-haze-density(amount)) < 0.01
+            && root.settings.haze-start == 0 && root.settings.haze-colour == transparent
+            && Math.abs(root.settings.haze-sky - root.snow-haze-sky(amount)) < 0.01;
+    }
     public function snow-haze() {
-        if root.settings.weather && root.settings.falling == 1 && !root.settings.haze {
-            root.settings.haze = true;
-            root.settings.haze-density = 1.5;
-            root.settings.haze-start = 0;
-            root.settings.haze-colour = transparent;
-            root.settings.haze-sky = 1;
+        let amount = root.settings.falling-amount;
+        if root.settings.weather && root.settings.falling == 1 {
+            if !root.settings.haze {
+                root.settings.haze = true;
+                root.settings.haze-density = root.snow-haze-density(amount);
+                root.settings.haze-start = 0;
+                root.settings.haze-colour = transparent;
+                root.settings.haze-sky = root.snow-haze-sky(amount);
+            }
+        } else if root.haze-from-snow(amount) {
+            root.settings.haze = false;
         }
+    }
+    // The Amount slider: haze snow set follows it.
+    public function set-falling-amount(amount: float) {
+        if root.settings.weather && root.settings.falling == 1 && root.haze-from-snow(root.settings.falling-amount) {
+            root.settings.haze-density = root.snow-haze-density(amount);
+            root.settings.haze-sky = root.snow-haze-sky(amount);
+        }
+        root.settings.falling-amount = amount;
     }
     public pure function taken(i: int) -> bool { return root.look-custom[i] >= 0; }
     public pure function look-on(i: int, own: bool) -> bool { return root.taken(i) ? root.look-custom[i] == 1 : own; }

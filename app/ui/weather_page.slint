@@ -121,7 +121,7 @@ export component WeatherPage inherits ScrollView {
                     y: (Theme.row-h - self.height) / 2;
                     minimum: 0.25; maximum: 3; step: 0.25;
                     value: AppState.settings.falling-amount;
-                    changed(v) => { AppState.settings.falling-amount = v; AppState.edited(); }
+                    changed(v) => { AppState.set-falling-amount(v); AppState.edited(); }
                 }
                 Value { text: Math.round(AppState.settings.falling-amount * 100) + "%"; }
             }
