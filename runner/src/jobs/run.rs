@@ -154,6 +154,11 @@ pub fn render_logged(
     output: &Path,
 ) -> (Result<Rendered, RenderError>, Option<PathBuf>) {
     let game_log = s.lab.out_dir().join("render.log");
+    let mut settings = settings.clone();
+    if matches!(plan, Plan::Momentum(_)) {
+        // Its check said so (momentum::render::NO_WEATHER); no grid, no spare frame.
+        settings.look.weather = Default::default();
+    }
     let settings = &settings.for_render();
     let started = std::time::SystemTime::now();
     s.start_job(n, plan.seconds());

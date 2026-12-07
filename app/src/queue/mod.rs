@@ -103,6 +103,10 @@ impl Item {
     pub(crate) fn takes_camera(&self) -> bool {
         self.game.folder != MOMENTUM.folder
     }
+    /// Weather works in its game: Momentum's maps can't be read for it yet and its game gives no camera (docs/weather.md).
+    pub(crate) fn takes_weather(&self) -> bool {
+        self.game.folder != MOMENTUM.folder
+    }
     /// A CS:S file: its followed player can wear another of CS:S's models on camera keys.
     pub(crate) fn wears_css_model(&self) -> bool {
         self.game.folder == CSS.folder

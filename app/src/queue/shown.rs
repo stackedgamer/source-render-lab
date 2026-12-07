@@ -120,6 +120,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
         ui.state().set_mask(mask as u32 as i32);
         ui.state().set_mask_hi((mask >> 32) as i32);
         ui.state().set_race_row(a.scope_defaults || a.sel.is_some_and(|i| a.items[i].is_race()));
+        ui.state().set_weather_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].takes_weather()));
         let race_map = a
             .sel
             .filter(|_| !a.scope_defaults)

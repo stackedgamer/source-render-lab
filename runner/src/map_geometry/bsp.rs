@@ -78,8 +78,10 @@ pub(super) type Place = [[f32; 3]; 4];
 const IDENTITY: Place = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]];
 
 impl Bsp {
-    /// Source maps of version 19 to 21 (CS:S, TF2, DoD:S, HL2DM); later ones pack
-    /// their lumps differently.
+    /// Source maps of version 19 to 21 (CS:S, TF2, DoD:S, HL2DM) with plain
+    /// lumps. Momentum's maps pack every lump with LZMA (version 20 too), and
+    /// Strata's version 25 widens them: read as plain, the packed bytes sent the
+    /// face walk through billions of made-up faces.
     pub(super) fn open(data: Vec<u8>) -> Result<Bsp, String> {
         if data.get(0..4) != Some(b"VBSP") {
             return Err("not a Source map (VBSP)".into());
@@ -88,8 +90,11 @@ impl Bsp {
         if !(19..=21).contains(&version) {
             return Err(format!("maps of version {version} aren't read yet"));
         }
-        let entities = map_entities::from_bsp(&data).unwrap_or_default();
-        Ok(Bsp { data, entities })
+        let map = Bsp { entities: map_entities::from_bsp(&data).unwrap_or_default(), data };
+        if [MODELS, FACES, FACES_HDR, VERTEXES].iter().any(|&l| map.lump(l).starts_with(b"LZMA")) {
+            return Err("maps with packed lumps (Momentum Mod's) aren't read yet".into());
+        }
+        Ok(map)
     }
 
     pub(super) fn lump(&self, i: usize) -> &[u8] {
@@ -195,7 +200,9 @@ impl Bsp {
         for (model, place) in self.placed_models() {
             let m = 48 * model;
             let (Some(first), Some(count)) = (i32_at(models, m + 40), i32_at(models, m + 44)) else { continue };
-            for f in first.max(0) as usize..(first.max(0) + count.max(0)) as usize {
+            // A broken model's range never runs past the faces there are.
+            let first = first.max(0) as usize;
+            for f in first..first.saturating_add(count.max(0) as usize).min(faces.len() / 56) {
                 let fo = 56 * f;
                 let Some(ti) = i16_at(faces, fo + 10).filter(|t| *t >= 0) else { continue };
                 let t = 72 * ti as usize;
@@ -293,4 +300,46 @@ pub(super) fn apply(m: &Place, p: [f32; 3]) -> [f32; 3] {
 
 pub(super) fn rotate(m: &Place, p: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| m[0][i] * p[0] + m[1][i] * p[1] + m[2][i] * p[2])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A version 20 map holding only its header and `lump` as its models.
+    fn map_with_models(lump: &[u8]) -> Vec<u8> {
+        let mut b = b"VBSP".to_vec();
+        b.extend_from_slice(&20i32.to_le_bytes());
+        b.resize(8 + 64 * 16 + 4, 0);
+        let (at, start) = (8 + 16 * MODELS, b.len() as i32);
+        b[at..at + 4].copy_from_slice(&start.to_le_bytes());
+        b[at + 4..at + 8].copy_from_slice(&(lump.len() as i32).to_le_bytes());
+        b.extend_from_slice(lump);
+        b
+    }
+
+    #[test]
+    fn packed_lumps_are_refused_at_once() {
+        let err = Bsp::open(map_with_models(b"LZMA\x10\0\0\0")).err().unwrap();
+        assert!(err.contains("packed"), "{err}");
+        assert!(Bsp::open(map_with_models(&[0; 48])).is_ok());
+    }
+
+    #[test]
+    fn a_model_past_the_faces_reads_nothing() {
+        // Model 0 claims a billion faces from 0; there are none.
+        let mut model = [0u8; 48];
+        model[44..48].copy_from_slice(&1_000_000_000i32.to_le_bytes());
+        let mut map = Bsp::open(map_with_models(&model)).unwrap();
+        map.data.extend_from_slice(&[0; 56]);
+        let (faces_at, len) = (map.data.len() - 56, 56i32);
+        let h = 8 + 16 * FACES;
+        map.data[h..h + 4].copy_from_slice(&(faces_at as i32).to_le_bytes());
+        map.data[h + 4..h + 8].copy_from_slice(&len.to_le_bytes());
+        let started = std::time::Instant::now();
+        let mut n = 0;
+        map.brushes(None, &mut |_| n += 1).unwrap();
+        assert_eq!(n, 0);
+        assert!(started.elapsed().as_secs() < 1);
+    }
 }

@@ -225,6 +225,7 @@ export global AppState {
     in property <string> speed-note;
     in-out property <Clip> clip-info;
     in property <bool> race-row;              // the selected row is a race, or the defaults: the ghost settings apply
+    in property <bool> weather-ok: true;      // the selected row's game takes weather (not Momentum yet), or the defaults
     // The selected race's map: what lines its runs made from a demo up (race_start.rs), and whether it's yours.
     in property <string> race-start;
     in property <bool> race-start-mine;
