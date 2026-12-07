@@ -171,7 +171,7 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
             if warn.is_empty() {
                 let parts = unread_parts(&ov.unread, it.start, it.end);
                 if !parts.is_empty() {
-                    (warn, unread) = (format!("Parts of this replay couldn't be read: {parts}"), true);
+                    (warn, unread) = (format!("Speed, keys and timer stop at {parts}"), true);
                 }
             }
             // Speed of whom the video shows: the followed player, or the one player.
