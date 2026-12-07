@@ -5,10 +5,10 @@ use std::path::Path;
 
 pub const MAGIC: &[u8] = b"MMTV";
 
-/// The header's facts. Neither format is published; the offsets were read from
-/// a leaderboard replay and checked against the API's record of it (run time
-/// to the last digit, map, player). Older runs are format 1: the same header,
-/// one byte fewer before the run's stats.
+/// The header's facts. Its layout is Momentum's own (`ReplayHeader`, in
+/// their website's replay reader, libs/formats/replay); the frames after
+/// it are not published (docs/momentum-mtv.md). Older runs are format 1:
+/// the same header without the last byte (the style).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MtvHeader {
     pub map: String,
@@ -37,10 +37,14 @@ pub fn parse(b: &[u8]) -> Result<MtvHeader> {
         return Err(bad(&format!("format {version}; only formats 1 and 2 are read")));
     }
     // 0x08 date (ms), 0x10 map (64), 0x50 map SHA-1 (41), 0x79 game mode,
-    // 0x7a ?, 0x7b tick interval (f32), 0x7f Steam ID, 0x87 player (32),
-    // 0xa7 track type, 0xa8 track number, 0xa9 run time (f64), 0xb1 ticks.
+    // 0x7a compression, 0x7b tick interval (f32), 0x7f Steam ID, 0x87 player
+    // (32), 0xa7 track type, 0xa8 track number, 0xa9 run time (f64), 0xb1
+    // frames; then the stream's counts (stream.rs), 0xc2 the style.
     if b.len() < 0xb5 {
         return Err(bad("too short"));
+    }
+    if !(1..=2).contains(&b[0x7a]) {
+        return Err(bad(&format!("compression {}; only LZMA (1) and Zstandard (2) are read", b[0x7a])));
     }
     let interval = f32::from_le_bytes(b[0x7b..0x7f].try_into().unwrap());
     let run_time = f64::from_le_bytes(b[0xa9..0xb1].try_into().unwrap());

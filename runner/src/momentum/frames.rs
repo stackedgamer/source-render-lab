@@ -308,7 +308,8 @@ mod tests {
 
     /// The largest "maxHorizontalSpeed" in the stats JSON before the packed frames.
     fn top_speed_in_stats(bytes: &[u8]) -> f64 {
-        let end = bytes.windows(5).position(|w| w == b"\0LZMA").unwrap();
+        // The stats end where the packed stream starts: LZMA's or Zstandard's magic.
+        let end = bytes.windows(5).position(|w| w == b"\0LZMA" || w == b"\0\x28\xb5\x2f\xfd").unwrap();
         let text = String::from_utf8_lossy(&bytes[..end]);
         text.split("\"maxHorizontalSpeed\":")
             .skip(1)

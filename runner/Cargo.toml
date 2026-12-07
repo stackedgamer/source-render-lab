@@ -24,9 +24,11 @@ tiny-skia = "0.12"
 ttf-parser = "0.25"
 fontdb = "0.24"
 
-# Momentum replays pack their frames with LZMA (momentum/frames.rs): a small
-# pure-Rust decoder, rather than linking liblzma.
+# Momentum replays pack their frames with LZMA, some with Zstandard
+# (momentum/stream.rs): small pure-Rust decoders, rather than linking
+# liblzma or libzstd.
 lzma-rs = "0.3"
+ruzstd = "0.8"
 
 [target."cfg(windows)".dependencies]
 # Whether the runner runs as administrator (game/elevation.rs); already in the

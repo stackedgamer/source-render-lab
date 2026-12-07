@@ -61,7 +61,9 @@ pub fn width(class: &str, prop: &str) -> Option<Width> {
         | "m_bPrimed"
         | "m_bNeedsRepress"
         | "m_bHandheldDestroyed"
-        | "m_bIsChargeEnabled" => B(1),
+        | "m_bIsChargeEnabled"
+        | "m_bPinPulled"
+        | "m_bRedraw" => B(1),
         "m_ubEFNoInterpParity" | "m_nViewModelIndex" | "m_nMuzzleFlashParity" | "m_iState" | "m_fInSpecialReload" => {
             B(2)
         }
