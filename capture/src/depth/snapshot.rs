@@ -1,4 +1,4 @@
-// The game's depth: copying the scene's depth inside the game's own command buffer, before a later pass clears it.
+// The game's depth: copying the scene's depth inside the game's own command buffer, before a later pass clears it; and the 3D skybox's, before the game clears it for the world.
 
 use super::err;
 use super::track::{self, DepthImage};
@@ -19,7 +19,11 @@ struct Snapshot {
 
 unsafe impl Send for Snapshot {}
 
-static SNAPSHOT: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
+type Slot = std::sync::Mutex<Option<Snapshot>>;
+static SNAPSHOT: Slot = std::sync::Mutex::new(None);
+/// The 3D skybox's depth: Source draws the skybox into the scene's depth
+/// first, then clears it for the world (track.rs `sky_due`).
+static SKY: Slot = std::sync::Mutex::new(None);
 const SNAP_QUERIES: u64 = 16;
 
 impl Snapshot {
@@ -62,7 +66,7 @@ impl Snapshot {
                 None,
             )
             .map_err(err)?;
-        log!("depth: copying the scene's depth after its pass ({:?} x{})", src.format, src.samples.as_raw());
+        log!("depth: copying depth ({:?} x{})", src.format, src.samples.as_raw());
         let depth = DepthImage { image, layout: vk::ImageLayout::UNDEFINED, ..*src };
         Ok(Snapshot { depth, mem, queries, copies: 0, copied_ns: 0.0, timed: 0 })
     }
@@ -71,7 +75,16 @@ impl Snapshot {
 /// Records the copy of `src` into the snapshot, in the game's command buffer
 /// `cmd` just after the scene's pass ended.
 pub(crate) unsafe fn snapshot(dd: &DeviceData, cmd: vk::CommandBuffer, src: &DepthImage) {
-    let mut guard = SNAPSHOT.lock().unwrap();
+    copy_into(&SNAPSHOT, dd, cmd, src);
+}
+
+/// Records the copy of `src`, holding the 3D skybox, before the game clears it.
+pub(crate) unsafe fn sky_snapshot(dd: &DeviceData, cmd: vk::CommandBuffer, src: &DepthImage) {
+    copy_into(&SKY, dd, cmd, src);
+}
+
+unsafe fn copy_into(slot: &Slot, dd: &DeviceData, cmd: vk::CommandBuffer, src: &DepthImage) {
+    let mut guard = slot.lock().unwrap();
     if guard.as_ref().is_some_and(|s| s.depth.extent != src.extent || s.depth.format != src.format) {
         // The old copy may still be in use on the GPU: left alone (a debug test).
         log!("depth: the scene's depth changed size, copying into a new image");
@@ -187,6 +200,11 @@ pub(crate) fn snapshot_depth() -> Option<DepthImage> {
     SNAPSHOT.lock().unwrap().as_ref().map(|s| s.depth)
 }
 
+/// The 3D skybox's depth, if it has been copied.
+pub(crate) fn sky_depth() -> Option<DepthImage> {
+    SKY.lock().unwrap().as_ref().map(|s| s.depth)
+}
+
 pub(super) fn snapshot_log() {
     if let Some(s) = SNAPSHOT.lock().unwrap().as_ref()
         && s.timed > 0
@@ -196,9 +214,11 @@ pub(super) fn snapshot_log() {
 }
 
 pub(super) unsafe fn snapshot_destroy(d: &ash::Device) {
-    if let Some(s) = SNAPSHOT.lock().unwrap().take() {
-        d.destroy_image(s.depth.image, None);
-        d.free_memory(s.mem, None);
-        d.destroy_query_pool(s.queries, None);
+    for slot in [&SNAPSHOT, &SKY] {
+        if let Some(s) = slot.lock().unwrap().take() {
+            d.destroy_image(s.depth.image, None);
+            d.free_memory(s.mem, None);
+            d.destroy_query_pool(s.queries, None);
+        }
     }
 }

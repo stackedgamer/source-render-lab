@@ -14,7 +14,7 @@ use crate::config::STARTED;
 use crate::{DeviceData, DeviceState};
 use ash::vk::{self, Handle};
 pub(crate) use snapshot::snapshot;
-pub(crate) use snapshot::snapshot_depth;
+pub(crate) use snapshot::{sky_depth, sky_snapshot, snapshot_depth};
 use snapshot::{snapshot_destroy, snapshot_log};
 use std::{collections::HashMap, ffi::CStr, sync::atomic::Ordering};
 use track::DepthImage;
@@ -46,7 +46,7 @@ pub(crate) struct Depth {
     /// Multisampled depth, single-sampled depth, the followed values, the effects per point, the plain frame kept, settled snow.
     pipes: [vk::Pipeline; 6],
     desc_pool: vk::DescriptorPool,
-    sets: HashMap<(u64, u64, u64, i32), vk::DescriptorSet>,
+    sets: HashMap<(u64, u64, u64, i32, u64), vk::DescriptorSet>,
     views: HashMap<u64, vk::ImageView>,
     queries: vk::QueryPool,
     ring: Vec<(vk::CommandBuffer, vk::Fence, bool)>,
@@ -79,6 +79,8 @@ pub(crate) struct Depth {
     fall: falling::FallClock,
     srgb: bool,
     dump: Vec<u64>,
+    /// The dump's depth file name: "depth", or "skydepth" for the 3D skybox's.
+    dump_name: &'static str,
     cost: bool,
     presents: u64,
     chosen: u64,
@@ -170,6 +172,8 @@ impl Depth {
             binding(3, vk::DescriptorType::SAMPLED_IMAGE),
             binding(4, vk::DescriptorType::STORAGE_BUFFER),
             binding(5, vk::DescriptorType::STORAGE_BUFFER),
+            binding(6, vk::DescriptorType::SAMPLED_IMAGE),
+            binding(7, vk::DescriptorType::SAMPLED_IMAGE),
         ];
         let set_layout = d
             .create_descriptor_set_layout(&vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings), None)
@@ -209,7 +213,7 @@ impl Depth {
             pipeline(include_bytes!(concat!(env!("OUT_DIR"), "/snow_pixels.spv")), c"snow_pixels")?,
         ];
         let sizes = [
-            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 192 },
+            vk::DescriptorPoolSize { ty: vk::DescriptorType::SAMPLED_IMAGE, descriptor_count: 288 },
             vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 192 },
         ];
         let desc_pool = d
@@ -277,6 +281,7 @@ impl Depth {
             last: None,
             srgb: false,
             dump,
+            dump_name: "depth",
             cost,
             presents: 0,
             chosen: 0,
@@ -448,6 +453,12 @@ pub(crate) unsafe fn on_present(
     }
     if dump {
         probe.read(dd, queue, &img, frame, read::Read::Dump)?;
+        if let Some(sky) = sky_depth() {
+            probe.dump_name = "skydepth";
+            let r = probe.read(dd, queue, &sky, frame, read::Read::Dump);
+            probe.dump_name = "depth";
+            r?;
+        }
     }
     Ok(effects)
 }

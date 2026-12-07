@@ -17,10 +17,15 @@ pub struct Look {
     pub depth_of_field: f64,
     pub depth_of_field_focus: Option<f64>,
     /// Haze's density, 0 = off; where it starts, in game units; its colour as
-    /// rrggbb, None = auto (the sky's; indoors the far walls').
+    /// rrggbb, None = auto (the sky's, indoors the far walls'; with falling snow, `SNOW_HAZE`).
     pub haze: f64,
     pub haze_start: f64,
     pub haze_colour: Option<String>,
+    /// How much of the sky overhead the haze covers, 0-1 (0: it clears above the horizon).
+    pub haze_sky: f64,
+    /// How far the 3D skybox's scenery reads in the haze, 0-1: 0 as near as
+    /// its miniature, 1 its real distance (gone in any haze).
+    pub haze_skybox: f64,
     /// Light shafts' strength, 0 = off; their length (a share of the way to
     /// the sun on screen); their colour as rrggbb, None = the map's sun's.
     pub light_shafts: f64,
@@ -45,6 +50,8 @@ impl Default for Look {
             haze: 0.0,
             haze_start: 0.0,
             haze_colour: None,
+            haze_sky: 0.0,
+            haze_skybox: 0.25,
             light_shafts: 0.0,
             light_shafts_length: 0.5,
             light_shafts_colour: None,
@@ -57,6 +64,11 @@ impl Default for Look {
 }
 
 /// The settings' names and help lines, for `Settings`' list.
+/// The haze's auto colour while snow falls: a cool light grey near the
+/// flakes' own, so distant flakes melt into it (the sky's would tint a
+/// snowstorm blue, a rock-walled map's brown).
+pub const SNOW_HAZE: [u8; 3] = [0xc4, 0xc8, 0xcf];
+
 pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("ambient_occlusion", "soft shadows where surfaces meet, from the depth: strength 0-4, 0 = off (0)"),
     ("ambient_occlusion_radius", "how far ambient occlusion looks for surfaces, 8-256 game units (48)"),
@@ -64,7 +76,9 @@ pub const LOOK_SETTINGS: &[(&str, &str)] = &[
     ("depth_of_field_focus", "the sharp distance in game units, 8-65536, or auto: the followed player with camera keys, else what is at the screen centre (auto)"),
     ("haze", "far parts of the map fade into a colour: density 0-16, 0 = off; 1 = half faded 1000 units on (0)"),
     ("haze_start", "where the haze starts, 0-65536 game units (0)"),
-    ("haze_colour", "the haze's colour as rrggbb, or auto: the sky's near the horizon, indoors the far walls' (auto)"),
+    ("haze_colour", "the haze's colour as rrggbb, or auto: the sky's near the horizon, indoors the far walls', a snowy grey while snow falls (auto)"),
+    ("haze_sky", "how much of the sky overhead the haze covers, 0-1: 0 clears above the horizon (a hazy day), 1 hides the whole sky (a snowstorm) (0)"),
+    ("haze_skybox", "how far the map's 3D skybox reads in the haze, 0-1: 0 as near as its miniature, 1 its real distance, gone in any haze (0.25)"),
     ("light_shafts", "beams of sunlight from the sky when the sun is on or near the screen: strength 0-4, 0 = off (0)"),
     ("light_shafts_length", "how far the light shafts reach, 0.1-1 of the way to the sun (0.5)"),
     ("light_shafts_colour", "the light shafts' colour as rrggbb, or auto: the map's sun's (auto)"),
@@ -109,6 +123,8 @@ impl Look {
                 .map(|n| self.depth_of_field_focus = Some(n)),
             "haze" => range(key, v, 0.0, 16.0, "0 (off) to 16").map(|n| self.haze = n),
             "haze_start" => range(key, v, 0.0, 65536.0, "0-65536 game units").map(|n| self.haze_start = n),
+            "haze_sky" => range(key, v, 0.0, 1.0, "0-1").map(|n| self.haze_sky = n),
+            "haze_skybox" => range(key, v, 0.0, 1.0, "0-1").map(|n| self.haze_skybox = n),
             "haze_colour" if is_auto(v) => {
                 self.haze_colour = None;
                 Ok(())
@@ -170,7 +186,13 @@ impl Look {
         if self.haze > 0.0 {
             set("SRL_CAPTURE_HAZE", num(self.haze));
             set("SRL_CAPTURE_HAZE_START", num(self.haze_start));
-            set("SRL_CAPTURE_HAZE_COLOUR", self.haze_colour.clone().unwrap_or_else(|| "auto".into()));
+            set("SRL_CAPTURE_HAZE_SKY", num(self.haze_sky));
+            set("SRL_CAPTURE_HAZE_SKYBOX", num(self.haze_skybox));
+            let auto = match self.weather.falling {
+                Some(crate::weather::settings::Falling::Snow) => SNOW_HAZE.map(|v| format!("{v:02x}")).concat(),
+                _ => "auto".into(),
+            };
+            set("SRL_CAPTURE_HAZE_COLOUR", self.haze_colour.clone().unwrap_or(auto));
         }
         if self.light_shafts > 0.0 {
             set("SRL_CAPTURE_SHAFTS", num(self.light_shafts));
@@ -225,6 +247,8 @@ impl Look {
             ("SRL_CAPTURE_HAZE", "haze"),
             ("SRL_CAPTURE_HAZE_START", "haze_start"),
             ("SRL_CAPTURE_HAZE_COLOUR", "haze_colour"),
+            ("SRL_CAPTURE_HAZE_SKY", "haze_sky"),
+            ("SRL_CAPTURE_HAZE_SKYBOX", "haze_skybox"),
             ("SRL_CAPTURE_SHAFTS", "light_shafts"),
             ("SRL_CAPTURE_SHAFTS_LENGTH", "light_shafts_length"),
             ("SRL_CAPTURE_SHAFTS_COLOUR", "light_shafts_colour"),
@@ -287,12 +311,36 @@ mod tests {
     }
 
     #[test]
+    fn auto_haze_goes_grey_in_falling_snow() {
+        let haze_colour = |l: &Look| {
+            let mut c = String::new();
+            l.env(|k, v| {
+                if k == "SRL_CAPTURE_HAZE_COLOUR" {
+                    c = v;
+                }
+            });
+            c
+        };
+        let mut l = Look::default();
+        l.set("haze", &json!(1.5)).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "auto");
+        l.set("weather", &json!({"falling": "rain"})).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "auto");
+        l.set("weather", &json!({"falling": "snow"})).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "c4c8cf");
+        l.set("haze_colour", &json!("102030")).unwrap().unwrap();
+        assert_eq!(haze_colour(&l), "102030");
+    }
+
+    #[test]
     fn round_trips_through_env() {
         let mut l = Look::default();
         for (k, v) in [
             ("depth_of_field", json!(2)),
             ("haze", json!(0.5)),
             ("haze_colour", json!("102030")),
+            ("haze_sky", json!(0.8)),
+            ("haze_skybox", json!(0.6)),
             ("light_shafts", json!(1.5)),
             ("light_shafts_length", json!(0.7)),
             ("bounce_light", json!(1.5)),

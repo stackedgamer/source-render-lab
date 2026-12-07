@@ -4,21 +4,21 @@ import { AppState } from "state.slint";
 
 export component DepthEffects inherits VerticalLayout {
     for e[i] in [
-        { name: "Depth of field", bit: 19, b2: 20, b3: 20, ok: true, on: AppState.settings.dof,
+        { name: "Depth of field", bit: 19, b2: 20, b3: 20, b4: 20, ok: true, on: AppState.settings.dof,
           help: AppState.settings.dof ? "Background soft, what you look at sharp" : "The background softly out of focus" },
-        { name: "Distance haze", bit: 21, b2: 22, b3: 23, ok: true, on: AppState.settings.haze,
+        { name: "Distance haze", bit: 21, b2: 22, b3: 23, b4: 43, ok: true, on: AppState.settings.haze,
           help: "Far parts of the map fade into a colour" },
-        { name: "Light shafts", bit: 24, b2: 25, b3: 26, ok: true, on: AppState.settings.shafts,
+        { name: "Light shafts", bit: 24, b2: 25, b3: 26, b4: 26, ok: true, on: AppState.settings.shafts,
           help: "Beams of sunlight through gaps and around edges" },
-        { name: "Bounced light", bit: 30, b2: 30, b3: 30, ok: true, on: AppState.settings.bounce,
+        { name: "Bounced light", bit: 30, b2: 30, b3: 30, b4: 30, ok: true, on: AppState.settings.bounce,
           help: "Lit surfaces tint nearby ones with their colour" },
-        { name: "Weather", bit: 42, b2: 42, b3: 42, ok: AppState.weather-ok, on: AppState.settings.weather,
+        { name: "Weather", bit: 42, b2: 42, b3: 42, b4: 42, ok: AppState.weather-ok, on: AppState.settings.weather,
           help: !AppState.weather-ok ? "Not in Momentum Mod yet" : AppState.settings.weather ? "Snow where the sky is open" : "Snow on the ground and on top of things" }]: SettingRow {
         label: e.name;
         help: e.help;
         // The dot and reset cover the page's settings too.
-        changed: AppState.ch(e.bit) || AppState.ch(e.b2) || AppState.ch(e.b3);
-        reset => { AppState.reset-field(e.bit); AppState.reset-field(e.b2); AppState.reset-field(e.b3); }
+        changed: AppState.ch(e.bit) || AppState.ch(e.b2) || AppState.ch(e.b3) || AppState.ch(e.b4);
+        reset => { AppState.reset-field(e.bit); AppState.reset-field(e.b2); AppState.reset-field(e.b3); AppState.reset-field(e.b4); }
         if e.ok: EditLink { clicked => { AppState.page = i == 4 ? 15 : 5 + i; } }
         Toggle {
             y: (Theme.row-h - self.height) / 2;
@@ -29,7 +29,7 @@ export component DepthEffects inherits VerticalLayout {
                 if i == 1 { AppState.settings.haze = !AppState.settings.haze; }
                 if i == 2 { AppState.settings.shafts = !AppState.settings.shafts; }
                 if i == 3 { AppState.settings.bounce = !AppState.settings.bounce; }
-                if i == 4 { AppState.settings.weather = !AppState.settings.weather; }
+                if i == 4 { AppState.settings.weather = !AppState.settings.weather; AppState.snow-haze(); }
                 AppState.edited();
             }
         }

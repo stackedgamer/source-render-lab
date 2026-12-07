@@ -35,7 +35,7 @@ export component WeatherPage inherits ScrollView {
                 y: (parent.height - self.height) / 2;
                 on: AppState.settings.weather;
                 enabled: AppState.weather-ok;
-                toggled => { AppState.settings.weather = !AppState.settings.weather; AppState.edited(); }
+                toggled => { AppState.settings.weather = !AppState.settings.weather; AppState.snow-haze(); AppState.edited(); }
             }
         }
         HorizontalLayout {
@@ -112,7 +112,7 @@ export component WeatherPage inherits ScrollView {
                     y: (Theme.row-h - self.height) / 2;
                     options: ["None", "Snow", "Rain"];
                     current: AppState.settings.falling;
-                    picked(i) => { AppState.settings.falling = i; AppState.edited(); }
+                    picked(i) => { AppState.settings.falling = i; AppState.snow-haze(); AppState.edited(); }
                 }
             }
             if AppState.settings.falling > 0: SettingRow {
@@ -122,7 +122,7 @@ export component WeatherPage inherits ScrollView {
                     y: (Theme.row-h - self.height) / 2;
                     minimum: 0.25; maximum: 3; step: 0.25;
                     value: AppState.settings.falling-amount;
-                    changed(v) => { AppState.settings.falling-amount = v; AppState.edited(); }
+                    changed(v) => { AppState.set-falling-amount(v); AppState.edited(); }
                 }
                 Value { text: Math.round(AppState.settings.falling-amount * 100) + "%"; }
             }

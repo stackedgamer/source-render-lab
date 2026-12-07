@@ -8,12 +8,14 @@ use slint::Color;
 pub(crate) const AUTO: Color = Color::from_argb_u8(0, 0, 0, 0);
 
 /// The runner's names for them, as the saved file keeps them.
-pub(crate) const KEYS: [&str; 11] = [
+pub(crate) const KEYS: [&str; 13] = [
     "depth_of_field",
     "depth_of_field_focus",
     "haze",
     "haze_start",
     "haze_colour",
+    "haze_sky",
+    "haze_skybox",
     "light_shafts",
     "light_shafts_length",
     "light_shafts_colour",
@@ -99,6 +101,8 @@ pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
         v.push(("haze", round(s.haze_density).into()));
         v.push(("haze_start", round(s.haze_start).into()));
         v.push(("haze_colour", colour(s)));
+        v.push(("haze_sky", round(s.haze_sky).into()));
+        v.push(("haze_skybox", round(s.haze_skybox).into()));
     }
     if s.shafts {
         v.push(("light_shafts", round(s.shafts_strength).into()));
@@ -135,6 +139,12 @@ pub(crate) fn saved(s: &Settings, mask: u64) -> Vec<(&'static str, Value)> {
     }
     if has(23) {
         v.push(("haze_colour", colour(s)));
+    }
+    if has(43) {
+        v.push(("haze_sky", round(s.haze_sky).into()));
+    }
+    if has(44) {
+        v.push(("haze_skybox", round(s.haze_skybox).into()));
     }
     if has(24) {
         v.push(("light_shafts", (if s.shafts { round(s.shafts_strength) } else { 0.0 }).into()));
@@ -185,6 +195,14 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
         "haze_start" => {
             s.haze_start = num("a distance in game units")?.clamp(0.0, 65536.0);
             22
+        }
+        "haze_sky" => {
+            s.haze_sky = num("0 to 1 of the sky overhead")?.clamp(0.0, 1.0);
+            43
+        }
+        "haze_skybox" => {
+            s.haze_skybox = num("0 to 1, near to the skybox's real distance")?.clamp(0.0, 1.0);
+            44
         }
         "light_shafts" => {
             let n = num("a strength, 0 = off")?;

@@ -17,6 +17,20 @@ pub(crate) static TRACKING: LazyLock<bool> = LazyLock::new(|| {
                 .any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty())))
 });
 
+/// The map has a 3D skybox (`SRL_CAPTURE_SKYBOX`, the runner's, from its
+/// sky_camera): its depth is copied before the game clears it (`sky_due`).
+pub(crate) static SKYBOX: LazyLock<bool> =
+    LazyLock::new(|| std::env::var("SRL_CAPTURE_SKYBOX").is_ok_and(|v| !v.is_empty()));
+
+/// The frame just presented had its 3D skybox's depth copied: the copy is
+/// this frame's, not one left from a frame before (indoors the game skips
+/// the skybox).
+static SKY_FRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn sky_fresh() -> bool {
+    SKY_FRESH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DepthImage {
     pub image: vk::Image,
@@ -82,6 +96,8 @@ struct Tracker {
     /// copied, as the last copy is the one read (one copy per frame, not 2-3).
     points: u32,
     last_point: u32,
+    /// This frame's 3D skybox depth was copied (`sky_due`).
+    sky_taken: bool,
 }
 
 static TRACK: LazyLock<Mutex<Tracker>> = LazyLock::new(Default::default);
@@ -125,16 +141,22 @@ pub(crate) fn created_view(view: vk::ImageView, image: vk::Image) {
     }
 }
 
-pub(crate) unsafe fn begin_rendering(cmd: vk::CommandBuffer, info: &vk::RenderingInfo) {
+/// A pass begins. Returns the scene's depth if it holds the 3D skybox and
+/// this pass clears it: to copy before the pass begins.
+pub(crate) unsafe fn begin_rendering(cmd: vk::CommandBuffer, info: &vk::RenderingInfo) -> Option<DepthImage> {
     let mut t = TRACK.lock().unwrap();
     let a = info.p_depth_attachment.as_ref().filter(|a| a.image_view != vk::ImageView::null());
     let Some((a, img)) = a.and_then(|a| Some((a, t.views.get(&a.image_view.as_raw()).copied()?))) else {
         t.current.remove(&cmd.as_raw());
-        return;
+        return None;
     };
     let n = t.seq_base + t.seq.len();
     t.seq.push(Pass { image: img, load: a.load_op, draws: 0, peak: 0, clears: 0, copies: 0 });
+    let mut sky = None;
     if a.load_op != vk::AttachmentLoadOp::LOAD {
+        if sky_due(&mut t, img) {
+            sky = t.images.get(&img).copied();
+        }
         t.content.insert(img, 0);
         if t.snap.is_some_and(|(s, _)| s == img) && t.points > 0 {
             t.last_point = t.points - 1;
@@ -164,6 +186,20 @@ pub(crate) unsafe fn begin_rendering(cmd: vk::CommandBuffer, info: &vk::Renderin
         stencil: info.p_stencil_attachment.as_ref().map(|s| std::mem::transmute(*s)),
     };
     t.current.insert(cmd.as_raw(), begun);
+    sky
+}
+
+/// Whether the scene's depth, about to be cleared, holds the 3D skybox: the
+/// first clear in a frame of what that frame drew into it (Source draws the
+/// skybox first, then clears the depth for the world). Counts it.
+fn sky_due(t: &mut Tracker, img: u64) -> bool {
+    if !*SKYBOX || t.sky_taken || t.snap.is_none_or(|(s, _)| s != img) {
+        return false;
+    }
+    let held = t.content.get(&img).copied().unwrap_or(0);
+    let drawn = t.draws.get(&img).copied().unwrap_or(0);
+    t.sky_taken = held > 0 && drawn > 0;
+    t.sky_taken
 }
 
 /// Whether the scene's depth, as it is now, should be copied; counts the copy.
@@ -213,12 +249,13 @@ pub(crate) unsafe fn clear_attachments(dd: &crate::DeviceData, cmd: vk::CommandB
     };
     let possible = b.colour.iter().chain([&b.depth]).chain(b.stencil.iter()).all(stored);
     let copy = worth_copying(&mut t, img, pass, possible);
+    let sky = sky_due(&mut t, img) && possible;
     let base = t.seq_base;
     if let Some(p) = pass.checked_sub(base).and_then(|i| t.seq.get_mut(i)) {
         p.clears += 1;
     }
     t.content.insert(img, 0);
-    if !copy {
+    if !copy && !sky {
         return;
     }
     let b = &t.current[&cmd.as_raw()];
@@ -241,7 +278,12 @@ pub(crate) unsafe fn clear_attachments(dd: &crate::DeviceData, cmd: vk::CommandB
     }
     drop(t);
     (dd.d.fp_v1_3().cmd_end_rendering)(cmd);
-    super::snapshot(dd, cmd, &depth);
+    if sky {
+        super::snapshot::sky_snapshot(dd, cmd, &depth);
+    }
+    if copy {
+        super::snapshot(dd, cmd, &depth);
+    }
     (dd.d.fp_v1_3().cmd_begin_rendering)(cmd, &info);
 }
 
@@ -273,6 +315,8 @@ pub(crate) fn frame_counts(window: vk::Extent2D) -> (Vec<(DepthImage, u64, u64)>
     let mut t = TRACK.lock().unwrap();
     let t = &mut *t;
     t.seq_base += t.seq.len();
+    SKY_FRESH.store(t.sky_taken, std::sync::atomic::Ordering::Relaxed);
+    t.sky_taken = false;
     let mut v: Vec<_> = t
         .draws
         .drain()

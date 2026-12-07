@@ -87,6 +87,52 @@ fn plane_at(i: i32, j: i32, x: f32, y: f32) -> vec4<f32> {
 // it doesn't change as the camera moves (read from the screen's depth, a
 // block's top far away or a slope gained snow as the camera neared). The
 // pixel's place in the map against the top surfaces of its cell and the eight
+// A pixel's point of the 3D skybox's scenery, in its miniature's units from
+// its camera (x right, y up, z ahead), and its distance (0: not scenery).
+fn scenery_point(q: vec2<i32>) -> vec4<f32> {
+    let c = clamp(q, vec2(0), vec2(i32(p.width) - 1, i32(p.height) - 1));
+    let s = scenery(pixel_distance(c));
+    return vec4(pixel_ray(vec2<f32>(c)) * s, s);
+}
+
+// The step from `c` toward its neighbour on one axis: the side `a` (+1) or
+// `b` (-1) nearer in distance, so an edge doesn't bend the facing.
+fn scenery_step(c: vec4<f32>, a: vec4<f32>, b: vec4<f32>) -> vec3<f32> {
+    let ga = select(1e9, abs(a.w - c.w), a.w > 0.0);
+    let gb = select(1e9, abs(b.w - c.w), b.w > 0.0);
+    if (min(ga, gb) > 0.1 * c.w) {
+        return vec3(0.0);
+    }
+    return select(c.xyz - b.xyz, a.xyz - c.xyz, ga <= gb);
+}
+
+// Settled snow on the 3D skybox's scenery (distance `s`, 0: none). Its
+// miniature has no open-sky grid, but seen this far off its facing alone
+// tells a top from a wall: from its distances at the pixels around, snow on
+// what faces up, in patches at the miniature's own scale (so they read as
+// the world's from afar and don't sparkle), at the snow's amount. The
+// patches' place: the skybox camera's (the sky_camera's origin, a constant
+// the noise doesn't need, plus the eye over the scale) and the point's.
+fn scenery_snow(q: vec2<i32>, s: f32, ax: Axes) -> f32 {
+    if (s <= 0.0 || p.skybox_scale <= 0.0) {
+        return 0.0;
+    }
+    let c = scenery_point(q);
+    let dx = scenery_step(c, scenery_point(q + vec2(1, 0)), scenery_point(q - vec2(1, 0)));
+    let dy = scenery_step(c, scenery_point(q - vec2(0, 1)), scenery_point(q + vec2(0, 1)));
+    if (dot(dx, dx) == 0.0 || dot(dy, dy) == 0.0) {
+        return 0.0;
+    }
+    var n = normalize(cross(dx, dy));
+    if (dot(n, c.xyz) > 0.0) {
+        n = -n;
+    }
+    let up = ax.right * n.x + ax.up * n.y + ax.forward * n.z;
+    let eye = vec3(p.eye_x, p.eye_y, p.eye_z) / p.skybox_scale;
+    let w = eye + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
+    return snow_amount(snow_noise(w, 0.0), up, up, 1.0, 0.0);
+}
+
 // around (each carried along its slope, so edges follow the map, not the
 // cells): on a surface facing up, covered within the snow's depth under one
 // and up to half a unit over, faded over a unit and a half (or a pixel), in
@@ -102,7 +148,7 @@ fn plane_at(i: i32, j: i32, x: f32, y: f32) -> vec4<f32> {
 fn pixel_snow(q: vec2<i32>, ax: Axes) -> f32 {
     let z = pixel_distance(q);
     if (z > SKY) {
-        return 0.0;
+        return scenery_snow(q, scenery(z), ax);
     }
     let c = pixel_view(q);
     let at = vec3(p.eye_x, p.eye_y, p.eye_z) + ax.right * c.x + ax.up * c.y + ax.forward * c.z;
@@ -394,7 +440,10 @@ fn kept_snow(b: vec2<u32>, ax: Axes) -> vec4<f32> {
         let q = vec2(2 * i32(b.x) + k % 2, 2 * i32(b.y) + k / 2);
         let z = dist[k];
         if (z > SKY) {
-            out[k] = 0.0;
+            // The 3D skybox's scenery is worked out afresh (cheap), the sky takes none.
+            if (scenery(z) == 0.0) {
+                out[k] = 0.0;
+            }
             continue;
         }
         let c = pixel_ray(vec2<f32>(q)) * z;

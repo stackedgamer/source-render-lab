@@ -4,7 +4,7 @@ use super::falling::FallCamera;
 use super::look::{FAR, LOOK, NEAR, View, dof_radius, now, rate, tangents};
 use super::open_sky::OPEN_SKY;
 
-pub(super) const PARAMS_SIZE: u32 = 240;
+pub(super) const PARAMS_SIZE: u32 = 252;
 
 /// The shaders' push constants (depth.wgsl `Params`).
 pub(super) struct Frame {
@@ -61,7 +61,7 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         (Some(w), Some(_)) => (1 + w.rain as u32, w.amount, w.wind),
         _ => (0, 0.0, [0.0; 2]),
     };
-    let words: [[u8; 4]; 60] = [
+    let words: [[u8; 4]; 63] = [
         f.w.to_ne_bytes(),
         f.h.to_ne_bytes(),
         (f.colour as u32).to_ne_bytes(),
@@ -123,6 +123,9 @@ pub(super) fn params(f: &Frame) -> [u8; PARAMS_SIZE as usize] {
         lights.to_ne_bytes(),
         f.time.to_ne_bytes(),
         (LOOK.decor_at(points) as u32).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.sky).to_ne_bytes(),
+        haze.map_or(0.0, |h| h.skybox_reach).to_ne_bytes(),
+        LOOK.skybox.unwrap_or(0.0).to_ne_bytes(),
     ];
     let mut p = [0u8; PARAMS_SIZE as usize];
     for (i, word) in words.iter().enumerate() {
