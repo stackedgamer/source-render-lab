@@ -3,6 +3,7 @@
   <img src="branding/lockup-light.png" alt="Source Render Lab" width="360">
 </picture>
 
+## Source Render Lab
 Turn Source engine recordings into high-quality videos, with real motion blur, in a desktop app for Windows and Linux. Built mainly for **Counter-Strike: Source** and **Momentum Mod**, and it renders other Source games too: TF2 demos today, more to come.
 
 Pick a replay or a demo, press Render, and get a smooth video. The game plays your recording, and every video frame is blended from many real game frames, the way SourceDemoRender (SVR) does, but faster and with more control. The app also has its own video editor, so you can cut your renders together without another program.
