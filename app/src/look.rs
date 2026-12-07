@@ -90,6 +90,25 @@ fn weather(s: &Settings) -> Value {
     v
 }
 
+/// The look for a game without weather (Momentum, `Item::takes_weather`): weather
+/// off, and the haze falling snow brought with it (`haze-from-snow`, state.slint)
+/// with it, so a snowstorm's default isn't a thick haze with no snow in it.
+pub(crate) fn without_weather(s: &Settings) -> Settings {
+    let mut s = s.clone();
+    let amount = s.falling_amount;
+    let density = if amount <= 1.0 { 1.5 * amount } else { 1.5 + 0.375 * (amount - 1.0) };
+    let from_snow = s.weather
+        && s.falling == 1
+        && s.haze
+        && (s.haze_density - density).abs() < 0.01
+        && s.haze_start == 0.0
+        && s.haze_colour == AUTO
+        && (s.haze_sky - amount.min(1.0)).abs() < 0.01;
+    s.haze &= !from_snow;
+    s.weather = false;
+    s
+}
+
 /// What a render's job gets: only the effects that are on.
 pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
     let mut v = vec![];
@@ -262,6 +281,18 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_weather_takes_the_snows_haze_but_not_a_hand_set_one() {
+        let mut s = crate::settings::default_settings();
+        (s.weather, s.falling, s.falling_amount) = (true, 1, 2.0);
+        (s.haze, s.haze_density, s.haze_start, s.haze_colour, s.haze_sky) = (true, 1.875, 0.0, AUTO, 1.0);
+        let w = without_weather(&s);
+        assert!(!w.weather && !w.haze);
+        s.haze_density = 3.0;
+        let w = without_weather(&s);
+        assert!(!w.weather && w.haze);
+    }
 
     #[test]
     fn saved_settings_read_back() {

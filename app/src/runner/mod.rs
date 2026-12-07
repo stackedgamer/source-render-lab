@@ -88,7 +88,8 @@ pub(crate) fn job_json(items: &[(usize, Item, Settings)], check_only: bool) -> s
                 if s.ao {
                     j["ambient_occlusion"] = AO_STRENGTH.into();
                 }
-                for (k, v) in crate::look::job(s) {
+                let look = if it.takes_weather() { s.clone() } else { crate::look::without_weather(s) };
+                for (k, v) in crate::look::job(&look) {
                     j[k] = v;
                 }
                 j["width"] = w.into();
