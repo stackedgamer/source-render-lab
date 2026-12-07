@@ -58,7 +58,7 @@ impl Plan {
     pub fn warnings(&self) -> Vec<String> {
         match self {
             Plan::Replay(p) => p.notes.clone(),
-            Plan::Momentum(_) => vec![],
+            Plan::Momentum(p) => p.warnings.clone(),
             Plan::Demo(p) => p.warnings.clone(),
         }
     }

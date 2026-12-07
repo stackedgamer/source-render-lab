@@ -8,12 +8,14 @@ use slint::Color;
 pub(crate) const AUTO: Color = Color::from_argb_u8(0, 0, 0, 0);
 
 /// The runner's names for them, as the saved file keeps them.
-pub(crate) const KEYS: [&str; 11] = [
+pub(crate) const KEYS: [&str; 13] = [
     "depth_of_field",
     "depth_of_field_focus",
     "haze",
     "haze_start",
     "haze_colour",
+    "haze_sky",
+    "haze_skybox",
     "light_shafts",
     "light_shafts_length",
     "light_shafts_colour",
@@ -88,6 +90,25 @@ fn weather(s: &Settings) -> Value {
     v
 }
 
+/// The look for a game without weather (Momentum, `Item::takes_weather`): weather
+/// off, and the haze falling snow brought with it (`haze-from-snow`, state.slint)
+/// with it, so a snowstorm's default isn't a thick haze with no snow in it.
+pub(crate) fn without_weather(s: &Settings) -> Settings {
+    let mut s = s.clone();
+    let amount = s.falling_amount;
+    let density = if amount <= 1.0 { 1.5 * amount } else { 1.5 + 0.375 * (amount - 1.0) };
+    let from_snow = s.weather
+        && s.falling == 1
+        && s.haze
+        && (s.haze_density - density).abs() < 0.01
+        && s.haze_start == 0.0
+        && s.haze_colour == AUTO
+        && (s.haze_sky - amount.min(1.0)).abs() < 0.01;
+    s.haze &= !from_snow;
+    s.weather = false;
+    s
+}
+
 /// What a render's job gets: only the effects that are on.
 pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
     let mut v = vec![];
@@ -99,6 +120,8 @@ pub(crate) fn job(s: &Settings) -> Vec<(&'static str, Value)> {
         v.push(("haze", round(s.haze_density).into()));
         v.push(("haze_start", round(s.haze_start).into()));
         v.push(("haze_colour", colour(s)));
+        v.push(("haze_sky", round(s.haze_sky).into()));
+        v.push(("haze_skybox", round(s.haze_skybox).into()));
     }
     if s.shafts {
         v.push(("light_shafts", round(s.shafts_strength).into()));
@@ -135,6 +158,12 @@ pub(crate) fn saved(s: &Settings, mask: u64) -> Vec<(&'static str, Value)> {
     }
     if has(23) {
         v.push(("haze_colour", colour(s)));
+    }
+    if has(43) {
+        v.push(("haze_sky", round(s.haze_sky).into()));
+    }
+    if has(44) {
+        v.push(("haze_skybox", round(s.haze_skybox).into()));
     }
     if has(24) {
         v.push(("light_shafts", (if s.shafts { round(s.shafts_strength) } else { 0.0 }).into()));
@@ -185,6 +214,14 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
         "haze_start" => {
             s.haze_start = num("a distance in game units")?.clamp(0.0, 65536.0);
             22
+        }
+        "haze_sky" => {
+            s.haze_sky = num("0 to 1 of the sky overhead")?.clamp(0.0, 1.0);
+            43
+        }
+        "haze_skybox" => {
+            s.haze_skybox = num("0 to 1, near to the skybox's real distance")?.clamp(0.0, 1.0);
+            44
         }
         "light_shafts" => {
             let n = num("a strength, 0 = off")?;
@@ -244,6 +281,18 @@ pub(crate) fn read(s: &mut Settings, key: &str, v: &Value) -> Result<u32, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_weather_takes_the_snows_haze_but_not_a_hand_set_one() {
+        let mut s = crate::settings::default_settings();
+        (s.weather, s.falling, s.falling_amount) = (true, 1, 2.0);
+        (s.haze, s.haze_density, s.haze_start, s.haze_colour, s.haze_sky) = (true, 1.875, 0.0, AUTO, 1.0);
+        let w = without_weather(&s);
+        assert!(!w.weather && !w.haze);
+        s.haze_density = 3.0;
+        let w = without_weather(&s);
+        assert!(!w.weather && w.haze);
+    }
 
     #[test]
     fn saved_settings_read_back() {

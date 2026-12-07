@@ -3,13 +3,16 @@
 // Layout: docs/momentum-mtv.md. Counts come from the file's header
 // (0xb5), the rest from the LZMA-packed stream after the run's stats.
 
+use super::props::{width, Width};
 use crate::demo::bits::Bits;
 use std::collections::HashMap;
 
-/// A recorded entity class: its name and the properties it records, in index order.
+/// A recorded entity class: its name and the properties it records, in
+/// index order, with each one's size (`None`: not known).
 pub struct Class {
     pub name: String,
     pub props: Vec<String>,
+    pub sizes: Vec<Option<Width>>,
 }
 
 /// A seek point: a keyframe of the entities as of `tick`, and the frame
@@ -34,16 +37,23 @@ pub struct Stream {
     /// Entities are created from templates, by number.
     pub templates: HashMap<u64, Template>,
     pub seeks: Vec<Seek>,
+    /// The bits of a property's number in entity data (the header's propBits).
+    pub prop_bits: u32,
 }
 
-/// The header's counts: seek points, templates, classes, temp entity classes, sounds.
+/// The header's counts: seek points, templates, classes, temp entity
+/// classes, sounds, then the bits of a property's number.
 const COUNTS: usize = 0xb5;
 
 pub fn open(file: &[u8]) -> Result<Stream, String> {
-    let counts = file.get(COUNTS..COUNTS + 11).ok_or("the header is cut short")?;
+    let counts = file.get(COUNTS..COUNTS + 12).ok_or("the header is cut short")?;
     let word = |i: usize| u32::from_le_bytes(counts[i..i + 4].try_into().unwrap()) as usize;
     let (seeks, templates, classes, temp_entities, sounds) =
         (word(0), word(4), counts[8] as usize, counts[9] as usize, counts[10] as usize);
+    let prop_bits = counts[11] as u32;
+    if !(1..=8).contains(&prop_bits) {
+        return Err(format!("property numbers of {prop_bits} bits"));
+    }
     let data = unpack(file)?;
     let mut r = Reader { d: &data, at: 0 };
     // u16 n, the tickrate, then the run's events; the classes follow at 7n - 4.
@@ -52,8 +62,9 @@ pub fn open(file: &[u8]) -> Result<Stream, String> {
     for _ in 0..classes {
         let id = r.u8()? as u64;
         let name = r.text()?;
-        let props = (0..r.u8()?).map(|_| r.text()).collect::<Result<_, _>>()?;
-        class_table.insert(id, Class { name, props });
+        let props: Vec<String> = (0..r.u8()?).map(|_| r.text()).collect::<Result<_, _>>()?;
+        let sizes = props.iter().map(|p| width(&name, p)).collect();
+        class_table.insert(id, Class { name, props, sizes });
     }
     for _ in 0..temp_entities {
         r.u8()?;
@@ -98,7 +109,9 @@ pub fn open(file: &[u8]) -> Result<Stream, String> {
     if points.first().is_none_or(|s| s.tick != 0) {
         return Err("no seek point at tick 0".into());
     }
-    Ok(Stream { data, classes: class_table, templates: template_table, seeks: points })
+    let mut s = Stream { data, classes: class_table, templates: template_table, seeks: points, prop_bits };
+    super::decode::learn_sizes(&mut s);
+    Ok(s)
 }
 
 impl Stream {
@@ -130,10 +143,10 @@ pub fn ubv(b: &mut Bits) -> u64 {
     (r & 15) | (b.bits(extra) << 4)
 }
 
-/// More than this of anything in one list: not a frame. The longest real
-/// list is the player's full data, up to 114 entries (its 49 properties,
-/// all 64 weapon slots and both view models).
-const MOST: u64 = 128;
+/// More than this of anything in one list: not a frame. Source's entity
+/// limit: bhop_recharge changes 295 entities in one tick; the longest
+/// property list is the player's full data, up to 114 entries.
+const MOST: u64 = 2048;
 
 pub fn count(b: &mut Bits) -> Result<u64, String> {
     match ubv(b) {
@@ -142,9 +155,37 @@ pub fn count(b: &mut Bits) -> Result<u64, String> {
     }
 }
 
-/// The LZMA block after the header and the run's stats.
+/// The packed block after the header and the run's stats (a u32 length,
+/// then the stats): LZMA (header compression 1) or a Zstandard frame (2).
 fn unpack(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let at = bytes.windows(5).position(|w| w == b"\0LZMA").ok_or("no packed frames")? + 1;
+    // Format 1's header lacks the last byte (the style).
+    let from = if bytes.get(4) == Some(&1) { STATS - 1 } else { STATS };
+    let stats = bytes.get(from..from + 4).ok_or("cut short")?;
+    let at = from + 4 + u32::from_le_bytes(stats.try_into().unwrap()) as usize;
+    let packed = bytes.get(at..).ok_or("no packed frames")?;
+    match bytes.get(COMPRESSION) {
+        Some(1) => unpack_lzma(packed),
+        Some(2) => {
+            let mut out = vec![];
+            let mut d =
+                ruzstd::decoding::StreamingDecoder::new(packed).map_err(|e| format!("unpacking the frames: {e}"))?;
+            std::io::Read::read_to_end(&mut d, &mut out).map_err(|e| format!("unpacking the frames: {e}"))?;
+            Ok(out)
+        }
+        c => Err(format!("frames packed in a way not read (compression {c:?})")),
+    }
+}
+
+/// Where the header says how the frames are packed, and where the run's stats begin.
+const COMPRESSION: usize = 0x7a;
+const STATS: usize = 0xc3;
+
+/// `LZMA`, u32 unpacked size, u32 packed size, 5 property bytes, the raw data.
+fn unpack_lzma(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if !bytes.starts_with(b"LZMA") {
+        return Err("no packed frames".into());
+    }
+    let at = 0;
     let word = |i: usize| bytes.get(i..i + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()));
     let (Some(size), Some(packed)) = (word(at + 4), word(at + 8)) else { return Err("cut short".into()) };
     let data = bytes.get(at + 12..at + 17 + packed as usize).ok_or("the packed frames are cut short")?;

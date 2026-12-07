@@ -26,18 +26,18 @@ How a frame gets from the game into the video: the Vulkan layer, motion blur, fr
 | `SRL_CAPTURE_ARGS` | ffmpeg output options; the runner picks them (below) |
 | `SRL_CAPTURE_FFMPEG`, `SRL_CAPTURE_FRAMES`, `SRL_CAPTURE_START_FILE` | `ffmpeg`, unlimited, unset |
 | `SRL_CAPTURE_LOG_IMAGES=1` | logs the images the game draws into |
-| `SRL_CAPTURE_AO=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_DOF=<strength>` (`_FOCUS` units/auto), `SRL_CAPTURE_HAZE=<density>` (`_START`, `_COLOUR` hex/auto), `SRL_CAPTURE_SHAFTS=<strength>` (`_LENGTH` 0.5, `_COLOUR`, `_SUN` x y z: none without it), `SRL_CAPTURE_BOUNCE=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_GAP_FILL=1` (job `env`), `SRL_CAPTURE_WEATHER_*` | the depth's effects (below), off unless the runner's settings of those names set them; SHOW: only it |
+| `SRL_CAPTURE_AO=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_DOF=<strength>` (`_FOCUS` units/auto), `SRL_CAPTURE_HAZE=<density>` (`_START`, `_COLOUR` hex/auto, `_SKY`), `SRL_CAPTURE_SHAFTS=<strength>` (`_LENGTH` 0.5, `_COLOUR`, `_SUN` x y z: none without it), `SRL_CAPTURE_BOUNCE=<strength>` (`_RADIUS`, `_SHOW=1`), `SRL_CAPTURE_GAP_FILL=1` (job `env`), `SRL_CAPTURE_WEATHER_*` | the depth's effects (below), set by the runner's settings of those names; SHOW: only it |
 | `SRL_CAPTURE_TONE` | unset; the colour (below) |
 | `SRL_CAPTURE_DEPTH_DUMP=300,900` / `SRL_CAPTURE_DEPTH_COST=1` | debugging the depth (below): saves depth (`.pgm`, raw `.f32`) and frame at those presents / reads depth at every present and logs the GPU time |
 
 ## The game's depth buffer
 - DXVK draws the scene into one depth image the window's size (`D24_UNORM_S8_UINT` on NVIDIA, 4 samples with MSAA). `depth/track.rs` watches image creation, dynamic rendering, draws and depth clears and takes the window-sized depth image with the most draws (ReShade's rule).
-- The game clears it before the present (after the 3D skybox, in rect clears for replays, fully after a few last draws in demos), so it is copied in the game's command buffer before a clear that would erase most of it and at a pass's end (a clear inside a pass: ended, copied, resumed loading), if it holds 1/3 of last frame's most draws: the 3D skybox, drawn first, can outnumber a few walls (lego2: 22 to 14; at 3/4 its occlusion showed through). The last copy is read; a frame with none reads the one before. Water too.
+- The game clears it before the present (after the 3D skybox, in rect clears for replays, fully after a few last draws in demos), so it is copied in the game's command buffer before a clear that would erase most of it and at a pass's end (a clear inside a pass: ended, copied, resumed), if it holds 1/3 of last frame's most draws: the 3D skybox, drawn first, can outnumber a few walls (lego2: 22 to 14; at 3/4 its occlusion showed). The last copy is read (none: the one before's). Water too. The 3D skybox's own: `weather-skybox.md`.
 - `SRL_CAPTURE_DEPTH_DUMP` writes `<out>.<present>.depth.pgm` and `.colour.ppm`. With no effect (nor `SRL_CAPTURE_JITTER`), draws aren't watched.
 - Cost (1080p, 4x MSAA): a copy 0.16 ms of GPU (0.05 without MSAA); reading it 0.12 ms (`SRL_CAPTURE_DEPTH_COST`).
 - **The effects** (`depth/look.rs` settings, `params.rs`, `shaders/depth.wgsl`; weather: `weather.md`), all off. At each present the video uses, the depth is read at half resolution; `follow` updates what is kept between frames (focus, haze colour; dumps log them), `look_at` the per-point effects. Camera: clock's fov, pitch, roll, far (`game-hooks.md`), else 90 at 4:3, 28378; near 7.
-- **Ambient occlusion**: 6 samples per point on a spiral turned every frame (the blur hides the grain); each frame multiplied by it in linear light before blending.
-- **Distance haze**: each frame mixed toward a colour by 1 - 2^(-density x (distance - start) / 1000). Depth 1 (sky, 3D skybox) gets the far amount near the horizon, gone 20 degrees up. Auto colour (32x32 grid): the sky's just above the horizon plus the scene's by haze amount at a tenth (indoors the far walls decide), followed over ~1 s.
+- **Ambient occlusion**: 6 samples per point on a spiral turned every frame (the blur hides the grain); each frame multiplied by it in linear light.
+- **Distance haze**: each frame mixed toward a colour by 1 - 2^(-density x (distance - start) / 1000). Depth 1 (sky) gets the far amount near the horizon, gone 20 degrees up (`haze_sky` 1: none gone). Auto colour (32x32 grid): the sky's just above the horizon plus the scene's by haze amount at a tenth (indoors the far walls), followed over ~1 s.
 - **Light shafts**: the sun's direction and colour from the map's `light_environment` (the runner, `game/sun.rs`); `follow` places it on screen with the clock's view (fading out half a picture off screen). Once per video frame, half resolution: the sky (by the depth) near the sun, blurred toward it in two passes of 24 taps, added in its colour.
 - **Bounced light** (`decisions/0030`): once per video frame on the blended frame, half resolution, from the last game frame's surfaces (`look_at` keeps them): one bounce, no shadows.
 - **Gap fill** (`decisions/0031`): each blended frame smeared along each point's one-step motion; helps below 64 samples.
@@ -48,7 +48,7 @@ How a frame gets from the game into the video: the Vulkan layer, motion blur, fr
 ## Encoding
 - Default NVENC HEVC, p5, tune hq, VBR CQ 16 with `-b:v 0 -maxrate 200M`, spatial/temporal AQ, lookahead, B-frames, BT.709 tags: 47-55 Mbit/s at 1080p60. The runner picks the first working one of NVENC, AMF, Quick Sync, VAAPI, libx265 (a 1 s test encode); `SRL_ENCODER=h264` or a name overrides (`decisions/0005-encoding.md`).
 - **10-bit** (`bit_depth` 10, `decisions/0026-ten-bit.md`): P010 from the layer; an HEVC encoder whose `ffmpeg -h encoder=` lists `p010le` or `yuv420p10le`, given that `-pix_fmt` (else ffmpeg quietly makes 8-bit); H.264 fails the check; hash mode's lossless copy is HEVC.
-- With overlays, the runner adds its overlay frames (a local socket) as a second input and an `overlay` filter to the layer's ffmpeg (`runner.md`).
+- With overlays, the runner adds its overlay frames (a file) as a second input and an `overlay` filter to the layer's ffmpeg (`runner.md`).
 - Recorded to `<out>.video.mkv` first (playable after a crash), then muxed (`.mp4`/`.mov`: `+faststart`, the `hvc1` tag).
 
 ## Invariants

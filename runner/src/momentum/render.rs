@@ -36,6 +36,11 @@ const KEY_FRAMES: [u32; 2] = [20, 30];
 /// picture (a few frames on, inside the zone), so an edit has room to fade.
 pub const END_HOLD: f64 = 3.0;
 
+/// Weather needs the map's shape and the clock's camera, neither of which
+/// Momentum gives yet (packed maps, no VClient017; docs/weather.md): its
+/// renders leave it out.
+pub const NO_WEATHER: &str = "Weather isn't in Momentum Mod yet: rendered without it";
+
 pub(crate) const MARK: &str = "srlmark.cfg";
 
 /// The mark config's note; the sound tests' beep (in the game's own files).
@@ -64,6 +69,8 @@ pub struct MomPlan {
     pub frames: u64,
     pub seconds: f64,
     pub summary: String,
+    /// Within the clip: where the replay couldn't be read, or why its frames can't be.
+    pub warnings: Vec<String>,
 }
 
 impl MomPlan {
@@ -136,6 +143,15 @@ pub fn prepare(
     };
     find_map(s, &MOMENTUM, &h.map, false)?;
     let seconds = frames as f64 / fps as f64;
+    let rate = h.tickrate as f64;
+    let read = std::fs::read(&input).map_err(|e| e.to_string()).and_then(|b| super::frames::read(&b, h.ticks));
+    let mut warnings: Vec<String> = match read {
+        Ok(t) => super::frames::unread_warning(&t.unread_seconds(rate), a, a + seconds).into_iter().collect(),
+        Err(e) => vec![format!("This replay's frames can't be read ({e}): no speed, keys or timer")],
+    };
+    if settings.look.weather.any() {
+        warnings.push(NO_WEATHER.into());
+    }
     let from = if start_tick > 0 { format!(" from tick {start_tick}") } else { String::new() };
     let summary = format!(
         "{} by {}, {:.3} s run, {} ticks at {} tick ({:.2} s, held {END_HOLD} s after) -> {frames} frames at {fps} fps{from}",
@@ -149,6 +165,7 @@ pub fn prepare(
         frames,
         seconds,
         summary,
+        warnings,
     })
 }
 

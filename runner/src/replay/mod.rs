@@ -3,6 +3,7 @@
 pub mod file;
 pub mod formats;
 mod output;
+mod path_jumps;
 pub mod race;
 pub mod race_start;
 pub mod render;

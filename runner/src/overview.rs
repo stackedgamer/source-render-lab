@@ -47,6 +47,8 @@ pub struct Overview {
     pub idle: usize,
     /// A player's own demo whose recorder was never alive: they spectated.
     pub spectated: bool,
+    /// A Momentum replay: the stretches (seconds) its reader couldn't read.
+    pub unread: Vec<[f64; 2]>,
 }
 
 /// Over this horizontal speed (u/s) counts as moving.
@@ -57,7 +59,10 @@ impl Overview {
     pub fn read(path: &Path) -> Result<Overview, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if bytes.starts_with(crate::momentum::file::MAGIC) {
-            return replay(Track::from_mtv(&bytes, 0)?);
+            let h = crate::momentum::file::parse(&bytes).map_err(|e| e.to_string())?;
+            let t = crate::momentum::frames::read(&bytes, h.ticks)?;
+            let unread = t.unread_seconds(h.tickrate as f64);
+            return replay(Track::from_mtv_ticks(&h, t, 0)).map(|ov| Overview { unread, ..ov });
         }
         if !bytes.starts_with(b"HL2DEMO\0") {
             return replay(Track::from_replay(&bytes, 0)?);
@@ -81,6 +86,7 @@ impl Overview {
             speed_step: step,
             idle: 0,
             spectated: false,
+            unread: vec![],
         };
         if sourcetv {
             (ov.lanes, ov.idle) = people(&players, rate, step);
@@ -120,6 +126,7 @@ fn replay(track: Track) -> Result<Overview, String> {
         speed_step: step,
         idle: 0,
         spectated: false,
+        unread: vec![],
     })
 }
 
@@ -299,6 +306,7 @@ mod tests {
             speed_step: 50,
             idle: 0,
             spectated: false,
+            unread: vec![],
         };
         let lane = Lane {
             name: "W".into(),

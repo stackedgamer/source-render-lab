@@ -156,10 +156,19 @@ impl Track {
     pub fn from_mtv(bytes: &[u8], clip_start: i64) -> Result<Track, String> {
         let h = crate::momentum::file::parse(bytes).map_err(|e| e.to_string())?;
         let t = crate::momentum::frames::read(bytes, h.ticks)?;
+        Ok(Track::from_mtv_ticks(&h, t, clip_start))
+    }
+
+    /// The same from a replay's header and frames already read.
+    pub fn from_mtv_ticks(
+        h: &crate::momentum::file::MtvHeader,
+        t: crate::momentum::frames::Ticks,
+        clip_start: i64,
+    ) -> Track {
         let rate = h.tickrate as f64;
         let end = h.ticks as i64 - 1;
         let start = t.timer_start.map_or(end - (h.run_time * rate).round() as i64, |s| s as i64);
-        Ok(Track {
+        Track {
             tickrate: rate,
             first: 0,
             pos: Some(t.pos),
@@ -168,7 +177,7 @@ impl Track {
             clock: Clock::Run { start, end, time: h.run_time },
             clip_start,
             smooth: false,
-        })
+        }
     }
 
     /// From a demo, ticks start to end. A player's own demo: the recorded

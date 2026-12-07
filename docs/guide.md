@@ -2,7 +2,7 @@
 A walk through the app, from your first render to camera paths and the editor. For what each part does inside, see the other files in `docs/`.
 
 ## Before you start
-- **Steam must be running**, with the game you're rendering installed (CS:S, Momentum Mod or TF2). The app finds the game in your Steam libraries. If it can't, set `CSS_DIR` (or `TF2_DIR`, …) to the game's folder.
+- **Steam must be running**, with the game you're rendering installed (CS:S, Momentum Mod or TF2). The app finds the game in your Steam libraries. If it can't, the file's row says so: **Choose folder…** and pick the game's folder (for CS:S, `Counter-Strike Source` in your Steam library); the app remembers it.
 - **Close the game first.** A render starts its own copy of the game, always with `-insecure`, and only one copy can run at a time.
 - **Your own game stays as it is.** Renders run from the app's own game folder (`css/cstrike` for CS:S), which reads your install's maps, models and custom content but never writes to it.
 - The header says **No game installed** when it finds none.
@@ -90,7 +90,7 @@ Each render writes `<video>.render.log` beside the video: the first place to loo
 ## When something goes wrong
 - **"Steam isn't running":** start Steam and sign in, then render again.
 - **"A game is already running":** close the game. A render needs its own copy.
-- **"Can't find <game>":** set `CSS_DIR` (or the game's variable) to the game's folder.
+- **"Can't find <game> on this PC":** click **Choose folder…** on the row and pick the game's folder (`Counter-Strike Source`, `Team Fortress 2`, …, under `steamapps/common` in your Steam library). Scripts can set `CSS_DIR` (or the game's variable) instead. A message that CS:S is an older version: Render Lab needs the current 64-bit game; in Steam, Counter-Strike Source → Properties → Betas: None.
 - **A missing map:** click the download on the queue row, or put the `.bsp` in the game folder's `maps` folder.
 - **A render looks wrong or the game crashes (Linux):** try it with threaded drawing off (`"threaded_drawing": false` in a job file).
 - **No sound in the editor (Linux):** the app plays through ALSA (PipeWire or PulseAudio work through it).

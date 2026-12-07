@@ -116,7 +116,9 @@ fn falling_cover(x: i32, y: i32) -> vec4<f32> {
                 // A flake's coverage shrinks with its area, a streak's with its width.
                 let faint = select((sz / r) * (sz / r), sz / r, rain);
                 let hit = faint * (1.0 - smoothstep(r - 0.5 * fp, r + 0.5 * fp, off));
-                let fade = clamp((tc - FALL_NEAR) / FALL_NEAR, 0.0, 1.0);
+                // In from the lens, and out over the last third of the reach, so
+                // the weather thins into the distance instead of stopping at a line.
+                let fade = clamp((tc - FALL_NEAR) / FALL_NEAR, 0.0, 1.0) * (1.0 - smoothstep(0.67 * most, most, tc));
                 cover[j] += (1.0 - cover[j]) * hit * fade * select(1.0, RAIN_OPACITY, rain);
             }
         }

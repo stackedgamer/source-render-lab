@@ -26,6 +26,33 @@ pub struct Ticks {
 
 const TIMER_RUNNING: u64 = 2;
 
+impl Ticks {
+    /// The stretches that couldn't be read, in seconds [from, to), touching ones joined.
+    pub fn unread_seconds(&self, rate: f64) -> Vec<[f64; 2]> {
+        let mut out: Vec<[usize; 2]> = vec![];
+        for &[a, b] in &self.unread {
+            match out.last_mut() {
+                Some(last) if a <= last[1] + 1 => last[1] = last[1].max(b),
+                _ => out.push([a, b]),
+            }
+        }
+        out.iter().map(|[a, b]| [*a as f64 / rate, (*b + 1) as f64 / rate]).collect()
+    }
+}
+
+/// A warning for a clip of seconds `from..to`: where in it the replay
+/// couldn't be read, so the overlays hold their last values there.
+pub fn unread_warning(unread: &[[f64; 2]], from: f64, to: f64) -> Option<String> {
+    let inside: Vec<String> =
+        unread.iter().filter(|[a, b]| *b > from && *a < to).map(|[a, b]| format!("{a:.2}-{b:.2} s")).collect();
+    (!inside.is_empty()).then(|| {
+        format!(
+            "Parts of this replay couldn't be read ({}): speed, keys and timer hold their last values there",
+            inside.join(", ")
+        )
+    })
+}
+
 /// Every tick's position and buttons. `ticks`: the header's count.
 pub fn read(bytes: &[u8], ticks: u64) -> Result<Ticks, String> {
     read_stream(&open(bytes)?, ticks as usize)
@@ -262,9 +289,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_warning_names_what_the_clip_holds() {
+        let t = Ticks {
+            pos: vec![],
+            buttons: vec![],
+            velocity: vec![],
+            timer_start: None,
+            unread: vec![[100, 149], [150, 199], [1752, 1932]],
+        };
+        let unread = t.unread_seconds(100.0);
+        assert_eq!(unread, vec![[1.0, 2.0], [17.52, 19.33]]);
+        let w = unread_warning(&unread, 0.0, 10.0).unwrap();
+        assert!(w.contains("1.00-2.00 s") && !w.contains("17.52"), "{w}");
+        assert!(unread_warning(&unread, 2.0, 17.5).is_none());
+        assert!(unread_warning(&unread, 18.0, 30.0).unwrap().contains("17.52-19.33 s"));
+    }
+
     /// The largest "maxHorizontalSpeed" in the stats JSON before the packed frames.
     fn top_speed_in_stats(bytes: &[u8]) -> f64 {
-        let end = bytes.windows(5).position(|w| w == b"\0LZMA").unwrap();
+        // The stats end where the packed stream starts: LZMA's or Zstandard's magic.
+        let end = bytes.windows(5).position(|w| w == b"\0LZMA" || w == b"\0\x28\xb5\x2f\xfd").unwrap();
         let text = String::from_utf8_lossy(&bytes[..end]);
         text.split("\"maxHorizontalSpeed\":")
             .skip(1)

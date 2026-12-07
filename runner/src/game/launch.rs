@@ -33,6 +33,13 @@ pub fn look_env(
         .then(|| crate::game::install::map_file(&s.lab, game, map).and_then(|f| crate::game::sun::map_sun(&f)))
         .flatten();
     let said = settings.look.with_sun(sun.as_ref(), &mut set);
+    // The 3D skybox's scenery, for haze and settled snow to take as part of the world.
+    if settings.look.haze > 0.0 || settings.look.weather.any() {
+        let bsp = crate::game::install::map_file(&s.lab, game, map);
+        if let Some(scale) = bsp.and_then(|f| crate::game::sky_camera::map_skybox_scale(&f)) {
+            set("SRL_CAPTURE_SKYBOX", scale.to_string());
+        }
+    }
     // The open-sky grid, for weather (docs/weather.md) or its check tint (a job's env).
     if !settings.look.weather.any() && !settings.env.get("SRL_CAPTURE_OPEN_SKY_SHOW").is_some_and(|v| v == "1") {
         return said;

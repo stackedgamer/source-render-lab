@@ -188,8 +188,44 @@ export component LookPage inherits ScrollView {
                         committed(v) => { if v >= 0 { AppState.settings.haze-start = Math.min(Math.round(v), 65536); AppState.edited(); } }
                     }
                 }
+                SettingRow {
+                    label: "Sky";
+                    help: AppState.settings.haze-sky >= 0.99 ? "All of it, as in a snowstorm" : AppState.settings.haze-sky <= 0.01 ? "Clear overhead, as on a hazy day" : "Part of the sky overhead";
+                    changed: AppState.ch(43); reset => { AppState.reset-field(43); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        width: 100px;
+                        minimum: 0; maximum: 1; step: 0.05;
+                        value: AppState.settings.haze-sky;
+                        moving(v) => { AppState.settings.haze-sky = v; }
+                        changed(v) => { AppState.settings.haze-sky = v; AppState.edited(); }
+                    }
+                    NumberField {
+                        width: 52px;
+                        value: Math.round(AppState.settings.haze-sky * 100);
+                        committed(v) => { if v >= 0 { AppState.settings.haze-sky = Math.min(Math.round(v), 100) / 100; AppState.edited(); } }
+                    }
+                }
+                SettingRow {
+                    label: "Skybox";
+                    help: AppState.settings.haze-skybox <= 0.01 ? "The far scenery shows clearly" : AppState.settings.haze-skybox >= 0.99 ? "The far scenery fades away" : "The far scenery, far off in the haze";
+                    changed: AppState.ch(44); reset => { AppState.reset-field(44); }
+                    Slider {
+                        y: (Theme.row-h - self.height) / 2;
+                        width: 100px;
+                        minimum: 0; maximum: 1; step: 0.05;
+                        value: AppState.settings.haze-skybox;
+                        moving(v) => { AppState.settings.haze-skybox = v; }
+                        changed(v) => { AppState.settings.haze-skybox = v; AppState.edited(); }
+                    }
+                    NumberField {
+                        width: 52px;
+                        value: Math.round(AppState.settings.haze-skybox * 100);
+                        committed(v) => { if v >= 0 { AppState.settings.haze-skybox = Math.min(Math.round(v), 100) / 100; AppState.edited(); } }
+                    }
+                }
                 ColourRow {
-                    help: AppState.settings.haze-colour.alpha == 0 ? "Auto: the sky's near the horizon; indoors the far walls'" : "";
+                    help: AppState.settings.haze-colour.alpha != 0 ? "" : AppState.settings.weather && AppState.settings.falling == 1 ? "Auto: a snowy grey while snow falls" : "Auto: the sky's near the horizon; indoors the far walls'";
                     changed: AppState.ch(23);
                     value: AppState.settings.haze-colour;
                     swatches: AppState.haze-colors;

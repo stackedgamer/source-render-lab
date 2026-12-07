@@ -156,8 +156,10 @@ pub(crate) fn copy_replays(plan: &ReplayPlan, game_dir: &Path) -> Result<()> {
     }
     let others = plan.race.iter().skip(1).map(|r| &r.file);
     for (p, name) in std::iter::once(&plan.input).chain(others).zip(replay_files(plan)) {
-        // In format 12, whatever the file's own (srl_replay reads only that).
-        let (bytes, _) = crate::replay::file::replay_bytes(p)?;
+        // In format 12, whatever the file's own (srl_replay reads only that);
+        // a demo made into one with the jumps its path shows.
+        let (mut bytes, _) = crate::replay::file::replay_bytes(p)?;
+        crate::replay::path_jumps::mark(&mut bytes);
         std::fs::write(game_dir.join(name), bytes).map_err(io)?;
     }
     Ok(())

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 mod env;
 mod look;
 
-pub use look::Look;
+pub use look::{Look, SNOW_HAZE};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {

@@ -8,19 +8,68 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-/// A game's real install, read only: the game runs from it. Its variable
-/// (CSS_DIR, TF2_DIR), else the Steam library folders that have it.
-pub fn find_install(game: &Profile) -> Result<PathBuf> {
+/// Game folders chosen in the app, by the game's variable name.
+static CHOSEN: std::sync::Mutex<Vec<(&'static str, PathBuf)>> = std::sync::Mutex::new(Vec::new());
+
+/// A game's real install, read only: the game runs from it. The folder
+/// chosen in the app, else its variable (CSS_DIR, TF2_DIR), else the Steam
+/// library folders that have it.
+pub fn find_install(game: &'static Profile) -> Result<PathBuf> {
+    let chosen = CHOSEN.lock().unwrap().iter().find(|(env, _)| *env == game.install_env).map(|(_, d)| d.clone());
+    if let Some(d) = chosen {
+        return Ok(d);
+    }
     if let Some(d) = std::env::var_os(game.install_env).filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d));
     }
-    steam_libraries()
-        .iter()
-        .map(|l| l.join("steamapps").join("common").join(game.install))
-        .find(|p| p.join(game.exe_path()).is_file())
-        .ok_or_else(|| {
-            RenderError::new(Kind::Install, format!("can't find {}; set {} to its folder", game.name, game.install_env))
-        })
+    steam_libraries().iter().find_map(|l| install_in(game, l)).ok_or_else(|| {
+        let message = old_version_in_steam(game).unwrap_or_else(|| {
+            format!("can't find {} (its folder: {}; or set {})", game.name, game.install, game.install_env)
+        });
+        RenderError { game: Some(game), ..RenderError::new(Kind::Install, message) }
+    })
+}
+
+/// Where the game's install may be, given `dir`: the install itself, the
+/// game's folder inside it (cstrike), a Steam library or its `steamapps/common`.
+fn around(game: &Profile, dir: &Path) -> Vec<PathBuf> {
+    let common = Path::new("steamapps").join("common").join(game.install);
+    [Some(dir.to_path_buf()), dir.parent().map(Path::to_path_buf), Some(dir.join(game.install)), Some(dir.join(common))]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The game's install in or around `dir`.
+pub fn install_in(game: &Profile, dir: &Path) -> Option<PathBuf> {
+    around(game, dir).into_iter().find(|p| p.join(game.exe_path()).is_file())
+}
+
+/// A copy of the game in or around `dir` without the 64-bit program
+/// everything here is built for: an older version, such as CS:S's 32-bit
+/// beta branch. What to tell the user.
+pub fn old_version(game: &Profile, dir: &Path) -> Option<String> {
+    let p =
+        around(game, dir).into_iter().find(|p| p.join(game.folder).is_dir() && !p.join(game.exe_path()).is_file())?;
+    let exe = game.exe_path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Some(format!(
+        "{} in {} is an older version without {exe}; Render Lab needs the current 64-bit game (in Steam: {}, Properties, Betas: None)",
+        game.name,
+        p.display(),
+        game.install
+    ))
+}
+
+/// `old_version` in the Steam libraries.
+pub fn old_version_in_steam(game: &Profile) -> Option<String> {
+    steam_libraries().iter().find_map(|l| old_version(game, l))
+}
+
+/// Uses `dir` as the game's install from now on (an install found by `install_in`).
+pub fn choose_install(game: &'static Profile, dir: PathBuf) {
+    let mut chosen = CHOSEN.lock().unwrap();
+    chosen.retain(|(env, _)| *env != game.install_env);
+    chosen.push((game.install_env, dir));
 }
 
 /// Steam's own records (read only): its folders, then the library folders
@@ -294,4 +343,27 @@ pub fn find_map(s: &mut Session, game: &'static Profile, map: &str, copy: bool) 
         map,
         format!("missing map {map}: put {map}.bsp in {}", dst.parent().unwrap().display()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::profile::CSS;
+
+    /// A Steam library with CS:S: found from the library, the install or its
+    /// cstrike folder; without its 64-bit program it's an older version.
+    #[test]
+    fn finds_the_install_around_a_chosen_folder() {
+        let lib = std::env::temp_dir().join(format!("srl-install-test-{}", std::process::id()));
+        let install = lib.join("steamapps").join("common").join(CSS.install);
+        std::fs::create_dir_all(install.join(CSS.folder)).unwrap();
+        assert_eq!(install_in(&CSS, &lib), None);
+        assert!(old_version(&CSS, &install.join(CSS.folder)).unwrap().contains("Betas: None"));
+        std::fs::write(install.join(CSS.exe_path()), b"").unwrap();
+        for dir in [lib.clone(), install.clone(), install.join(CSS.folder)] {
+            assert_eq!(install_in(&CSS, &dir).as_deref(), Some(install.as_path()), "{dir:?}");
+            assert_eq!(old_version(&CSS, &dir), None, "{dir:?}");
+        }
+        std::fs::remove_dir_all(&lib).unwrap();
+    }
 }

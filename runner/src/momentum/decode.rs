@@ -4,7 +4,7 @@
 // the property sizes from server.so's SendProps and the replays themselves:
 // docs/momentum-mtv.md.
 
-use super::props::{width, Number, Width};
+use super::props::{Number, Width};
 use super::stream::{count, ubv, Class, Stream};
 use crate::demo::bits::Bits;
 use std::collections::HashMap;
@@ -39,7 +39,7 @@ pub fn frame(s: &Stream, b: &mut Bits, entities: &mut HashMap<u64, u64>) -> Resu
     for e in changed {
         let id = *entities.get(&e).ok_or(format!("entity {e}, never created"))?;
         let class = s.classes.get(&id).ok_or(format!("class {id}"))?;
-        entity(class, e, b, &mut f)?;
+        entity(s, class, e, b, &mut f)?;
         past(b)?;
     }
     if b.bit() {
@@ -69,31 +69,14 @@ pub fn frame(s: &Stream, b: &mut Bits, entities: &mut HashMap<u64, u64>) -> Resu
 
 /// One entity's data (`e`, of `class`): property indices (an element's
 /// number follows its property's), then the values in that order.
-fn entity(class: &Class, e: u64, b: &mut Bits, f: &mut Frame) -> Result<(), String> {
+fn entity(s: &Stream, class: &Class, e: u64, b: &mut Bits, f: &mut Frame) -> Result<(), String> {
     let mut fields = vec![];
-    for _ in 0..count(b)? {
-        let i = b.bits(6) as usize;
-        let name = class.props.get(i).ok_or(format!("{} property {i}", class.name))?;
-        let w = width(&class.name, name).ok_or(format!("{} {name}: size unknown", class.name))?;
-        let element = match w {
-            Width::Elements { number: Number::UBitVar, .. } => Some(ubv(b)),
-            Width::Elements { number: Number::Bits(n), .. } => Some(b.bits(n as u32)),
-            _ => None,
-        };
-        fields.push((name.as_str(), w, element));
+    for (i, w, element) in field_list(s, class, b)? {
+        let name = &class.props[i];
+        fields.push((name.as_str(), w.ok_or(format!("{} {name}: size unknown", class.name))?, element));
     }
     for (name, w, element) in fields {
-        let bits = match (w, element) {
-            (Width::Bits(n), _) => n as usize,
-            (Width::Text, _) => 8 * b.bits(9) as usize,
-            (Width::Elements { length, .. }, Some(0)) if length > 0 => length as usize,
-            (Width::Elements { item, .. }, _) => item as usize,
-        };
-        if bits > 64 {
-            b.pos += bits;
-            continue;
-        }
-        let v = b.bits(bits as u32);
+        let Some(v) = value(w, element, b) else { continue };
         match (e, name) {
             (PLAYER, "m_vecOrigin") => f.origin_xy = Some(v),
             (PLAYER, "m_vecOrigin[2]") => f.origin_z = Some(v),
@@ -105,6 +88,99 @@ fn entity(class: &Class, e: u64, b: &mut Bits, f: &mut Frame) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// An entity's property list: index, size, element number. An element's
+/// number follows its property's index, so a property of unknown size is
+/// taken as written whole.
+type Field = (usize, Option<Width>, Option<u64>);
+
+fn field_list(s: &Stream, class: &Class, b: &mut Bits) -> Result<Vec<Field>, String> {
+    let mut out = vec![];
+    for _ in 0..count(b)? {
+        let i = b.bits(s.prop_bits) as usize;
+        let w = *class.sizes.get(i).ok_or(format!("{} property {i}", class.name))?;
+        let element = match w {
+            Some(Width::Elements { number: Number::UBitVar, .. }) => Some(ubv(b)),
+            Some(Width::Elements { number: Number::Bits(n), .. }) => Some(b.bits(n as u32)),
+            _ => None,
+        };
+        out.push((i, w, element));
+    }
+    Ok(out)
+}
+
+/// Reads one value; `None` for values wider than 64 bits (skipped) and coordinates.
+fn value(w: Width, element: Option<u64>, b: &mut Bits) -> Option<u64> {
+    let bits = match (w, element) {
+        (Width::Bits(n), _) => n as usize,
+        (Width::Text, _) => 8 * b.bits(9) as usize,
+        (Width::Coords, _) => {
+            for _ in 0..3 {
+                coord(b);
+            }
+            return None;
+        }
+        (Width::Elements { length, .. }, Some(0)) if length > 0 => length as usize,
+        (Width::Elements { item, .. }, _) => item as usize,
+    };
+    if bits > 64 {
+        b.pos += bits;
+        return None;
+    }
+    Some(b.bits(bits as u32))
+}
+
+/// Sizes the table (`props.rs`) lacks, taken from the replay's templates:
+/// each template stores its data's length, so in one whose only unknown
+/// property occurs once, that property's size is what the rest leaves over.
+/// Kept when every such template agrees. A new property in a map (an entity
+/// the table hasn't met) then reads instead of costing ticks.
+pub fn learn_sizes(s: &mut Stream) {
+    loop {
+        let mut found: HashMap<(u64, usize), Option<usize>> = HashMap::new();
+        for t in s.templates.values() {
+            let class = &s.classes[&t.class];
+            let mut b = Bits::new(&s.data);
+            b.pos = t.data.start;
+            let Ok(fields) = field_list(s, class, &mut b) else { continue };
+            let unknown: Vec<usize> = fields.iter().filter(|f| f.1.is_none()).map(|f| f.0).collect();
+            let [i] = unknown[..] else { continue };
+            // A text's length or a coordinate's flags after it would be read from the wrong place.
+            let after = fields.iter().skip_while(|f| f.0 != i).skip(1);
+            if after.clone().any(|f| matches!(f.1, Some(Width::Text | Width::Coords))) {
+                continue;
+            }
+            for (_, w, element) in &fields {
+                if let Some(w) = w {
+                    value(*w, *element, &mut b);
+                }
+            }
+            let left = t.data.end.checked_sub(b.pos).filter(|n| (1..=96).contains(n));
+            let entry = found.entry((t.class, i)).or_insert(left);
+            if *entry != left {
+                *entry = None;
+            }
+        }
+        let mut learned = false;
+        for ((class, i), n) in found {
+            if let Some(n) = n {
+                s.classes.get_mut(&class).unwrap().sizes[i] = Some(Width::Bits(n as u8));
+                learned = true;
+            }
+        }
+        if !learned {
+            return;
+        }
+    }
+}
+
+/// Skips one bit coordinate (`Width::Coords`).
+fn coord(b: &mut Bits) {
+    let (whole, fraction) = (b.bit(), b.bit());
+    if whole || fraction {
+        b.pos += 1 + if whole { 16 } else { 0 } + if fraction { 5 } else { 0 };
+    }
 }
 
 #[cfg(test)]
@@ -121,6 +197,47 @@ mod tests {
         assert_eq!(b.pos, 10);
     }
 
+    /// Each size the templates hold, hidden from the table one at a time, is
+    /// learned back from them as it is.
+    #[test]
+    fn learns_sizes_from_templates() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../data/momentum");
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let (mut tried, mut learned) = (0, 0);
+        for e in entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "mtv")) {
+            let mut s = open(&std::fs::read(e.path()).unwrap()).unwrap();
+            let in_templates: std::collections::BTreeSet<(u64, usize)> = s
+                .templates
+                .values()
+                .flat_map(|t| {
+                    let mut b = Bits::new(&s.data);
+                    b.pos = t.data.start;
+                    field_list(&s, &s.classes[&t.class], &mut b).unwrap().into_iter().map(|f| (t.class, f.0))
+                })
+                .collect();
+            for (class, i) in in_templates {
+                let real = s.classes[&class].sizes[i];
+                if !matches!(real, Some(Width::Bits(_))) {
+                    continue;
+                }
+                s.classes.get_mut(&class).unwrap().sizes[i] = None;
+                learn_sizes(&mut s);
+                let got = s.classes[&class].sizes[i];
+                assert!(
+                    got.is_none() || got == real,
+                    "{:?} {}: {got:?}, not {real:?}",
+                    e.path(),
+                    s.classes[&class].props[i]
+                );
+                tried += 1;
+                learned += got.is_some() as usize;
+                s.classes.get_mut(&class).unwrap().sizes[i] = real;
+            }
+        }
+        eprintln!("learned {learned} of {tried}");
+        assert!(tried == 0 || learned * 2 > tried, "learned only {learned} of {tried}");
+    }
+
     /// Every template's data, the player's full data included, read with
     /// these sizes ends exactly at its stored bit length.
     #[test]
@@ -133,7 +250,7 @@ mod tests {
                 let class = &s.classes[&t.class];
                 let mut b = Bits::new(&s.data);
                 b.pos = t.data.start;
-                entity(class, 1, &mut b, &mut Frame::default()).unwrap();
+                entity(&s, class, 1, &mut b, &mut Frame::default()).unwrap();
                 assert_eq!(b.pos, t.data.end, "{:?} template {number} ({})", e.path(), class.name);
             }
         }

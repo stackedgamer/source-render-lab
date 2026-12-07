@@ -54,9 +54,11 @@ const BOUNCE_MS: f64 = 0.04;
 // Lego2, 2026-12-04: the card's time per depth read 0.30 ms with snow, 0.19 with ambient occlusion.
 const WEATHER_MS: f64 = 0.14;
 
-fn look_ms(s: &Settings) -> f64 {
+fn look_ms(game: &Profile, s: &Settings) -> f64 {
     let (w, h) = (s.width, s.height);
-    let base = if s.ao || s.haze || s.weather {
+    // Momentum renders without weather (`Item::takes_weather`).
+    let weather = s.weather && !game.strata;
+    let base = if s.ao || s.haze || weather {
         DEPTH_EVERY_MS
     } else if s.dof || s.shafts || s.bounce {
         DEPTH_ONCE_MS
@@ -68,13 +70,13 @@ fn look_ms(s: &Settings) -> f64 {
         + if s.dof { DOF_MS } else { 0.0 }
         + if s.shafts { SHAFTS_MS } else { 0.0 }
         + if s.bounce { BOUNCE_MS } else { 0.0 }
-        + if s.weather { WEATHER_MS } else { 0.0 };
+        + if weather { WEATHER_MS } else { 0.0 };
     ms * (w * h) as f64 / (1920.0 * 1080.0)
 }
 
 /// Frames a second with the depth effects' time added (`on`) or taken out.
-fn with_look(fps: f64, s: &Settings, on: bool) -> f64 {
-    let ms = 1000.0 / fps + if on { look_ms(s) } else { -look_ms(s) };
+fn with_look(fps: f64, game: &Profile, s: &Settings, on: bool) -> f64 {
+    let ms = 1000.0 / fps + if on { look_ms(game, s) } else { -look_ms(game, s) };
     if ms > 0.0 {
         1000.0 / ms
     } else {
@@ -170,9 +172,9 @@ impl SpeedTable {
             })
         };
         if s.blur_on {
-            e.game_fps = avg(e.game_fps, with_look(record_fps * drawn_per_frame(s), s, false));
+            e.game_fps = avg(e.game_fps, with_look(record_fps * drawn_per_frame(s), game, s, false));
         } else {
-            e.noblur_fps = avg(e.noblur_fps, with_look(record_fps, s, false));
+            e.noblur_fps = avg(e.noblur_fps, with_look(record_fps, game, s, false));
         }
         e.setup_s = avg(e.setup_s, (took - record_s).max(0.0));
         e.renders += 1;
@@ -200,7 +202,7 @@ impl SpeedTable {
         };
         let (cap, cap_m) = pick(|e| e.noblur_fps);
         let (game_fps, game_m) = pick(|e| e.game_fps);
-        let (cap, game_fps) = (with_look(cap, s, true), with_look(game_fps, s, true));
+        let (cap, game_fps) = (with_look(cap, game, s, true), with_look(game_fps, game, s, true));
         let (setup, _) = pick(|e| e.setup_s);
         let fps = if s.blur_on { (game_fps / drawn_per_frame(s)).min(cap) } else { cap };
         let measured = if s.blur_on { game_m } else { cap_m };

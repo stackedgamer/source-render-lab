@@ -17,7 +17,12 @@ pub(crate) fn refresh(ui: &AppWindow) {
             .iter()
             .enumerate()
             .map(|(i, it)| {
-                let (map_note, map_button, map_progress) = map_row(&a, it);
+                let (map_note, map_button, map_progress) = if it.missing_game {
+                    let (note, button) = crate::game_folders::row(it);
+                    (note, button, -1.0)
+                } else {
+                    map_row(&a, it)
+                };
                 let (replay_button, replay_ready) = super::to_replay::row(it, a.sel == Some(i), a.render.is_some());
                 let map_copy = super::upgrade::offered(it, a.sel == Some(i), a.render.is_some());
                 let (paths, paths_line) = crate::editor::camera::queue_rows(it);
@@ -115,6 +120,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
         ui.state().set_mask(mask as u32 as i32);
         ui.state().set_mask_hi((mask >> 32) as i32);
         ui.state().set_race_row(a.scope_defaults || a.sel.is_some_and(|i| a.items[i].is_race()));
+        ui.state().set_weather_ok(a.scope_defaults || a.sel.is_none_or(|i| a.items[i].takes_weather()));
         let race_map = a
             .sel
             .filter(|_| !a.scope_defaults)

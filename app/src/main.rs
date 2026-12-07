@@ -11,6 +11,7 @@ mod colour_page;
 mod drag_snap;
 mod editor;
 mod file_drop;
+mod game_folders;
 mod launch;
 mod look;
 mod look_custom;
@@ -99,6 +100,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
     let files: Vec<PathBuf> = args.into_iter().map(PathBuf::from).collect();
+    game_folders::load();
     // The header warns only when this PC has no game to render with.
     if srl_runner::game::install::installed().is_empty() {
         ui.state().set_game_status("No game installed".into());

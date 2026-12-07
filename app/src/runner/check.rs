@@ -73,6 +73,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
             let Some(it) = a.items.iter_mut().find(|it| it.id == id) else { continue };
             let Event::Checked { outcome, .. } = e else { continue };
             it.missing_map = None;
+            it.missing_game = false;
             it.needs_map = false;
             match outcome {
                 Ok(c) => {
@@ -136,6 +137,19 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                     }
                     it.status = format!("The map {m} isn't on this PC");
                     look_up.push((it.game, m));
+                }
+                Err(e) if e.kind == ErrorKind::Install && e.game.is_some() => {
+                    it.state = State::Failed;
+                    it.game = e.game.unwrap();
+                    it.missing_game = true;
+                    // The row's note and button say where to look (game_folders.rs);
+                    // an older version found says so (the runner's message).
+                    it.status = if srl_runner::game::install::old_version_in_steam(it.game).is_some() {
+                        let (first, rest) = e.message.split_at(1);
+                        first.to_uppercase() + rest
+                    } else {
+                        format!("Can't find {} on this PC", it.game.name)
+                    };
                 }
                 Err(e) if e.kind == ErrorKind::ReplayWithoutMap => {
                     it.state = State::Failed;

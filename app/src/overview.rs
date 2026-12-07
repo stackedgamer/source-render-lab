@@ -119,6 +119,7 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
         Look::Failed(_) => 3,
     });
     let (mut rows, mut note, mut warn, mut speed) = (vec![], String::new(), String::new(), (vec![], 0.0));
+    let mut unread = false;
     match (&look, it) {
         _ if checking => note = "Reading the file…".into(),
         (Look::Reading, _) => note = "Reading who plays when in this file…".into(),
@@ -167,6 +168,12 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
             if let Some(l) = followed {
                 warn = ov.follow_warning(l, it.start.round() as i32, it.end.round() as i32).unwrap_or_default();
             }
+            if warn.is_empty() {
+                let parts = unread_parts(&ov.unread, it.start, it.end);
+                if !parts.is_empty() {
+                    (warn, unread) = (format!("Speed, keys and timer stop at {parts}"), true);
+                }
+            }
             // Speed of whom the video shows: the followed player, or the one player.
             let shown = if sourcetv { followed } else { ov.lanes.first() };
             if let Some(l) = shown {
@@ -178,8 +185,21 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
     s.set_lanes(ModelRc::new(VecModel::from(rows)));
     s.set_lanes_note(note.into());
     s.set_lanes_warning(warn.into());
+    s.set_lanes_warning_unread(unread);
     s.set_speed(ModelRc::new(VecModel::from(speed.0)));
     s.set_speed_top(if speed.1 > 0.0 { format!("{:.0} u/s", speed.1) } else { String::new() }.into());
+}
+
+/// A Momentum replay's unread stretches inside seconds `from..to`, as
+/// "0:17–0:19, 0:21–0:40" (the info card says what they mean).
+fn unread_parts(unread: &[[f64; 2]], from: f64, to: f64) -> String {
+    let at = |s: f64| format!("{}:{:02}", (s / 60.0) as u32, (s % 60.0) as u32);
+    let parts: Vec<String> = unread
+        .iter()
+        .filter(|[a, b]| *b > from && *a < to)
+        .map(|[a, b]| format!("{}–{}", at(*a), at(b.ceil())))
+        .collect();
+    parts.join(", ")
 }
 
 /// The subtitle's part for a SourceTV demo: whose view the video shows.

@@ -74,6 +74,7 @@ pub(crate) struct Item {
     pub(crate) status: String,
     pub(crate) output: Option<PathBuf>,
     pub(crate) missing_map: Option<String>, // the map isn't on this PC (see App::maps)
+    pub(crate) missing_game: bool,          // its game wasn't found (game_folders.rs)
     pub(crate) run_line: Option<String>,    // a SourceJump or Momentum run: style and time
     /// Put back from the saved queue and not read since: its saved part of the
     /// file (in the file's units), which the first good check applies, with
@@ -100,6 +101,10 @@ impl Item {
     }
     /// Camera paths work in its game: they need the clock and srl_tickrate, which Momentum (Strata) lacks.
     pub(crate) fn takes_camera(&self) -> bool {
+        self.game.folder != MOMENTUM.folder
+    }
+    /// Weather works in its game: Momentum's maps can't be read for it yet and its game gives no camera (docs/weather.md).
+    pub(crate) fn takes_weather(&self) -> bool {
         self.game.folder != MOMENTUM.folder
     }
     /// A CS:S file: its followed player can wear another of CS:S's models on camera keys.
@@ -189,6 +194,7 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         status: String::new(),
         output: None,
         missing_map: None,
+        missing_game: false,
         needs_map: false,
         run_line: None,
         restored: None,
@@ -285,7 +291,14 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     ui.state().on_map_action({
         let weak = weak.clone();
-        move |i| map_action(weak.clone(), i as usize)
+        // A row's missing piece: its game's folder, else its map.
+        move |i| {
+            if APP.with(|a| a.borrow().items.get(i as usize).is_some_and(|it| it.missing_game)) {
+                crate::game_folders::pick(weak.clone(), i as usize)
+            } else {
+                map_action(weak.clone(), i as usize)
+            }
+        }
     });
     ui.state().on_make_replay({
         let weak = weak.clone();
