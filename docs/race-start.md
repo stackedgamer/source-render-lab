@@ -1,5 +1,5 @@
 # Race starts
-Where each runner of a race starts (`race.md`): everyone on one start. With a start zone or line (the map's, `race_start`), every runner, shavit or made from a demo, starts where they leave it or cross it. Without, a shavit run where its timer started, and a run made from a demo (no timer) by place against a shavit run.
+Where each runner of a race starts (`race.md`): everyone on one start. With a start zone or line (the map's, `race_start`), every runner, shavit or made from a demo, starts where they leave it or cross it. Without, a run with its own timer where it started (shavit's; also an older format's or KSF's copy made with its map typed, which keeps the frames before its start: `ReplayHeader::timed`), and a run made from a demo (no timer) by place against a timed run.
 
 **Key files:** `runner/src/replay/race_start.rs` (the zone, the line, passing a point), `runner/src/replay/race.rs` (`lined`, `LinedBy`); the app: `app/src/race_start.rs` (each map's start, SourceJump's zones), `app/src/editor/camera/runners.rs` (`start_line_here`), `app/src/queue/race.rs` (each runner's line).
 

@@ -10,7 +10,7 @@ Pick a replay or a demo, press Render, and get a smooth video. The game plays yo
 
 ## What it can do
 **Render**
-- **Inputs:** bhop/surf replays from shavit's timer (`.replay`), Momentum Mod replays (`.mtv`), your own demos, and SourceTV demos, where you pick which player to follow.
+- **Inputs:** bhop/surf replays from shavit's timer (`.replay`), Momentum Mod replays (`.mtv`), KSF surf replays (`.rec`), your own demos, and SourceTV demos, where you pick which player to follow.
 - **Real motion blur:** 64 samples at exposure 0.25 by default, blended in linear light. Choose more or less blur, or soft-edged streaks.
 - **Fast:** game frames that fall outside the shutter are skipped, and the video is encoded on your graphics card (NVIDIA, AMD or Intel, with a software fallback).
 - **Repeatable:** the game runs on its own clock, so the same file and settings always give the same video.

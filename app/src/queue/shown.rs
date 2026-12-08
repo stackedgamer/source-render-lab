@@ -37,6 +37,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     replay_ready,
                     map_copy,
                     old_replay: super::upgrade::old(it),
+                    rate_unknown: it.rate_unknown && it.state == State::Failed,
                     replay_button: replay_button.into(),
                     map_note: map_note.into(),
                     map_button: map_button.into(),
@@ -44,7 +45,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     name: it.name.clone().into(),
                     // A file that couldn't be read whole (no map yet, or not read
                     // since the app started) has no length to show.
-                    meta: if it.missing_map.is_some() || it.needs_map || it.restored.is_some() {
+                    meta: if it.missing_map.is_some() || it.needs_map || it.rate_unknown || it.restored.is_some() {
                         format!("{} · {}", it.game.name, it.map)
                     } else {
                         format!("{} · {} · {}", it.game.name, it.map, fmt_time(it.clip_secs(), false))

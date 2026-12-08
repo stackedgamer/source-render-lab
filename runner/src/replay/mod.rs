@@ -2,6 +2,7 @@
 
 pub mod file;
 pub mod formats;
+pub mod ksf;
 mod output;
 mod path_jumps;
 pub mod race;

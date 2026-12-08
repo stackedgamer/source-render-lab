@@ -1,4 +1,4 @@
-// A queue row's replay too old to name its map (shavit before format 3, btimes): the map typed once, a format 12 copy made beside it, and the row switched to the copy.
+// A queue row's replay that doesn't name its map (shavit before format 3, btimes, KSF's .rec): the map typed once, a format 12 copy made beside it, and the row switched to the copy.
 
 use super::{refresh, Item, State, APP};
 use crate::runner::check_items;

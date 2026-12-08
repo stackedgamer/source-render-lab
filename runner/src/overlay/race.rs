@@ -28,9 +28,9 @@ pub fn shown(runners: &[(Track, f64)], race: &[Lined], settings: &Settings, fram
     for (k, (track, clip)) in runners.iter().enumerate() {
         let mut t = track.clone();
         if let (Some(l), Clock::Run { .. }) = (race.get(k), &t.clock) {
-            if l.converted {
-                // A run made from a demo: its timer from where it was lined up to its last frame (a shavit run keeps
-                // its own, the time it is ranked by).
+            if !l.timed {
+                // A run made from a demo: its timer from where it was lined up to its last frame (a run with its own
+                // timer keeps it, the time it is ranked by).
                 let (start, end) = (l.timer.round() as i64, l.finish as i64 + 1);
                 t.clock = Clock::Run { start, end, time: (end - start) as f64 / l.tickrate as f64 };
             }
@@ -195,7 +195,7 @@ mod tests {
             finish: (n - 1) as f64,
             colour: [255; 3],
             alpha: 100,
-            converted: false,
+            timed: true,
             by: LinedBy::Timer,
             name: String::new(),
         };

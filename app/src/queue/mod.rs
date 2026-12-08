@@ -82,8 +82,10 @@ pub(crate) struct Item {
     pub(crate) restored: Option<(f64, f64)>,
     /// Being made into a replay (to_replay.rs).
     pub(crate) converting: bool,
-    /// A replay too old to name its map: it takes one, for a copy (upgrade.rs).
+    /// A replay that doesn't name its map: it takes one, for a copy (upgrade.rs).
     pub(crate) needs_map: bool,
+    /// A KSF replay whose tickrate couldn't be told: refused (the row's short line and its ?).
+    pub(crate) rate_unknown: bool,
     /// A race (race.rs): its runners, two or more (empty: one replay, `path`), and which is followed (`path` is
     /// its file).
     pub(crate) race: Vec<race::RaceRunner>,
@@ -93,7 +95,8 @@ pub(crate) struct Item {
 impl Item {
     /// A CS:S replay: its bot can be given a weapon (Momentum's replays and demos show what was held).
     pub(crate) fn holds_weapon(&self) -> bool {
-        self.kind == Kind::Replay && self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay"))
+        self.kind == Kind::Replay
+            && self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay") || e.eq_ignore_ascii_case("rec"))
     }
     /// The row plays this file: its own, or one of its race's.
     pub(crate) fn holds_file(&self, p: &std::path::Path) -> bool {
@@ -167,7 +170,7 @@ pub(crate) fn fmt_time(s: f64, frac: bool) -> String {
 
 /// A new queue item for this file, to be checked; its own settings start as `over`.
 pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
-    let replay = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay") || e.eq_ignore_ascii_case("mtv"));
+    let replay = srl_runner::replay::file::has_replay_extension(&path);
     Item {
         id,
         name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
@@ -196,6 +199,7 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         missing_map: None,
         missing_game: false,
         needs_map: false,
+        rate_unknown: false,
         run_line: None,
         restored: None,
         converting: false,
@@ -277,7 +281,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             std::thread::spawn(move || {
                 let picked = rfd::FileDialog::new()
                     .set_title("Add replays or demos")
-                    .add_filter("Replays and demos", &["replay", "mtv", "dem"])
+                    .add_filter("Replays and demos", &["replay", "mtv", "rec", "dem"])
                     .set_directory(lab_dir().join("data"))
                     .pick_files()
                     .unwrap_or_default();

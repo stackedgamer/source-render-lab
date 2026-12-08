@@ -1,11 +1,15 @@
 // The info cards' texts (InfoDot, widgets.slint): the full story behind a row, in one place.
 
 export global InfoText {
-    out property <string> copy-title: "Old replay";
-    out property <string> copy: "This replay is from an old timer version (shavit before 2019, or btimes) that didn't save which map the run is on, so Render Lab can't tell, and it has to be converted before it can be rendered.\n\n"
+    out property <string> copy-title: "Replay without its map";
+    out property <string> copy: "This replay doesn't say which map the run is on, so Render Lab can't tell, and it has to be converted before it can be rendered. Old timer versions (shavit before 2019, btimes) didn't save it, and neither do KSF's surf replays (.rec).\n\n"
         + "What to do: select the row, type the map's name exactly (like bhop_badges) and click Make a copy.\n\n"
         + "Render Lab then saves a copy in today's format beside the file, with the map in it, and this row switches to the copy. Your original file isn't changed.\n\n"
-        + "Files this old also miss other things, which are worked out when the copy is made: the tickrate, and on the oldest ones where the player touched the ground (for footsteps and the jump animation). A few landings can be missed.";
+        + "These files also miss other things, which are worked out when the copy is made: the tickrate, and on most of them where the player touched the ground (for footsteps and the jump animation). A few landings can be missed.";
+    out property <string> rate-title: "Can't be converted";
+    out property <string> rate: "This is a KSF surf replay, but Render Lab can't tell which tickrate the server ran at, so it can't play the run at the right speed.\n\n"
+        + "KSF's replays don't save their tickrate. Render Lab measures it from how far the player moves each tick at the speed the file records, and only uses it if it's a rate servers really run (like 66.67 or 100). This file measured something else, or the player moves too little to measure, so it was left alone rather than rendered too fast or too slow.\n\n"
+        + "The file may be damaged, or from a server Render Lab doesn't know yet. Your file isn't changed.";
     out property <string> replay-title: "Make a replay";
     out property <string> replay: "Turns the demo into a replay of one player and adds it to the queue, under the demo, with the same part, settings and camera.\n\n"
         + "SourceTV demos: pick the player first. Click their name in the timeline under the preview; the button works once someone is picked. The replay covers the part you've selected.\n\n"

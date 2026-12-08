@@ -1,4 +1,4 @@
-// Older shavit replays (and btimes') brought to format 12, which everything here reads: in memory when the file names its map, else a copy beside it with the map given once.
+// Older shavit replays (and btimes' and KSF's) brought to format 12, which everything here reads: in memory when the file names its map, else a copy beside it with the map given once.
 
 use crate::overlay::data::DUCK;
 use crate::overlay::jumps::from_arcs;
@@ -10,7 +10,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Tick rates servers run, as Source keeps them (1 / the tick's length).
-const RATES: [f32; 8] = [100.0, 66.666_67, 128.0, 85.333_336, 102.4, 64.0, 33.333_332, 120.0];
+pub(crate) const RATES: [f32; 8] = [100.0, 66.666_67, 128.0, 85.333_336, 102.4, 64.0, 33.333_332, 120.0];
 /// How near a measured rate has to be to one of those to be it.
 const NEAR: f64 = 0.015;
 /// sv_gravity on bhop servers.
@@ -20,7 +20,7 @@ const TIMED_TICKS: u32 = 200;
 
 #[derive(Debug, PartialEq)]
 pub enum UpgradeError {
-    /// It doesn't name its map (formats before 3): the person gives it, and a copy is made.
+    /// It doesn't name its map (formats before 3, btimes, KSF): the person gives it, and a copy is made.
     NoMap(Format),
     Bad(String),
 }
@@ -97,7 +97,7 @@ pub fn upgrade(b: &[u8], map: Option<&str>) -> Result<Upgraded, UpgradeError> {
 /// gravity). A low-gravity style's fall would mislead, so the time comes first.
 fn tickrate(old: &Old) -> Result<(f32, Option<&'static str>), String> {
     if let Some(r) = old.tickrate.filter(|r| r.is_finite() && *r >= 1.0) {
-        return Ok((r, None));
+        return Ok((r, old.tickrate_from));
     }
     let timed = old.time.filter(|_| old.run >= TIMED_TICKS).map(|t| old.run as f64 / t as f64);
     let fall = by_gravity(&old.frames);

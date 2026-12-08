@@ -80,8 +80,8 @@ pub struct Lined {
     pub finish: f64,
     pub colour: [u8; 3],
     pub alpha: u8,
-    /// Made from a demo: its timer is where it was lined up.
-    pub converted: bool,
+    /// It has its own timer (`ReplayHeader::timed`); one made from a demo is timed from where it was lined up.
+    pub timed: bool,
     pub by: LinedBy,
     /// Its name tag's text.
     pub name: String,
@@ -176,9 +176,9 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
         let timer = h.pre as f64 - h.start_offset as f64;
         runs.push((h, pos, timer));
     }
-    // The spot a shavit run's timer started, and its heading there: for lining up by place.
+    // The spot a timed run's timer started, and its heading there: for lining up by place.
     let reference = runs.iter().enumerate().find_map(|(i, (h, pos, timer))| {
-        let (dir, _) = heading(pos, *timer).filter(|_| !h.converted)?;
+        let (dir, _) = heading(pos, *timer).filter(|_| h.timed())?;
         Some((pose_at(pos, *timer), dir, i))
     });
     let mut notes = Vec::new();
@@ -186,13 +186,13 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
     for (k, (r, (h, pos, timer))) in runners.iter().zip(&runs).enumerate() {
         let rate = h.tickrate as f64;
         let who = format!("runner {} ({})", k + 1, name(&r.file));
-        // The race's one start, the same for everyone: the zone or line if set; else a shavit run's own
+        // The race's one start, the same for everyone: the zone or line if set; else a run's own
         // timer, and a run made from a demo by place against one.
         let mut found = None;
         if let RaceStart::Zone(a, b) = start {
             match zone_exit(pos, *a, *b) {
                 Some(t) => {
-                    if !h.converted {
+                    if h.timed() {
                         notes.push(format!(
                             "{who}: its own timer started {:+.0} ms from where it leaves the start zone",
                             (timer - t) / rate * 1000.0
@@ -209,7 +209,7 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
                 None => notes.push(format!("WARNING: {who} never crosses the start line, heading its way")),
             }
         }
-        if found.is_none() && !h.converted {
+        if found.is_none() && h.timed() {
             found = Some((*timer, LinedBy::Timer));
         }
         if let (None, Some((at, dir, i))) = (&found, reference) {
@@ -266,7 +266,7 @@ pub fn lined(map: &str, runners: &[Runner], alpha: u8, start: &RaceStart) -> Res
             finish: ((h.pre + h.run) as f64 - 1.0).min(last),
             colour: r.colour.unwrap_or(ghost),
             alpha: r.alpha.unwrap_or(alpha),
-            converted: h.converted,
+            timed: h.timed(),
             by,
             name: r
                 .name
@@ -347,7 +347,7 @@ mod tests {
             finish: start + 1000.0,
             colour: [0; 3],
             alpha: 255,
-            converted: false,
+            timed: true,
             by: LinedBy::Timer,
             name: String::new(),
         };
