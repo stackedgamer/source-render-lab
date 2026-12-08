@@ -17,7 +17,8 @@ pub struct Ticks {
     /// The player's own horizontal velocity (what the game's speed stats
     /// measure): a push from the map moves the player without it.
     pub velocity: Vec<[f64; 2]>,
-    /// The tick the timer last starts running (it leaves the start zone).
+    /// The tick the run's timer starts: the file's start event (`run_start`), else the
+    /// last time the timer starts running (it leaves the start zone).
     pub timer_start: Option<usize>,
     /// Ticks whose frames couldn't be read (the state before them is held),
     /// as [first, last] ranges.
@@ -110,7 +111,17 @@ fn read_stream(s: &Stream, ticks: usize) -> Result<Ticks, String> {
         out.velocity.push(velocity.map(float));
         tick += 1;
     }
+    out.timer_start = run_start(&s.data, ticks).or(out.timer_start);
     Ok(out)
+}
+
+/// The run's start from its events at the front of the stream: u16 n, u32 tickrate, a byte, then the
+/// start tick. The timer's state alone misleads on staged maps, where it can stop and run again
+/// mid-run (surf_bikini_bottom: stopped 68 ticks at 7164 of a run from 159).
+fn run_start(data: &[u8], ticks: usize) -> Option<usize> {
+    let n = u16::from_le_bytes(data.get(0..2)?.try_into().ok()?);
+    let start = u32::from_le_bytes(data.get(7..11)?.try_into().ok()?) as usize;
+    (n > 0 && start < ticks).then_some(start)
 }
 
 /// Where a tick's frame starts.
