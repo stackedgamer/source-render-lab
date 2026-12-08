@@ -35,16 +35,26 @@ pub fn input_kind(path: &Path) -> Result<InputKind> {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dem")) {
         return Err(RenderError::new(Kind::NotADemo, format!("{name} is not a CS:S demo (no HL2DEMO header)")));
     }
-    // An older shavit format by its first line; btimes' and the 2015 text
-    // format have none, so a .replay file is read whole to tell.
+    // An older shavit format by its first line; btimes', KSF's and the 2015
+    // text format have none, so a .replay or .rec file is read whole to tell.
     let first_line = String::from_utf8_lossy(&head).lines().next().unwrap_or_default().to_string();
-    let older = first_line.contains(":{SHAVITREPLAYFORMAT}")
-        || (path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay"))
-            && std::fs::read(path).is_ok_and(|b| crate::replay::formats::parse(&b).is_ok()));
-    if older {
+    let whole = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("replay") || e.eq_ignore_ascii_case("rec"));
+    let bytes = whole.then(|| std::fs::read(path).ok()).flatten();
+    if first_line.contains(":{SHAVITREPLAYFORMAT}")
+        || bytes.as_ref().is_some_and(|b| crate::replay::formats::parse(b).is_ok())
+    {
         return Ok(InputKind::Replay);
     }
-    Err(RenderError::new(Kind::NotAReplay, format!("{name} is neither a shavit replay, a Momentum replay nor a demo")))
+    // A KSF file whose tickrate can't be told says so, not that it's no replay.
+    if let Some(Err(e)) = bytes.as_deref().and_then(crate::replay::ksf::parse) {
+        return Err(RenderError::new(Kind::ReplayRateUnknown, format!("{name}: {e}")));
+    }
+    Err(RenderError::new(Kind::NotAReplay, format!("{name} is neither a shavit, KSF or Momentum replay nor a demo")))
+}
+
+/// Whether a file's name says replay: shavit's .replay, Momentum's .mtv, KSF's .rec.
+pub fn has_replay_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|e| ["replay", "mtv", "rec"].iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Whether a replay is Momentum's (.mtv) rather than shavit's.
@@ -73,6 +83,15 @@ pub struct ReplayHeader {
     pub converted: bool,
     /// An older format read as 12: what it was and what was worked out (`upgrade.rs`).
     pub upgraded: Option<String>,
+}
+
+impl ReplayHeader {
+    /// Whether it knows where its timer started: shavit's own, or a converted
+    /// file that kept the frames before it (an older format or KSF's, its map
+    /// typed); one made from a demo has none.
+    pub fn timed(&self) -> bool {
+        !self.converted || self.pre > 0
+    }
 }
 
 /// A replay's bytes in format 12 (older formats brought to it in memory).

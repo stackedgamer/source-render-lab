@@ -30,7 +30,7 @@ enum Goes {
 fn goes(p: &Path) -> Goes {
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
-        "replay" | "dem" | "mtv" => Goes::Queue,
+        "replay" | "dem" | "mtv" | "rec" => Goes::Queue,
         e if MEDIA_EXTENSIONS.contains(&e) => Goes::Editor,
         _ => Goes::Nowhere,
     }

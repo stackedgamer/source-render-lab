@@ -75,6 +75,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
             it.missing_map = None;
             it.missing_game = false;
             it.needs_map = false;
+            it.rate_unknown = false;
             match outcome {
                 Ok(c) => {
                     let info = c.info;
@@ -128,11 +129,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                     it.map = m.clone();
                     it.missing_map = Some(m.clone());
                     it.game = e.game.unwrap_or(&CSS);
-                    if it
-                        .path
-                        .extension()
-                        .is_some_and(|e| e.eq_ignore_ascii_case("replay") || e.eq_ignore_ascii_case("mtv"))
-                    {
+                    if srl_runner::replay::file::has_replay_extension(&it.path) {
                         it.kind = Kind::Replay;
                     }
                     it.status = format!("The map {m} isn't on this PC");
@@ -150,6 +147,14 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                     } else {
                         format!("Can't find {} on this PC", it.game.name)
                     };
+                }
+                Err(e) if e.kind == ErrorKind::ReplayRateUnknown => {
+                    it.state = State::Failed;
+                    it.kind = Kind::Replay;
+                    it.rate_unknown = true;
+                    it.map = "map unknown".into();
+                    // The row's own line and its ? say it (queue.slint); the runner's message has the measured rate.
+                    it.status.clear();
                 }
                 Err(e) if e.kind == ErrorKind::ReplayWithoutMap => {
                     it.state = State::Failed;

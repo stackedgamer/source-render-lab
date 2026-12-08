@@ -151,8 +151,10 @@ export struct QueueRow {
     // A CS:S demo's Make a replay button ("" = none); greyed out until it can (a SourceTV demo: no player picked yet).
     replay-button: string,
     replay-ready: bool,
-    // A replay too old to name its map: a short line and its ?, and (selected) a field for the map and Make a copy.
+    // A replay that doesn't name its map: a short line and its ?, and (selected) a field for the map and Make a copy.
     old-replay: bool,
+    // A KSF replay whose tickrate couldn't be told: a short line and its ?.
+    rate-unknown: bool,
     map-copy: bool,
     // Its camera paths, and a line about them ("3 camera paths · 2 rendered"; "" none).
     paths: [CamPathRow],

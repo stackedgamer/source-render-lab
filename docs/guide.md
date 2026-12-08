@@ -11,7 +11,7 @@ A walk through the app, from your first render to camera paths and the editor. F
 Three columns: the **queue** on the left, the **preview** in the middle, and the **settings** on the right.
 
 ### 1. Add files
-Drop replays (`.replay`, `.mtv`) or demos (`.dem`) on the window, or click **Add replays or demos**. Each becomes a row in the queue, showing its game, map and length. A row that needs a map you don't have offers to download it. Nothing downloads until you click.
+Drop replays (`.replay`, `.mtv`, KSF's `.rec`) or demos (`.dem`) on the window, or click **Add replays or demos**. Each becomes a row in the queue, showing its game, map and length. A row that needs a map you don't have offers to download it. Nothing downloads until you click.
 
 **Runs from the web:** paste a SourceJump run link or ID into **Run from the web** to download that run. Type a Momentum Mod map name (or paste its link) to open the map's leaderboard; click a run to add it.
 
@@ -35,8 +35,8 @@ The **preview** shows what each setting does, without starting the game: a test 
 ### Make a replay (CS:S demos)
 A CS:S demo's row offers **Make a replay**: the player's run, turned into a replay file beside the demo. Replays play back smoothly, seek fast, and draw an animated player with their weapon. For SourceTV demos, pick the player and the stretch first. Converted replays are marked as converted, so record sites can refuse them.
 
-### Old replays
-Replays from older shavit versions (back to 2015) and from btimes open like any other. The oldest ones (shavit before 2019, and btimes) don't record which map they're on: the row asks for it once, then **Make a copy** saves an up-to-date copy beside the file and uses that. Where those files lack the tickrate or when the player was on the ground, it's worked out from the run itself; a few footsteps can be missing.
+### Old replays and KSF surf replays
+Replays from older shavit versions (back to 2015), from btimes and from KSF's surf servers (`.rec`) open like any other. The oldest ones (shavit before 2019, and btimes) and KSF's don't record which map they're on: the row asks for it once, then **Make a copy** saves an up-to-date copy beside the file and uses that. Where those files lack the tickrate or when the player was on the ground, it's worked out from the run itself; a few footsteps can be missing.
 
 ## Camera paths
 A camera path re-renders part of a video with your own camera work: chase and orbit shots, camera moves by hand, slow motion and freezes. Select a row and press **New camera path ›**. Each path renders into a video of its own, and the row lists them. Camera paths work in CS:S and TF2, not yet in Momentum Mod.

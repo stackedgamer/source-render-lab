@@ -1,4 +1,4 @@
-// shavit's replay formats before 12 (text 2015, {V2} 2016, FINAL 1-11 from 2017) and btimes', read as shavit's own loader reads them (bhoptimer, include/shavit/replay-file.inc).
+// shavit's replay formats before 12 (text 2015, {V2} 2016, FINAL 1-11 from 2017) and btimes', read as shavit's own loader reads them (bhoptimer, include/shavit/replay-file.inc); KSF's in `ksf.rs`.
 
 /// btimes marks the timer's start and stop with this button (shavit's reading of it).
 const IN_BULLRUSH: u32 = 1 << 22;
@@ -13,6 +13,7 @@ pub enum Format {
     V2,
     Btimes,
     Final(u32),
+    Ksf,
 }
 
 impl Format {
@@ -22,6 +23,7 @@ impl Format {
             Format::Text => "shavit's text format (2015-2016)".into(),
             Format::V2 => "shavit's {V2} format (2016-2017)".into(),
             Format::Btimes => "a btimes replay".into(),
+            Format::Ksf => "a KSF surf replay".into(),
             Format::Final(v) => format!("format {v} ({})", made_by(v)),
         }
     }
@@ -64,13 +66,15 @@ pub struct Old {
     pub time: Option<f32>,
     pub account: u32,
     pub tickrate: Option<f32>,
+    /// How the tickrate was found, where the file doesn't store it.
+    pub tickrate_from: Option<&'static str>,
     pub zone_offsets: [f32; 2],
     pub written: u32,
     pub frames: Vec<Cells>,
 }
 
 impl Old {
-    fn new(format: Format, frames: Vec<Cells>) -> Old {
+    pub(crate) fn new(format: Format, frames: Vec<Cells>) -> Old {
         let run = frames.len() as u32;
         Old {
             format,
@@ -83,6 +87,7 @@ impl Old {
             time: None,
             account: 0,
             tickrate: None,
+            tickrate_from: None,
             zone_offsets: [0.0; 2],
             written: 0,
             frames,
@@ -135,7 +140,7 @@ impl Reader<'_> {
     }
 }
 
-/// Any shavit or btimes replay but format 12 (`file.rs` reads that).
+/// Any shavit, btimes or KSF replay but format 12 (`file.rs` reads that).
 pub fn parse(b: &[u8]) -> Result<Old, String> {
     // shavit reads the first line (up to 64 bytes) as "<number>:<format>".
     if let Some(end) = b.iter().take(64).position(|&c| c == b'\n') {
@@ -149,9 +154,13 @@ pub fn parse(b: &[u8]) -> Result<Old, String> {
             }
         }
     }
+    // KSF's before btimes': its header could pass for btimes'.
+    if let Some(ksf) = crate::replay::ksf::parse(b) {
+        return ksf.and_then(enough);
+    }
     let old = match btimes(b) {
         Some(old) => old,
-        None => text(b).ok_or("not a shavit or btimes replay")?,
+        None => text(b).ok_or("not a shavit, btimes or KSF replay")?,
     };
     enough(old)
 }
