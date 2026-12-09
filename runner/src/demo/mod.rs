@@ -2,6 +2,7 @@
 
 pub mod bits;
 pub mod compress;
+mod entities;
 pub mod follow;
 pub mod header;
 mod messages;
