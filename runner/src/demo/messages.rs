@@ -93,13 +93,15 @@ impl State {
                 r.sub(n);
             }
             17 => {
-                if r.bit() {
-                    let n = r.byte() as usize;
-                    r.sub(n);
-                } else {
-                    r.byte();
-                    let n = r.word() as usize;
-                    r.sub(n);
+                let (count, n) = match r.bit() {
+                    true => (1, r.byte() as usize),
+                    false => (r.byte() as usize, r.word() as usize),
+                };
+                // A message not read to its last bit gives no sounds (the stream goes on regardless).
+                let sounds = crate::demo::sounds::read(&mut r.sub(n), count).unwrap_or_default();
+                let names = self.table("soundprecache").map(|t| &self.stringtables[t].strings);
+                for s in sounds {
+                    l.sound(self.tick, s.entity, names.and_then(|n| n.get(s.index)).map_or("", |n| n.0.as_str()));
                 }
             }
             18 => {

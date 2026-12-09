@@ -206,8 +206,8 @@ pub fn demo_to_replay(args: &[String]) -> ExitCode {
             }
             println!(
                 "  {} ticks filled between updates (longest gap {}), {} cuts (teleports, other players, long gaps), \
-                 {} landings put back in gaps",
-                s.filled, s.longest_gap, s.cuts, s.landings
+                 {} landings put back in gaps, {} stretches with jumps from the server's footsteps",
+                s.filled, s.longest_gap, s.cuts, s.landings, s.heard
             );
             ExitCode::SUCCESS
         }

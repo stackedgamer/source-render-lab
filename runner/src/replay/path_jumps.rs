@@ -8,14 +8,15 @@
 // overlay finds from the path (`overlay::jumps`), and the jump button on it.
 
 use crate::overlay::data::JUMP;
-use crate::overlay::jumps::{flags_and_arcs, from_arcs, from_ground};
+use crate::overlay::jumps::{converted, from_ground};
 use crate::replay::file::REPLAY_MAGIC;
-use crate::replay::write::{CONVERTED_TRACK, FL_ONGROUND};
+use crate::replay::write::{CONVERTED_TRACK, FL_ONGROUND, HEARD};
 
 /// Bytes per frame: position x3, angles x2, buttons, flags, move type, mouse, keys.
 const FRAME: usize = 40;
 const BUTTONS: usize = 20;
 const FLAGS: usize = 24;
+const KEYS: usize = 36;
 
 /// In a converted replay (format 12, track 255), marks the jumps its path
 /// shows that its flags don't. Returns how many; 0 for any other replay.
@@ -27,8 +28,9 @@ pub fn mark(bytes: &mut [u8]) -> usize {
     let flags: Vec<u32> = (0..count).map(|f| word(bytes, frame(f) + FLAGS)).collect();
     let buttons: Vec<u32> = (0..count).map(|f| word(bytes, frame(f) + BUTTONS)).collect();
     let pos: Vec<[f64; 3]> = (0..count).map(|f| [0, 4, 8].map(|k| float(bytes, frame(f) + k))).collect();
+    let heard: Vec<bool> = (0..count).map(|f| word(bytes, frame(f) + KEYS) == HEARD).collect();
     let recorded = from_ground(&flags, &buttons);
-    let jumps = flags_and_arcs(&recorded, &from_arcs(&pos, rate));
+    let jumps = converted(&pos, &flags, &buttons, &heard, rate);
     let near = |t: usize| (t.saturating_sub(6)..(t + 7).min(count)).any(|k| recorded[k]);
     let mut marked = 0;
     for t in (1..count).filter(|&t| jumps[t] && !near(t)) {
