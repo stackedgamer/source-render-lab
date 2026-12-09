@@ -14,6 +14,10 @@ pub const FL_DUCKING: u32 = 1 << 1;
 pub const FL_CLIENT: u32 = 1 << 7;
 pub const MOVETYPE_WALK: u32 = 2;
 
+/// A converted replay's keys cell (nothing else reads it there): the frame's
+/// jumps are the server's footsteps (`demo::to_replay::heard`).
+pub const HEARD: u32 = 1;
+
 /// One tick: 10 cells of 4 bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
@@ -23,6 +27,8 @@ pub struct Frame {
     pub buttons: u32,
     pub flags: u32,
     pub move_type: u32,
+    /// A converted replay's: its jumps are the server's footsteps, the path's guesses unwanted (`HEARD` in the keys cell).
+    pub heard: bool,
 }
 
 /// A whole replay to write: every frame is the run (none before or after).
@@ -87,8 +93,8 @@ impl NewReplay {
             .map(|f| {
                 let [x, y, z] = f.pos.map(f32::to_bits);
                 let [pitch, yaw] = f.angles.map(f32::to_bits);
-                // Mouse and keys: none.
-                [x, y, z, pitch, yaw, f.buttons, f.flags, f.move_type, 0, 0]
+                // Mouse: none; keys: none, or that its jumps were heard.
+                [x, y, z, pitch, yaw, f.buttons, f.flags, f.move_type, 0, if f.heard { HEARD } else { 0 }]
             })
             .collect();
         replay_bytes(&header, &cells)
@@ -110,6 +116,7 @@ mod tests {
                 buttons: 2,
                 flags: FL_ONGROUND,
                 move_type: MOVETYPE_WALK,
+                heard: false,
             })
             .collect();
         let r = NewReplay { map: "bhop_test".into(), tickrate: 100.0, account: 7, written: 1, frames };

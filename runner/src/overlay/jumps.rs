@@ -112,6 +112,14 @@ pub fn ducking(flags: &[u32]) -> Vec<bool> {
 /// (`from_arcs`) that the flags missed. A replay bot's flag often lacks the
 /// one tick on the ground, and SourceTV's snapshots (every 6 ticks) skip it
 /// or show it late, so the path's tick stands where both have the jump.
+/// A converted replay's jumps: its flags' and its path's, but on frames whose
+/// jumps were heard (the server's footsteps, `demo::to_replay::heard`) its flags' alone.
+pub fn converted(pos: &[[f64; 3]], flags: &[u32], buttons: &[u32], heard: &[bool], tickrate: f64) -> Vec<bool> {
+    let mut arcs = from_arcs(pos, &ducking(flags), tickrate);
+    arcs.iter_mut().zip(heard).filter(|(_, &h)| h).for_each(|(a, _)| *a = false);
+    flags_and_arcs(&from_ground(flags, buttons), &arcs)
+}
+
 pub fn flags_and_arcs(flags: &[bool], arcs: &[bool]) -> Vec<bool> {
     let near = 6;
     let mut out = arcs.to_vec();

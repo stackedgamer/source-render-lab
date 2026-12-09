@@ -70,6 +70,8 @@ pub(super) struct Reader {
     pub(super) players: HashMap<usize, (String, u32, bool)>,
     /// Whom the recorder started seeing, and when: the name then (a replay bot's changes).
     pub(super) names: Vec<(i32, String)>,
+    /// (demo tick, entity) of each footstep sound, not a ladder's.
+    pub(super) footsteps: Vec<(i32, usize)>,
 }
 
 /// A player's simulation time as the client decodes it
@@ -126,6 +128,12 @@ impl Listener for Reader {
     }
 
     fn event(&mut self, _: i32, _: &str, _: &[(String, Val)]) {}
+
+    fn sound(&mut self, tick: i32, entity: usize, name: &str) {
+        if name.contains("footsteps/") && !name.contains("ladder") {
+            self.footsteps.push((tick, entity));
+        }
+    }
 
     fn snapshot(&mut self, st: &mut State, tick: i32) {
         let recorder = st.player_slot as usize + 1;

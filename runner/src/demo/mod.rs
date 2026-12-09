@@ -8,6 +8,7 @@ mod messages;
 pub mod net;
 pub mod players;
 pub mod render;
+pub mod sounds;
 pub mod strata;
 mod stringtables;
 pub mod tables;

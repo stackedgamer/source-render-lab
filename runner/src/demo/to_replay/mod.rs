@@ -15,6 +15,7 @@ const LONGEST_FILL: i32 = 50;
 const MOVETYPE_LADDER: u32 = 9;
 
 mod ground;
+mod heard;
 mod seen;
 pub use seen::Who;
 use seen::{Reader, Sample};
@@ -46,6 +47,8 @@ pub struct Summary {
     pub cuts: usize,
     /// Landings a gap hid, put back (`ground.rs`).
     pub landings: usize,
+    /// Stretches whose jumps are the server's footsteps (`heard.rs`).
+    pub heard: usize,
 }
 
 /// Whether the server teleported the player between two samples (its teleport count changed).
@@ -207,6 +210,7 @@ pub fn convert(demo: &Demo, range: Option<(i32, i32)>, who: Option<Who>) -> Resu
                 buttons: cmd.map_or(0, |c| c.buttons),
                 flags: s.flags & (FL_ONGROUND | FL_DUCKING) | FL_CLIENT,
                 move_type: if s.move_type == MOVETYPE_LADDER { MOVETYPE_LADDER } else { MOVETYPE_WALK },
+                heard: false,
             }
         })
         .collect();
@@ -223,6 +227,7 @@ pub fn convert(demo: &Demo, range: Option<(i32, i32)>, who: Option<Who>) -> Resu
             frames[i].buttons |= JUMP;
         }
     }
+    let heard = heard::mark(&ticks, &mut frames, &r.footsteps, tickrate as f64);
 
     let mut followed: Vec<Stretch> = vec![];
     for s in &ticks {
@@ -265,6 +270,7 @@ pub fn convert(demo: &Demo, range: Option<(i32, i32)>, who: Option<Who>) -> Resu
         longest_gap,
         cuts,
         landings,
+        heard,
     };
     let written = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32);
     Ok((NewReplay { map: h.map.clone(), tickrate, account, written, frames }, summary))

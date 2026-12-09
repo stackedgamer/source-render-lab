@@ -13,6 +13,8 @@ pub trait Listener {
     fn userinfo(&mut self, tick: i32, slot: usize, info: Option<PlayerInfo>);
     fn snapshot(&mut self, demo: &mut State, tick: i32);
     fn event(&mut self, tick: i32, name: &str, data: &[(String, Val)]);
+    /// A sound an entity started (svc_Sounds), by its precached name.
+    fn sound(&mut self, _tick: i32, _entity: usize, _name: &str) {}
 }
 
 pub struct Entity {
@@ -73,7 +75,7 @@ impl State {
         self.baselines.clear();
     }
 
-    fn table(&self, name: &str) -> Option<usize> {
+    pub(super) fn table(&self, name: &str) -> Option<usize> {
         self.stringtables.iter().position(|t| t.name == name)
     }
 

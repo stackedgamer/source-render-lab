@@ -124,22 +124,21 @@ impl Track {
         let mut pos = Vec::with_capacity(total);
         let mut buttons = Vec::with_capacity(total);
         let mut flags = Vec::with_capacity(total);
+        let mut heard = Vec::with_capacity(total);
         for f in 0..total {
             let at = frames_at + f * 40;
-            let (Ok(x), Ok(y), Ok(z), Ok(b), Ok(fl)) =
-                (float(at), float(at + 4), float(at + 8), int(at + 20), int(at + 24))
+            let (Ok(x), Ok(y), Ok(z), Ok(b), Ok(fl), Ok(k)) =
+                (float(at), float(at + 4), float(at + 8), int(at + 20), int(at + 24), int(at + 36))
             else {
                 break;
             };
             pos.push([x as f64, y as f64, z as f64]);
             buttons.push(b);
             flags.push(fl);
+            heard.push(k == crate::replay::write::HEARD);
         }
         let take_offs = match converted {
-            true => jumps::flags_and_arcs(
-                &jumps::from_ground(&flags, &buttons),
-                &jumps::from_arcs(&pos, &jumps::ducking(&flags), rate as f64),
-            ),
+            true => jumps::converted(&pos, &flags, &buttons, &heard, rate as f64),
             false => jumps::from_ground(&flags, &buttons),
         };
         Ok(Track {
