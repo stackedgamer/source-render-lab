@@ -1,6 +1,6 @@
 [package]
 name = "editor"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 description = "Source Render Lab's video editor: projects, edits, undo, the picture and sound at any moment, export."
 
