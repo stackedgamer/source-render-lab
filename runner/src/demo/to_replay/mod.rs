@@ -81,8 +81,11 @@ fn fill(a: &Sample, b: &Sample, around: Option<(&Sample, &Sample)>, interval: f6
                 Some((p, n)) => [0, 1, 2].map(|i| curve(p.pos[i], a.pos[i], b.pos[i], n.pos[i], k)),
                 None => [0, 1, 2].map(|i| a.pos[i] + (b.pos[i] - a.pos[i]) * k),
             };
-            let yaw = (b.angles[1] - a.angles[1] + 540.0).rem_euclid(360.0) - 180.0;
-            s.angles = [a.angles[0] + (b.angles[0] - a.angles[0]) * k, a.angles[1] + yaw * k];
+            // The short way round: the game sends pitch 0-360, so a look just
+            // above level is near 360 and a straight line from 0 turns the
+            // view upside down.
+            let turn = |i: usize| (b.angles[i] - a.angles[i] + 540.0).rem_euclid(360.0) - 180.0;
+            s.angles = [a.angles[0] + turn(0) * k, a.angles[1] + turn(1) * k];
         }
         out.push(s);
     }
@@ -122,8 +125,8 @@ fn on_moved_ticks(samples: Vec<Sample>) -> Vec<Sample> {
     out
 }
 
-/// Yaw in shavit's range, -180 to 180.
-fn yaw180(y: f64) -> f64 {
+/// An angle in shavit's range, -180 to 180 (pitch then -89 to 89).
+fn angle180(y: f64) -> f64 {
     let y = (y + 180.0).rem_euclid(360.0) - 180.0;
     if y == -180.0 {
         180.0
@@ -200,7 +203,7 @@ pub fn convert(demo: &Demo, range: Option<(i32, i32)>, who: Option<Who>) -> Resu
             };
             Frame {
                 pos: s.pos.map(|v| v as f32),
-                angles: [angles[0] as f32, yaw180(angles[1]) as f32],
+                angles: [angle180(angles[0]) as f32, angle180(angles[1]) as f32],
                 buttons: cmd.map_or(0, |c| c.buttons),
                 flags: s.flags & (FL_ONGROUND | FL_DUCKING) | FL_CLIENT,
                 move_type: if s.move_type == MOVETYPE_LADDER { MOVETYPE_LADDER } else { MOVETYPE_WALK },
@@ -414,7 +417,13 @@ mod tests {
         // 4 ticks missed at 100 tick, 10 units a tick, yaw across 180.
         assert!(!fill(&s(0, 1, 0.0, 170.0), &s(5, 1, 50.0, -170.0), None, 0.01, &mut out));
         assert_eq!(out.iter().map(|s| s.pos[0]).collect::<Vec<_>>(), [0.0, 10.0, 20.0, 30.0, 40.0]);
-        assert!((yaw180(out[4].angles[1]) + 174.0).abs() < 1e-9, "{}", out[4].angles[1]);
+        assert!((angle180(out[4].angles[1]) + 174.0).abs() < 1e-9, "{}", out[4].angles[1]);
+        // Pitch from level to just above it (the game's 359.6): a fifth of a
+        // degree up on the tick between, never upside down (179.8).
+        out.clear();
+        let up = Sample { angles: [359.6, 0.0], ..s(2, 1, 20.0, 0.0) };
+        fill(&s(0, 1, 0.0, 0.0), &up, None, 0.01, &mut out);
+        assert!((angle180(out[1].angles[0]) + 0.2).abs() < 1e-9, "{}", out[1].angles[0]);
         // 1,000 units in 2 ticks: a teleport, held.
         out.clear();
         assert!(fill(&s(0, 1, 0.0, 0.0), &s(2, 1, 1000.0, 0.0), None, 0.01, &mut out));
@@ -433,6 +442,6 @@ mod tests {
         assert_eq!(replay_path(installed, None, lab), Path::new("/lab/data/demos/x.dem.replay"));
         assert_eq!(tickrate_of(0.01f32 as f64), 100.0);
         assert!((tickrate_of(0.015f32 as f64) - 66.666_67).abs() < 1e-3);
-        assert_eq!((yaw180(270.0), yaw180(-180.0), yaw180(540.0)), (-90.0, 180.0, 180.0));
+        assert_eq!((angle180(270.0), angle180(-180.0), angle180(540.0)), (-90.0, 180.0, 180.0));
     }
 }
