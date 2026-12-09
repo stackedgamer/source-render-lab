@@ -5,7 +5,7 @@ use crate::demo::header::{commands, read_header, Header, DATATABLES, PACKET, SIG
 pub use crate::demo::stringtables::PlayerInfo;
 use crate::demo::stringtables::{parse_player_info, StringTable};
 use crate::demo::tables::{parse_datatables, read_props, read_send_table, Flat, Tables, Val};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 /// What a demo's reader is told as it plays.
@@ -17,6 +17,7 @@ pub trait Listener {
     fn sound(&mut self, _tick: i32, _entity: usize, _name: &str) {}
 }
 
+#[derive(Clone)]
 pub struct Entity {
     pub cid: usize,
     pub state: Vec<Option<Val>>,
@@ -24,6 +25,9 @@ pub struct Entity {
 
 /// Entity index -> (class, state) to start from on a delta snapshot.
 type Baselines = HashMap<usize, (usize, Vec<Option<Val>>)>;
+
+/// Entity index -> entity, as one snapshot left them (shared until changed).
+pub type Ents = HashMap<usize, Rc<Entity>>;
 
 /// The demo's state as it plays.
 pub struct State {
@@ -37,15 +41,37 @@ pub struct State {
     pub server_tick: i32,
     tables: Tables,
     flat: HashMap<usize, Rc<Vec<Flat>>>,
-    class_bits: u32,
+    pub(super) class_bits: u32,
     pub(super) stringtables: Vec<StringTable>,
     baselines: HashMap<usize, Rc<Vec<Option<Val>>>>,
-    pub ents: HashMap<usize, Entity>,
-    ent_baselines: [Baselines; 2],
+    pub ents: Ents,
+    /// Recent snapshots by server tick: a delta names the one it changes, which on a
+    /// laggy connection is often older than the last one received.
+    pub(super) frames: VecDeque<(i32, Ents)>,
+    pub(super) ent_baselines: [Baselines; 2],
     pub(super) events: HashMap<u64, (String, Vec<(u64, String)>)>,
 }
 
 impl State {
+    pub(super) fn new() -> State {
+        State {
+            tick: 0,
+            maxclients: 0,
+            player_slot: 0,
+            tick_interval: 0.0,
+            server_tick: 0,
+            tables: Tables { tables: HashMap::new(), classes: vec![] },
+            flat: HashMap::new(),
+            class_bits: 0,
+            stringtables: vec![],
+            baselines: HashMap::new(),
+            ents: HashMap::new(),
+            frames: VecDeque::new(),
+            ent_baselines: [HashMap::new(), HashMap::new()],
+            events: HashMap::new(),
+        }
+    }
+
     pub fn classes(&self) -> &[(u64, String, String)] {
         &self.tables.classes
     }
@@ -79,7 +105,7 @@ impl State {
         self.stringtables.iter().position(|t| t.name == name)
     }
 
-    fn baseline(&mut self, cid: usize) -> Result<Rc<Vec<Option<Val>>>, String> {
+    pub(super) fn baseline(&mut self, cid: usize) -> Result<Rc<Vec<Option<Val>>>, String> {
         if let Some(b) = self.baselines.get(&cid) {
             return Ok(b.clone());
         }
@@ -153,64 +179,6 @@ impl State {
         }
         Ok(())
     }
-
-    pub(super) fn packet_entities(&mut self, r: &mut Bits, l: &mut dyn Listener) -> Result<(), String> {
-        r.bits(11); // max entries
-        let delta = r.bit();
-        if delta {
-            r.long();
-        }
-        let base = r.bit() as usize;
-        let updated = r.bits(11);
-        let length = r.bits(20) as usize;
-        let update_baseline = r.bit();
-        let mut d = r.sub(length);
-        if !delta {
-            self.ents.clear();
-        }
-        if update_baseline {
-            self.ent_baselines[1 - base] = self.ent_baselines[base].clone();
-        }
-        let mut idx: i64 = -1;
-        for _ in 0..updated {
-            idx += 1 + d.ubitvar() as i64;
-            let i = idx as usize;
-            if d.bit() {
-                // leave PVS; delete (dormant or gone: either way not in this snapshot)
-                d.bit();
-                self.ents.remove(&i);
-            } else if d.bit() {
-                // enter PVS
-                let cid = d.bits(self.class_bits) as usize;
-                d.bits(10); // serial
-                let flat = self.class_flat(cid)?;
-                let eb = if delta { self.ent_baselines[base].get(&i).filter(|e| e.0 == cid) } else { None };
-                let mut st = match eb {
-                    Some(e) => e.1.clone(),
-                    None => self.baseline(cid)?.as_ref().clone(),
-                };
-                read_props(&mut d, &flat, &mut st)?;
-                if update_baseline {
-                    self.ent_baselines[1 - base].insert(i, (cid, st.clone()));
-                }
-                self.ents.insert(i, Entity { cid, state: st });
-            } else {
-                // delta
-                let cid = self.ents.get(&i).map(|e| e.cid).ok_or_else(|| format!("delta for missing entity {i}"))?;
-                let flat = self.class_flat(cid)?;
-                let e = self.ents.get_mut(&i).unwrap();
-                read_props(&mut d, &flat, &mut e.state)?;
-            }
-        }
-        if delta {
-            while d.bit() {
-                let i = d.bits(11) as usize;
-                self.ents.remove(&i);
-            }
-        }
-        l.snapshot(self, self.tick);
-        Ok(())
-    }
 }
 
 /// A demo file, read whole.
@@ -256,21 +224,7 @@ impl Demo {
     }
 
     fn play(&self, max_tick: Option<i32>, l: &mut dyn Listener) -> Result<State, String> {
-        let mut st = State {
-            tick: 0,
-            maxclients: 0,
-            player_slot: 0,
-            tick_interval: 0.0,
-            server_tick: 0,
-            tables: Tables { tables: HashMap::new(), classes: vec![] },
-            flat: HashMap::new(),
-            class_bits: 0,
-            stringtables: vec![],
-            baselines: HashMap::new(),
-            ents: HashMap::new(),
-            ent_baselines: [HashMap::new(), HashMap::new()],
-            events: HashMap::new(),
-        };
+        let mut st = State::new();
         for c in commands(&self.bytes, self.header.demo_protocol)? {
             match c.cmd {
                 SIGNON | PACKET => {
