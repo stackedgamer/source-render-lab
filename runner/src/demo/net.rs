@@ -4,7 +4,7 @@ use crate::demo::bits::{log2, Bits};
 use crate::demo::header::{commands, read_header, Header, DATATABLES, PACKET, SIGNON, STOP, STRINGTABLES};
 pub use crate::demo::stringtables::PlayerInfo;
 use crate::demo::stringtables::{parse_player_info, StringTable};
-use crate::demo::tables::{parse_datatables, read_props, Flat, Tables, Val};
+use crate::demo::tables::{parse_datatables, read_props, read_send_table, Flat, Tables, Val};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -56,6 +56,21 @@ impl State {
         let f = Rc::new(self.tables.flatten(dt));
         self.flat.insert(cid, f.clone());
         Ok(f)
+    }
+
+    /// A send table from the network stream: demos recorded from the connection's start
+    /// carry them there instead of in a datatables command.
+    pub(super) fn send_table(&mut self, r: &mut Bits) {
+        let (name, props) = read_send_table(r);
+        self.tables.tables.insert(name, props);
+    }
+
+    /// The server classes, from the datatables command or the network stream's class info.
+    pub(super) fn set_classes(&mut self, classes: Vec<(u64, String, String)>) {
+        self.class_bits = log2(classes.len() as u64) + 1;
+        self.tables.classes = classes;
+        self.flat.clear();
+        self.baselines.clear();
     }
 
     fn table(&self, name: &str) -> Option<usize> {
@@ -264,9 +279,9 @@ impl Demo {
                     st.packet(c.data, l)?;
                 }
                 DATATABLES => {
-                    st.tables = parse_datatables(c.data);
-                    st.class_bits = log2(st.tables.classes.len() as u64) + 1;
-                    st.flat.clear();
+                    let t = parse_datatables(c.data);
+                    st.tables.tables = t.tables;
+                    st.set_classes(t.classes);
                 }
                 STRINGTABLES => st.dem_stringtables(c.data, l),
                 STOP => break,
