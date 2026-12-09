@@ -151,7 +151,8 @@ fn ground(frames: &mut [Cells], tickrate: f32) {
             on[t - 1..=t + 1].fill(true);
         }
     }
-    for (t, &jump) in from_arcs(&pos, tickrate as f64).iter().enumerate().skip(1) {
+    let ducking: Vec<bool> = frames.iter().map(|f| f[5] & DUCK != 0).collect();
+    for (t, &jump) in from_arcs(&pos, &ducking, tickrate as f64).iter().enumerate().skip(1) {
         on[t - 1] |= jump;
     }
     for (f, &g) in frames.iter_mut().zip(&on) {

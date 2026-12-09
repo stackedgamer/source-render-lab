@@ -136,7 +136,10 @@ impl Track {
             flags.push(fl);
         }
         let take_offs = match converted {
-            true => jumps::flags_and_arcs(&jumps::from_ground(&flags, &buttons), &jumps::from_arcs(&pos, rate as f64)),
+            true => jumps::flags_and_arcs(
+                &jumps::from_ground(&flags, &buttons),
+                &jumps::from_arcs(&pos, &jumps::ducking(&flags), rate as f64),
+            ),
             false => jumps::from_ground(&flags, &buttons),
         };
         Ok(Track {
