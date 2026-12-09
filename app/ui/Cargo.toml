@@ -1,6 +1,6 @@
 [package]
 name = "app-ui"
-version = "0.4.5"
+version = "0.4.6"
 edition = "2021"
 description = "Source Render Lab: the app's window, compiled from its Slint files in a crate of its own."
 
