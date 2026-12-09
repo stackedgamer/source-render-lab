@@ -373,19 +373,21 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     // script's quit.
     let extra = display_commands(settings);
     let with_extra = |base: &str| if extra.is_empty() { base.to_string() } else { format!("{base}; {extra}") };
-    // Threaded drawing goes on at the first tick, long before the clock
-    // starts (it can't change once it runs), and off again with the movie:
-    // the game crashes when it quits with it on.
+    // Threaded drawing goes on at launch, before the clock can start (it
+    // can't change once it runs: a demo rendered from its first ticks starts
+    // the clock about 20 ticks in, and on Windows that beat a first-tick
+    // switch and froze the game), and off again with the movie: the game
+    // crashes when it quits with it on.
     let threaded = settings.threaded() && plan.game.srl_tickrate;
     if !plan.game.srl_tickrate {
         s.say(format!("{}: no srl_tickrate yet, so no frame skipping or threaded drawing (slower)", plan.game.name));
     }
-    let (queue_on, queue_off) = if threaded { ("; mat_queue_mode 2", "; mat_queue_mode 0") } else { ("", "") };
+    let queue_off = if threaded { "; mat_queue_mode 0" } else { "" };
     let beeps = std::env::var("SRL_TEST_BEEPS").ok().and_then(|v| v.parse::<i64>().ok()).filter(|n| *n > 0);
     // The test beep loaded at the first tick, not on its first play.
     let preload = if beeps.is_some() { "; play buttons/blip1.wav" } else { "" };
     let interp = interp_commands(tick).join("; ");
-    let first_commands = with_extra(&format!("demo_quitafterplayback 1; exec srl_demo; {interp}")) + queue_on + preload;
+    let first_commands = with_extra(&format!("demo_quitafterplayback 1; exec srl_demo; {interp}")) + preload;
     let mut actions = vec![(first + 1, Action::Commands(first_commands))];
     if start - 100 > first + 2 {
         actions.push((first + 2, Action::Skip(start - 100)));
@@ -424,13 +426,14 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
     let video = suffix(".video.mkv");
     let launch = Launch {
         game: plan.game,
-        args: vec![
-            "-condebug".into(),
-            "+host_framerate".into(),
-            tick.to_string(),
-            "+playdemo".into(),
-            "srldemo".into(),
-        ],
+        args: {
+            let mut a = vec!["-condebug".into(), "+host_framerate".into(), tick.to_string()];
+            if threaded {
+                a.extend(["+mat_queue_mode".into(), "2".into()]);
+            }
+            a.extend(["+playdemo".into(), "srldemo".into()]);
+            a
+        },
         log: Some(log),
         env: Some({
             let mut env = game_env(s, plan.game, &plan.map, settings, &args, &video, plan.frames, &clock_file);
