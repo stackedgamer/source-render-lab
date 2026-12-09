@@ -82,7 +82,9 @@ pub fn rcon(cmds: &[&str], timeout: Duration, stop: &dyn Fn() -> bool) -> Result
         let id = 10 + i as i32;
         let run = |sock: &mut TcpStream| -> std::io::Result<String> {
             sock.write_all(&packet(id, EXEC, cmd))?;
-            // An empty marker: its reply ends this command's output.
+            // An empty marker: its reply ends this command's output. The game
+            // answers it twice, the second time with 4 bytes of junk that
+            // arrive after this returns: only the command's own replies count.
             sock.write_all(&packet(id + 1000, RESPONSE, ""))?;
             let mut text = String::new();
             loop {
@@ -90,7 +92,9 @@ pub fn rcon(cmds: &[&str], timeout: Duration, stop: &dyn Fn() -> bool) -> Result
                 if rid == id + 1000 {
                     return Ok(text);
                 }
-                text.push_str(&body);
+                if rid == id {
+                    text.push_str(&body);
+                }
             }
         };
         let text = run(&mut sock).map_err(|e| format!("rcon: {e}"))?;

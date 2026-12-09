@@ -87,6 +87,7 @@ bool g_Exact;     // server and replay tickrates match: one recorded tick per se
 bool g_Hold;      // prepared: stay on g_Frame until srl_replay_start
 int g_StepSide;   // 0: the next step is the left foot
 int g_StartFrame;     // for srl_replay_status: where playback started,
+int g_LastFrame;      // the last recorded tick played (g_Frame is -1 once finished),
 int g_StartTick;      // the server tick then,
 float g_StartTime;    // and the game time then
 int g_RunCmds;        // how many of the bot's commands we've handled since
@@ -656,7 +657,7 @@ int CountEntities(const char[] classname)
 Action Cmd_Status(int args)
 {
 	PrintToServer("[srl_replay] frame %d: %d frames played in %d server ticks, %.3f s of game time, %d bot commands; server tickrate %.1f, replay %.1f, %s",
-		g_Frame, g_Frame - g_StartFrame, GetGameTickCount() - g_StartTick, GetGameTime() - g_StartTime, g_RunCmds, 1.0 / GetTickInterval(), g_Tickrate,
+		g_Frame, g_LastFrame - g_StartFrame, GetGameTickCount() - g_StartTick, GetGameTime() - g_StartTime, g_RunCmds, 1.0 / GetTickInterval(), g_Tickrate,
 		g_Exact ? "one recorded tick per server tick" : "following game time");
 	for (int g = 0; g < g_Ghosts; g++)
 	{
@@ -673,6 +674,7 @@ Action Cmd_Status(int args)
 void MarkStart()
 {
 	g_StartFrame = g_Frame;
+	g_LastFrame = g_Frame;
 	g_StartTick = GetGameTickCount();
 	g_StartTime = GetGameTime();
 	g_RunCmds = 0;
@@ -771,6 +773,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 		PlayJump(client, g_Frames, f);
 	}
 	g_Frame = i;
+	g_LastFrame = i;
 
 	buttons = a[5];
 	if (!WeaponWanted() || !g_WeaponFire.BoolValue)
