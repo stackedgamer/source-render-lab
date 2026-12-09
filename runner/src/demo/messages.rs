@@ -54,19 +54,16 @@ impl State {
                 r.bit(); // replay (protocol 16+)
             }
             9 => {
-                r.bit();
+                r.bit(); // needs decoder
                 let n = r.word() as usize;
-                r.sub(n);
+                self.send_table(&mut r.sub(n));
             }
             10 => {
                 let n = r.word();
                 if !r.bit() {
                     let nb = log2(n) + 1;
-                    for _ in 0..n {
-                        r.bits(nb);
-                        r.string();
-                        r.string();
-                    }
+                    let classes = (0..n).map(|_| (r.bits(nb), r.string(), r.string())).collect();
+                    self.set_classes(classes);
                 }
             }
             11 => {

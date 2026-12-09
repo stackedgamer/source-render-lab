@@ -80,40 +80,7 @@ pub fn parse_datatables(data: &[u8]) -> Tables {
     let mut tables = HashMap::new();
     while r.bit() {
         r.bit(); // needs decoder
-        let name = r.string();
-        let n = r.bits(10);
-        let mut props: Vec<Prop> = Vec::with_capacity(n as usize);
-        for _ in 0..n {
-            let kind = r.bits(5);
-            let pname = r.string();
-            let flags = r.bits(16);
-            let mut p = Prop {
-                kind,
-                name: pname,
-                flags,
-                dt: String::new(),
-                nelem: 0,
-                low: 0.0,
-                high: 0.0,
-                nbits: 0,
-                elem: None,
-            };
-            if kind == DPT_DATATABLE || flags & SPROP_EXCLUDE != 0 {
-                p.dt = r.string();
-            } else if kind == DPT_ARRAY {
-                p.nelem = r.bits(10);
-            } else {
-                p.low = r.float();
-                p.high = r.float();
-                p.nbits = r.bits(7) as u32;
-            }
-            props.push(p);
-        }
-        for i in 1..props.len() {
-            if props[i].kind == DPT_ARRAY {
-                props[i].elem = Some(Box::new(props[i - 1].clone()));
-            }
-        }
+        let (name, props) = read_send_table(&mut r);
         tables.insert(name, props);
     }
     let mut classes = vec![];
@@ -124,6 +91,36 @@ pub fn parse_datatables(data: &[u8]) -> Tables {
         classes.push((cid, cname, dtname));
     }
     Tables { tables, classes }
+}
+
+/// One send table: its name and props (in the datatables command, or an svc_SendTable message).
+pub fn read_send_table(r: &mut Bits) -> (String, Vec<Prop>) {
+    let name = r.string();
+    let n = r.bits(10);
+    let mut props: Vec<Prop> = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let kind = r.bits(5);
+        let pname = r.string();
+        let flags = r.bits(16);
+        let mut p =
+            Prop { kind, name: pname, flags, dt: String::new(), nelem: 0, low: 0.0, high: 0.0, nbits: 0, elem: None };
+        if kind == DPT_DATATABLE || flags & SPROP_EXCLUDE != 0 {
+            p.dt = r.string();
+        } else if kind == DPT_ARRAY {
+            p.nelem = r.bits(10);
+        } else {
+            p.low = r.float();
+            p.high = r.float();
+            p.nbits = r.bits(7) as u32;
+        }
+        props.push(p);
+    }
+    for i in 1..props.len() {
+        if props[i].kind == DPT_ARRAY {
+            props[i].elem = Some(Box::new(props[i - 1].clone()));
+        }
+    }
+    (name, props)
 }
 
 /// A flat prop: its full name and how it's read.
