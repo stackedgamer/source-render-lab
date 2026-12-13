@@ -8,9 +8,11 @@
 // the render's game folder, then the game's VPK archives and loose files.
 
 pub mod archives;
+pub mod file;
 pub mod wav;
 
 use archives::{MapPak, Vpk};
+use file::read_steps;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -112,55 +114,6 @@ fn decode(ffmpeg: &Path, data: &[u8], rate: u32) -> Option<Vec<f32>> {
     Some(out.stdout.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect())
 }
 
-pub struct Step {
-    /// The followed run's recorded tick (another runner's steps fall between them).
-    pub frame: f64,
-    pub sample: String,
-    pub volume: f64,
-    pub pitch: i32,
-}
-
-/// The plugin's steps file: "# ... tickrate T ... start_frame F" header lines,
-/// then frame, sample, volume, pitch, level (tab separated): the followed
-/// runner's, then in a race the others' (put in order here).
-pub fn read_steps(path: &Path) -> Result<(f64, i64, Vec<Step>), String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let (mut tickrate, mut start) = (None, None);
-    let mut steps = vec![];
-    for line in text.lines() {
-        if line.starts_with('#') {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            let after = |k: &str| words.iter().position(|w| *w == k).and_then(|i| words.get(i + 1));
-            if let Some(t) = after("tickrate") {
-                tickrate = t.parse::<f64>().ok();
-            }
-            if let Some(f) = after("start_frame") {
-                start = f.parse::<i64>().ok();
-            }
-            continue;
-        }
-        if line.is_empty() {
-            continue;
-        }
-        let f: Vec<&str> = line.split('\t').collect();
-        let bad = || format!("{}: bad line \"{line}\"", path.display());
-        if f.len() != 5 {
-            return Err(bad());
-        }
-        steps.push(Step {
-            frame: f[0].parse().map_err(|_| bad())?,
-            sample: f[1].to_string(),
-            volume: f[2].parse().map_err(|_| bad())?,
-            pitch: f[3].parse().map_err(|_| bad())?,
-        });
-    }
-    steps.sort_by(|a, b| a.frame.total_cmp(&b.frame));
-    match (tickrate, start) {
-        (Some(t), Some(s)) => Ok((t, s, steps)),
-        _ => Err(format!("{} has no tickrate/start_frame header", path.display())),
-    }
-}
-
 /// Mixes the steps into `engine_wav`, writing `out`; without `engine_sound`
 /// into silence of its length (the steps alone). Returns what it did, for the log.
 pub fn mix(
@@ -178,9 +131,14 @@ pub fn mix(
         audio.samples.fill(0.0);
     }
     let (ch, frames) = (audio.channels, audio.frames());
+    let ats: Vec<i64> = steps
+        .iter()
+        .map(|st| (((st.frame - start as f64) / tickrate + offset_ms / 1000.0) * RATE as f64).round_ties_even() as i64)
+        .collect();
+    let cut = file::cut_offs(&steps, &ats);
     let mut n = 0;
-    for st in &steps {
-        let at = (((st.frame - start as f64) / tickrate + offset_ms / 1000.0) * RATE as f64).round_ties_even() as i64;
+    for (i, st) in steps.iter().enumerate() {
+        let at = ats[i];
         if at >= frames as i64 {
             break;
         }
@@ -188,8 +146,8 @@ pub fn mix(
         if at < 0 {
             continue;
         }
+        let end = cut[i].map_or(frames, |c| (c as usize).min(frames)).min(at as usize + pcm.len());
         let at = at as usize;
-        let end = frames.min(at + pcm.len());
         let volume = st.volume as f32;
         for c in 0..ch {
             let g = gain[c.min(1)];

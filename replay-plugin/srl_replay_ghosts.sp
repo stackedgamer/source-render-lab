@@ -420,7 +420,7 @@ int WriteGhostSteps(File out, int armFrame)
 			}
 			if (StepSample(client, steps, f, side, sample, PLATFORM_MAX_PATH, volume, level, pitch, (g + 1) * GHOST_SEED))
 			{
-				out.WriteLine("%.3f\t%s\t%.3f\t%d\t%d", at, sample, volume * g_GhostSound.FloatValue, pitch, level);
+				out.WriteLine("%.3f\t%s\t%.3f\t%d\t%d\t%d", at, sample, volume * g_GhostSound.FloatValue, pitch, level, g + 1);
 				n++;
 			}
 		}
