@@ -244,11 +244,26 @@ export component QueueColumn inherits Rectangle {
                                         background: Theme.accent;
                                     }
                                 }
-                                if row.status != "": Text {
+                                if row.status != "" && row.status-detail == "": Text {
                                     text: row.status;
                                     font-size: 11.5px;
                                     color: row.state == 3 ? Theme.ok : row.state == 4 ? Theme.err : Theme.muted;
                                     wrap: word-wrap;
+                                }
+                                // A failure with more to it: the short line, and its ? opens the full story.
+                                if row.status-detail != "": HorizontalLayout {
+                                    alignment: start;
+                                    spacing: 6px;
+                                    Text {
+                                        text: row.status;
+                                        font-size: 11.5px;
+                                        color: Theme.err;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        width: 18px;
+                                        InfoDot { title: row.status; body: row.status-detail; }
+                                    }
                                 }
                                 if row.state == 3: HorizontalLayout {
                                     alignment: start;

@@ -22,7 +22,7 @@ How renders are started: the job file, the settings, what comes out, and the eve
 
 ## What comes out
 - Per job (and `render`): the video, `<out>.overlay.mov` (overlays as a separate file), `<out>.wav` (replays also `.engine.wav`, `.steps.txt`), `<out>.camera.txt`/`.speed.txt` (with keys), `<out>.render.log` (the runner's messages, then the game's console).
-- `<jobs>.results.json` next to the job file, rewritten after every job: `ok`, files, frames, seconds, encoder, time taken, `record_fps`/`record_s`, notes; on failure an error code (`Kind::code`, `runner/src/error.rs`: `missing_map` with `map` and `game`, `not_a_replay`, `replay_without_map`, `stopped`, ...) and a message.
+- `<jobs>.results.json` next to the job file, rewritten after every job: `ok`, files, frames, seconds, encoder, time taken, `record_fps`/`record_s`, notes; on failure an error code (`Kind::code`, `runner/src/error.rs`: `missing_map` with `map` and `game`, `not_a_replay`, `replay_without_map`, `stopped`, ...) and a message (with `detail`, the full story, when it has one: `RenderError::with_detail`).
 - Events (`events::Event`; `--json`: one JSON object a line on stdout): `check`, `checked` (with `info`: kind, game (`cstrike`, `tf`), map, range, length, recorder), `job_start`, `stage`, `progress` (`fraction`, every 2 s, from the wav: exact in game time), `job_done`, `summary`. The exit code is 0 only if every job worked (130 when stopped).
 
 ## Overlays (`overlay/`)

@@ -177,7 +177,8 @@ enum Up {
     Status(String),
     Progress(f32),
     Done(f64),
-    Failed(String),
+    /// The short message and its full story ("" none).
+    Failed(String, String),
 }
 
 fn on_render_event(weak: &Weak<AppWindow>, index: &[(Target, PathBuf)], e: Event) {
@@ -188,7 +189,9 @@ fn on_render_event(weak: &Weak<AppWindow>, index: &[(Target, PathBuf)], e: Event
         _ => None,
     };
     let up = match &e {
-        Event::Checked { outcome: Err(err), .. } => Some(Up::Failed(err.message.clone())),
+        Event::Checked { outcome: Err(err), .. } => {
+            Some(Up::Failed(err.message.clone(), err.detail.clone().unwrap_or_default()))
+        }
         Event::JobStart { .. } => Some(Up::Status("Starting the game".into())),
         Event::Stage { stage, .. } => Some(Up::Status(if *stage == "recording" {
             "Recording".to_string()
@@ -202,7 +205,7 @@ fn on_render_event(weak: &Weak<AppWindow>, index: &[(Target, PathBuf)], e: Event
         Event::Progress { fraction, .. } => Some(Up::Progress(*fraction as f32)),
         Event::JobDone(r) => Some(match &r.outcome {
             Ok(_) => Up::Done(r.took.unwrap_or(0.0)),
-            Err(f) => Up::Failed(f.error.message.clone()),
+            Err(f) => Up::Failed(f.error.message.clone(), f.error.detail.clone().unwrap_or_default()),
         }),
         _ => None,
     };
@@ -236,9 +239,10 @@ fn on_render_event(weak: &Weak<AppWindow>, index: &[(Target, PathBuf)], e: Event
                         it.progress = 1.0;
                         it.status = format!("Done in {took:.0} s");
                     }
-                    Up::Failed(m) => {
+                    Up::Failed(m, detail) => {
                         it.state = State::Failed;
                         it.status = m;
+                        it.status_detail = detail;
                         finished = Some((it.id, None, None));
                     }
                 }
@@ -254,7 +258,7 @@ fn on_render_event(weak: &Weak<AppWindow>, index: &[(Target, PathBuf)], e: Event
                         p.done = Some(out.clone());
                         finished = Some((id, Some(no), Some(out.clone())));
                     }
-                    Up::Failed(m) => {
+                    Up::Failed(m, _) => {
                         p.render = Rendering::Failed(m);
                         finished = Some((id, Some(no), None));
                     }

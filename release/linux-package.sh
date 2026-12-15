@@ -1,7 +1,8 @@
 #!/bin/bash
 # Puts together the Linux download (docs/release.md): a folder that runs as it is, the app at its top, with the
 # programs and libraries from linux-build.sh, the CS:S game folder (our config, Metamod, SourceMod, srl_tickrate,
-# srl_replay), ffmpeg, the readme, guide and licences. Packs it as a .tar.xz.
+# srl_replay), TF2's, DoD:S's and HL2DM's (config, Metamod, srl_tickrate), ffmpeg, the readme, guide and licences.
+# Packs it as a .tar.xz.
 # Usage: SRL_LINUX_BUILD=<folder> release/linux-package.sh <out.tar.xz>
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -45,6 +46,7 @@ rsync -a --exclude='*.dll' --exclude=win64 --exclude=scripting --exclude=logs --
     --exclude='/data/sqlite/*' --exclude=/data/admin_cache_dump.txt "$g/sourcemod/" "$stage/$g/sourcemod/"
 release/trim-addons.sh "$stage/$g"
 [ -f "$stage/$g/sourcemod/plugins/srl_replay.smx" ] || { echo "linux-package: srl_replay.smx missing (replay-plugin/build.sh)"; exit 1; }
+release/other-games.sh "$stage" linux64 so
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
 cp README.md LICENSE THIRD-PARTY.md "$stage/"

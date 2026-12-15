@@ -76,6 +76,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
             it.missing_game = false;
             it.needs_map = false;
             it.rate_unknown = false;
+            it.status_detail.clear();
             match outcome {
                 Ok(c) => {
                     let info = c.info;
@@ -167,6 +168,7 @@ fn apply_checks(weak: Weak<AppWindow>, ids: Vec<u64>, results: Vec<(usize, Event
                 Err(e) => {
                     it.state = State::Failed;
                     it.status = e.message;
+                    it.status_detail = e.detail.unwrap_or_default();
                 }
             }
         }
