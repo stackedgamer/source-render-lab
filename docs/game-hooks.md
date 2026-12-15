@@ -23,7 +23,7 @@ What runs inside the game: the game-time clock and the srl_tickrate Metamod plug
 - **Tick rate:** neither engine nor server reads `-tickrate` on this build; the plugin answers `GetTickInterval()` with 1 / the `-tickrate` value (the replay's: 100, or 66.66667 from surf).
 - **Readback skip:** while `startmovie` runs, the engine reads back every frame (`ReadPixelsAndStretch`, vtable slots 98 and 101 on Linux and Windows) and throws it away; about 70% of the main thread. The plugin replaces those slots with a no-op (`SRL_SKIP_READBACK=1`, the default), on whichever render context is in use (threaded drawing has its own). The wav is still written. This is the one spot that can break with a game update.
 - **host_framerate hook** for the clock's long frames (via the engine's `ICvar`); the plain frame (`weather.md`).
-- **Setup check:** a launch stops with what to install when the game folder lacks Metamod's loader, its hl2dm build or the plugin (`Profile::plugin_files`).
+- **Setup check:** a launch stops when the game folder lacks Metamod's loader, its hl2dm build or the plugin (`Profile::plugin_files`); the detail lists them.
 
 ## Fast files (`srl_fastfiles`, Linux)
 - Preloaded with the clock when `fast_files` is on (the default; any game, any launch, `run-tf2` too unless `SRL_FAST_FILES=0`), told the install's folder (`SRL_FAST_FILES_ROOT`); outside that folder it does nothing. The game gets the same bytes and the same answers.

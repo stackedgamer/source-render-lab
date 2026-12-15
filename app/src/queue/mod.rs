@@ -84,6 +84,8 @@ pub(crate) struct Item {
     pub(crate) converting: bool,
     /// A replay that doesn't name its map: it takes one, for a copy (upgrade.rs).
     pub(crate) needs_map: bool,
+    /// A failure's full story behind its short status (the row's ?); shown only while it has failed.
+    pub(crate) status_detail: String,
     /// A KSF replay whose tickrate couldn't be told: refused (the row's short line and its ?).
     pub(crate) rate_unknown: bool,
     /// A race (race.rs): its runners, two or more (empty: one replay, `path`), and which is followed (`path` is
@@ -195,6 +197,7 @@ pub(crate) fn new_item(id: u64, path: PathBuf, over: Settings) -> Item {
         state: State::Checking,
         progress: 0.0,
         status: String::new(),
+        status_detail: String::new(),
         output: None,
         missing_map: None,
         missing_game: false,

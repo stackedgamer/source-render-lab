@@ -55,6 +55,8 @@ impl Kind {
 pub struct RenderError {
     pub kind: Kind,
     pub message: String,
+    /// The full story behind a short message (what's wrong, what to do), for the app's ? and the runner's log.
+    pub detail: Option<String>,
     /// missing_map: the map's name and game, so the app can offer to download it.
     pub map: Option<String>,
     pub game: Option<&'static Profile>,
@@ -62,11 +64,29 @@ pub struct RenderError {
 
 impl RenderError {
     pub fn new(kind: Kind, message: impl Into<String>) -> Self {
-        RenderError { kind, message: message.into(), map: None, game: None }
+        RenderError { kind, message: message.into(), detail: None, map: None, game: None }
     }
 
     pub fn missing_map(game: &'static Profile, map: &str, message: impl Into<String>) -> Self {
-        RenderError { kind: Kind::MissingMap, message: message.into(), map: Some(map.to_string()), game: Some(game) }
+        RenderError {
+            kind: Kind::MissingMap,
+            message: message.into(),
+            detail: None,
+            map: Some(map.to_string()),
+            game: Some(game),
+        }
+    }
+
+    pub fn with_detail(self, detail: impl Into<String>) -> Self {
+        RenderError { detail: Some(detail.into()), ..self }
+    }
+
+    /// The message with its detail below, for logs and the command line.
+    pub fn full(&self) -> String {
+        match &self.detail {
+            Some(d) => format!("{}\n{d}", self.message),
+            None => self.message.clone(),
+        }
     }
 
     pub fn stopped() -> Self {

@@ -185,6 +185,9 @@ impl JobResult {
             Err(f) => {
                 v["error"] = json!(f.error.kind.code());
                 v["message"] = json!(f.error.message);
+                if let Some(d) = &f.error.detail {
+                    v["detail"] = json!(d);
+                }
             }
         }
         if let Some(t) = self.took {
@@ -211,6 +214,9 @@ impl Event {
                 let mut v = json!({
                     "event": "checked", "job": job, "ok": false, "error": e.kind.code(), "message": e.message,
                 });
+                if let Some(d) = &e.detail {
+                    v["detail"] = json!(d);
+                }
                 if let Some(m) = &e.map {
                     v["map"] = json!(m);
                 }

@@ -203,15 +203,18 @@ pub fn run_game(s: &mut Session, l: Launch) -> Result<Game> {
             } else {
                 ("tickrate/build.sh", "its addons/metamod/bin/linux64 folder")
             };
-            return Err(RenderError::new(
-                Kind::Game,
+            let list: String = missing.iter().map(|f| format!("\n•  {f}")).collect();
+            return Err(RenderError::new(Kind::Game, format!("{} isn't set up for renders", game.name)).with_detail(
                 format!(
-                    "{} isn't set up for renders: missing {} in {} (Metamod:Source 1.12: {metamod}; \
-                     srl_tickrate: {build} {}; docs/game-hooks.md)",
-                    game.name,
-                    missing.join(", "),
-                    game_dir.display(),
-                    game.lab_folder
+                    "Render Lab runs {name} from its own game folder, {dir}, with two add-ons that keep the game's \
+                     clock exact, so every frame lands where it should: Metamod:Source and srl_tickrate. These files \
+                     are missing:{list}\n\n\
+                     They come with the download. Download Render Lab again and keep its {lab} folder whole.\n\n\
+                     Building it yourself: Metamod:Source 1.12, {metamod}; srl_tickrate: {build} {lab} \
+                     (docs/game-hooks.md).",
+                    name = game.name,
+                    dir = game_dir.display(),
+                    lab = game.lab_folder,
                 ),
             ));
         }

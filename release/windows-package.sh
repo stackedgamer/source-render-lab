@@ -2,7 +2,8 @@
 # Puts together a Windows folder that runs as it is (docs/release.md): the
 # programs from windows-build.sh, the app at its top where people look, the
 # CS:S game folder (our config, Metamod, SourceMod, srl_tickrate, srl_replay),
-# ffmpeg, DXVK for Momentum, the readme, guide and licences. Zips it.
+# TF2's, DoD:S's and HL2DM's (config, Metamod, srl_tickrate), ffmpeg, DXVK for
+# Momentum, the readme, guide and licences. Zips it.
 # --test adds what a test round on a Windows PC needs: the private test steps
 # and brief, the source as committed here (the PC has no git), the test's replay,
 # demo and map, and anything named after --with.
@@ -49,6 +50,7 @@ rsync -a --exclude='*.so' --exclude=scripting --exclude=logs --exclude=geoip --e
     --exclude='/data/sqlite/*' --exclude=/data/admin_cache_dump.txt "$g/sourcemod/" "$stage/$g/sourcemod/"
 release/trim-addons.sh "$stage/$g"
 mkdir -p "$stage/css/cstrike/maps"
+release/other-games.sh "$stage" x64 dll
 
 # What a user reads: the readme, the guide, the licences of this project and of what's bundled.
 cp README.md LICENSE THIRD-PARTY.md "$stage/"

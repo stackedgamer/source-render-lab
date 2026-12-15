@@ -262,7 +262,7 @@ pub fn run(s: &mut Session, path: &Path, opts: &Options) -> Result<Outcome, Stri
                 planned.push((job, settings, plan));
             }
             Err(e) => {
-                s.line(format!("  [{}] {}: ERROR: {}", job.n, job.label(), e.message));
+                s.line(format!("  [{}] {}: ERROR: {}", job.n, job.label(), e.full()));
                 results.push(result(job, "check", Err(Failed { error: e.clone() })));
                 s.emit(Event::Checked { job: job.n, outcome: Err(e) });
             }
@@ -329,7 +329,7 @@ pub fn run(s: &mut Session, path: &Path, opts: &Options) -> Result<Outcome, Stri
                 took,
                 d.files.first().map(|f| rel(f)).unwrap_or_default()
             )),
-            Err(f) => s.line(format!("=== Job {} FAILED ({}): {}", job.n, f.error.kind.code(), f.error.message)),
+            Err(f) => s.line(format!("=== Job {} FAILED ({}): {}", job.n, f.error.kind.code(), f.error.full())),
         }
         results.push(res.clone());
         save_all(&mut results);
@@ -362,7 +362,7 @@ pub fn run(s: &mut Session, path: &Path, opts: &Options) -> Result<Outcome, Stri
                 d.frames,
                 r.took.unwrap_or(0.0)
             )),
-            Err(f) => s.line(format!("  {:>2}  FAILED  {name}: {}: {}", r.job, f.error.kind.code(), f.error.message)),
+            Err(f) => s.line(format!("  {:>2}  FAILED  {name}: {}: {}", r.job, f.error.kind.code(), f.error.full())),
         }
     }
     s.emit(Event::Summary {

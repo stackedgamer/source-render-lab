@@ -143,6 +143,7 @@ export struct QueueRow {
     state: int,
     progress: float,
     status: string,
+    status-detail: string,  // a failure's full story, behind a ? beside the status ("" none)
     // A missing map (fastdl.me) or game folder: a line about it, a button ("" = none)
     // and the download's progress (-1 = none).
     map-note: string,

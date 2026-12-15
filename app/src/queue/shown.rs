@@ -63,6 +63,7 @@ pub(crate) fn refresh(ui: &AppWindow) {
                     },
                     progress: it.progress,
                     status: it.status.clone().into(),
+                    status_detail: if it.state == State::Failed { it.status_detail.clone().into() } else { "".into() },
                 }
             })
             .collect();
