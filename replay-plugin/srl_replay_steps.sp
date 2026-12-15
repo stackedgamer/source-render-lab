@@ -61,7 +61,9 @@ bool StepSample(int client, ArrayList steps, int f, int &side, char[] sample, in
 }
 
 // srl_replay_arm: writes every footstep from the held frame to the end to
-// srl_replay_steps_file, one line each: frame, sample, volume, pitch, level.
+// srl_replay_steps_file, one line each: frame, sample, volume, pitch, level,
+// runner (0 the followed one; a runner's next step cuts its last, as the body
+// channel does in the game).
 // The step on frame f sounds (f - start frame) / tickrate after the start.
 void WriteSteps()
 {
@@ -86,7 +88,7 @@ void WriteSteps()
 	{
 		if (StepSample(g_Bot, g_Steps, f, side, sample, sizeof(sample), volume, level, pitch))
 		{
-			out.WriteLine("%d\t%s\t%.3f\t%d\t%d", f, sample, volume, pitch, level);
+			out.WriteLine("%d\t%s\t%.3f\t%d\t%d\t0", f, sample, volume, pitch, level);
 			n++;
 		}
 	}
