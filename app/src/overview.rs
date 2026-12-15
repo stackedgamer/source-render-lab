@@ -167,6 +167,10 @@ pub(crate) fn show(ui: &AppWindow, it: Option<&Item>) {
             };
             if let Some(l) = followed {
                 warn = ov.follow_warning(l, it.start.round() as i32, it.end.round() as i32).unwrap_or_default();
+            } else if sourcetv {
+                // Not refused (the director's camera can be wanted), but SourceTV's own camera
+                // often sits still, or inside the map, for minutes.
+                warn = "Following no one: SourceTV's own camera can be anywhere, even inside the map.".into();
             }
             if warn.is_empty() {
                 let parts = unread_parts(&ov.unread, it.start, it.end);

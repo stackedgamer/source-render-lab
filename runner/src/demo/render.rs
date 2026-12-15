@@ -412,6 +412,16 @@ pub fn render(s: &mut Session, plan: &DemoPlan, settings: &Settings, log: &Path)
         // the end, then quit 5 s of demo time later (or at the demo's end).
         (wav_end, Action::Commands(format!("endmovie; host_framerate {tick}{queue_off}"))),
     ]);
+    // The game ignores spec_player while its target isn't alive (TF2 checks), and a clip
+    // taken from a player's line can start on the tick they respawn: asked again every
+    // other tick until just past the start (the check allows SLACK ticks there). Once
+    // followed, asking again changes nothing.
+    if let Some(f) = &plan.follow {
+        let until = start + 2 * crate::demo::follow::SLACK as i64;
+        actions.extend(
+            (start - 38..=until).step_by(2).map(|t| (t, Action::Commands(format!("spec_player {}", f.userid)))),
+        );
+    }
     if end + five_seconds < last {
         actions.push((end + five_seconds, Action::Commands("quit".into())));
     }
