@@ -721,12 +721,41 @@ static long hook_create_device_ex(void *d3d, unsigned a, int b, void *c, unsigne
 	return r;
 }
 
+// CS:S's and TF2's 64-bit Linux builds drop the first letter of a texture name
+// when a slash comes second, so textures in one-letter folders (r/wall, on many
+// surf maps) are never found. This points that check at the first letter.
+static int fix_texture_names(struct dl_phdr_info *info, size_t size, void *unused)
+{
+	(void)size, (void)unused;
+	static const uint8_t check[] = {0x80, 0x38, '/', 0x49, 0x89, 0xC6, 0x74, 0x59, 0x80, 0x78, 1, '/'};
+	if (!strstr(info->dlpi_name, "/materialsystem.so"))
+		return 0;
+	for (int i = 0; i < info->dlpi_phnum; i++)
+	{
+		const ElfW(Phdr) *part = &info->dlpi_phdr[i];
+		if (part->p_type != PT_LOAD || !(part->p_flags & PF_X))
+			continue;
+		uint8_t *at = memmem((void *)(info->dlpi_addr + part->p_vaddr), part->p_memsz, check, sizeof check);
+		if (!at)
+			continue;
+		long page = sysconf(_SC_PAGESIZE);
+		void *start = (void *)((uintptr_t)(at + 10) & ~(uintptr_t)(page - 1));
+		if (mprotect(start, page, PROT_READ | PROT_WRITE | PROT_EXEC) != 0)
+			continue;
+		at[10] = 0;
+		mprotect(start, page, PROT_READ | PROT_EXEC);
+		fprintf(stderr, "[srl_clock] textures in one-letter folders load\n");
+	}
+	return 1;
+}
+
 // IDirect3D9: CreateDevice is slot 16; IDirect3D9Ex: CreateDeviceEx is 20.
 static void hook_d3d(void *d3d, int ex)
 {
 	init_settings();
 	if (g_rate <= 0.0 || !d3d)
 		return;
+	dl_iterate_phdr(fix_texture_names, NULL);
 	void *old = patch(d3d, 16, (void *)hook_create_device);
 	if (old)
 		real_create_device = (CreateDeviceFn)old;
