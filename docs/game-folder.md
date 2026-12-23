@@ -25,6 +25,7 @@ Stills from one frame per setting (waterfall replay start, de_dust2, hyperion an
 - Metamod 2.0 (dev) has a plugin API SourceMod 1.12/1.13 refuse: use 1.12. The VSP way (`addons/metamod.vdf`) loads plugins too late; those files are parked in `addons/vsp-off/`.
 - `cl_drawhud` is cheat-protected: it's in `srl_render.cfg` (after `sv_cheats 1`), not `autoexec.cfg`.
 - Texture filtering changed live during a demo stalls the game (a minute and more at full CPU); the live commands match the video config, so on Linux they change nothing.
+- The 64-bit Linux game drops the first letter of a texture name whose second character is a slash, so textures in one-letter folders (`r/wall`, on many surf maps) showed as the missing-texture checkerboard. The clock corrects that check in memory as the game starts (`fix_texture_names` in `clock/srl_clock.c`); an update that changes the check leaves the game as it is.
 - MSAA is read only at launch and the game saves `ScreenMSAA 0` when it quits, which once hid that it works. `mat_antialias` in a running game does nothing.
 - Demos once saved `sv_noclipspeed 14` into `config.cfg`, which changed how the replay bot moves: the reason for the config reset. `srl_render.cfg` also sets `sv_noclipspeed 5` itself.
 - The game writes a few files into the real install even so (`steam_appid.txt`, sound caches, `platform/config/*.vdf`); `SRL_CLEAN_INSTALL` (on by default on Windows) deletes the ones new since launch.
