@@ -745,7 +745,9 @@ static int fix_texture_names(struct dl_phdr_info *info, size_t size, void *unuse
 		at[10] = 0;
 		mprotect(start, page, PROT_READ | PROT_EXEC);
 		fprintf(stderr, "[srl_clock] textures in one-letter folders load\n");
+		return 1;
 	}
+	fprintf(stderr, "[srl_clock] textures in one-letter folders: the game's check wasn't found, left as it is\n");
 	return 1;
 }
 
@@ -755,7 +757,9 @@ static void hook_d3d(void *d3d, int ex)
 	init_settings();
 	if (g_rate <= 0.0 || !d3d)
 		return;
-	dl_iterate_phdr(fix_texture_names, NULL);
+	static int names_checked;
+	if (!names_checked && live_insecure())
+		names_checked = dl_iterate_phdr(fix_texture_names, NULL);
 	void *old = patch(d3d, 16, (void *)hook_create_device);
 	if (old)
 		real_create_device = (CreateDeviceFn)old;
